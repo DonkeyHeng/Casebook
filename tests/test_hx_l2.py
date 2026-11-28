@@ -557,6 +557,12 @@ def test_hx_l2_rating_states() -> None:
         ),
         "空",
     )
+    # 经验表按相态自动挑档(U_AUTO)同样是假设,不能落成"简捷通过"
+    check(
+        "U_AUTO → 有假设",
+        rating.assumptions_for({**case, "warnings": ["U_AUTO"]}, props, "ok"),
+        "空",
+    )
 
 
 def test_hx_l2_degrade_and_export() -> None:

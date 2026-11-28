@@ -32,6 +32,7 @@ VERDICT_RANK = {"pass": 0, "reference": 1, "fail": 2, "unknown": 3, "blocked": 4
 #: 这些 L1 警告本身就说明输入是假设 → 判定封顶 reference
 ASSUMPTION_WARNINGS = {
     "U_ASSUMED",
+    "U_AUTO",
     "F_UNCOVERED",
     "UTILITY_PRESET",
     "UTILITY_MANUAL",
