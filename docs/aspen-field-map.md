@@ -218,7 +218,7 @@ node.AttributeValue(6)  # -> 'Heater'
 | RadFrac | `B_TEMP\<级>` / `B_PRES\<级>` / `DUTY\<级>` | `\Data\Blocks\<塔>\Output\` | `C` / `bar` / `cal/sec` |
 
 **单位不统一是硬约束**:同一个"热负荷"概念,加热器给 `cal/sec`,泵给 `kW`。
-适配层必须读 `UnitString` 做换算,不能假设单位集固定(1 cal/sec = 4.184 W)。
+适配层必须读 `UnitString` 做换算,不能假设单位集固定(1 cal/sec = 4.1868 W)。
 
 ### 5.2.1 设备进出口温度:走流股,不读块上的 `B_TEMP`
 

@@ -105,11 +105,19 @@ def test_heat_units() -> None:
         0.622204,
         0.001,
     )
-    # CPMX 给的是摩尔基;先换成 J/(mol·K),再由 reader 用分子量折质量基。
+    # `kcal/hr-m-K` 也是 kcal/(hr·m·K) 的合法写法,与上一条同值。
     check_close(
-        "heat: CPMX 17.5697 cal/mol-K = 73.51 J/(mol·K)",
+        "heat: KMX 1 kcal/hr-m-K = 1.163 W/(m·K)",
+        units.convert("conductivity", 1.0, "kcal/hr-m-K"),
+        1.163,
+        0.001,
+    )
+    # CPMX 给的是摩尔基;先换成 J/(mol·K),再由 reader 用分子量折质量基。
+    # 因子用 IT 卡 4.1868(见 units.py 顶部的换算说明)。
+    check_close(
+        "heat: CPMX 17.5697 cal/mol-K = 73.56 J/(mol·K)",
         units.convert("molar_heat_capacity", 17.5697346, "cal/mol-K"),
-        73.5118,
+        73.5610,
         0.01,
     )
     check_eq(
@@ -219,14 +227,15 @@ def test_heat_prop_nodes() -> None:
     session = _FakeSession(nodes)
 
     gas = reader.read_stream_hx_props(session, "0114")
-    check_close("换热物性: 气相 cp = 1574.1 J/(kg·K)", gas["cp_jkgk"], 1574.13, 0.5)
+    # 气相 cp 的原始单位是 cal/mol-K,因子按 IT 卡 4.1868(2026-11-28 修正)。
+    check_close("换热物性: 气相 cp = 1575.2 J/(kg·K)", gas["cp_jkgk"], 1575.19, 0.5)
     check_close("换热物性: 气相 λ = 0.1107 W/(m·K)", gas["k_wmk"], 0.110690, 0.001)
     check_close("换热物性: 气相 μ = 0.05615 cP", gas["mu_cp"], 0.056148, 1e-4)
     check_eq("换热物性: 气相路径命中 VAPOR", gas["paths"]["cp"].endswith("MIXED\\VAPOR"), True)
     check_eq("换热物性: 气相无单位缺口", gas["unit_gaps"], [])
 
     liquid = reader.read_stream_hx_props(session, "0117")
-    check_close("换热物性: 液相 cp = 4080.5 J/(kg·K)", liquid["cp_jkgk"], 4080.52, 0.5)
+    check_close("换热物性: 液相 cp = 4083.3 J/(kg·K)", liquid["cp_jkgk"], 4083.25, 0.5)
     check_close("换热物性: 液相 λ = 0.6222 W/(m·K)", liquid["k_wmk"], 0.622204, 0.001)
     check_close("换热物性: 液相 μ = 0.7347 cP", liquid["mu_cp"], 0.734703, 1e-4)
 

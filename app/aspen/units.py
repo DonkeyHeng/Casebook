@@ -281,7 +281,9 @@ _TABLES: dict[str, dict[str, tuple[float, float]]] = {
         # 量纲等价于 kcal/(hr·m·K),折算仍是 1.163 → W/(m·K)。
         "kcal-m/hr-sqm-k": (1.163, 0.0),
         "kcal-m/hr-sqm-c": (1.163, 0.0),
-        "kcal-m/hr-m-k": (1.163, 0.0),
+        # kcal/(hr·m·K) 的直写形式。写成 `kcal-m/hr-m-k` 会多出一个长度量纲
+        # (kcal·m/(hr·m·K) = kcal/(hr·K)),套 1.163 得到的是错的 W/(m·K)。
+        "kcal/hr-m-k": (1.163, 0.0),
         "btu/hr-ft-f": (1.730735, 0.0),
         "btu/(hrftf)": (1.730735, 0.0),
     },
@@ -294,11 +296,11 @@ _TABLES: dict[str, dict[str, tuple[float, float]]] = {
         "j/(molk)": (1.0, 0.0),
         "kj/kmol-k": (1.0, 0.0),
         "kj/kmol-c": (1.0, 0.0),
-        "cal/mol-k": (4.184, 0.0),
-        "cal/mol-c": (4.184, 0.0),
-        "kcal/kmol-k": (4.184, 0.0),
-        "kcal/kmol-c": (4.184, 0.0),
-        "kcal/mol-k": (4184.0, 0.0),
+        "cal/mol-k": (4.1868, 0.0),
+        "cal/mol-c": (4.1868, 0.0),
+        "kcal/kmol-k": (4.1868, 0.0),
+        "kcal/kmol-c": (4.1868, 0.0),
+        "kcal/mol-k": (4186.8, 0.0),
     },
 }
 
