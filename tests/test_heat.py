@@ -350,12 +350,26 @@ def test_heat_lmtd() -> None:
 
 
 def test_heat_design_conditions() -> None:
-    """③ 设计压力/温度/允许压降口径。"""
+    """③ 设计压力(绝压→表压)/温度/允许压降口径。"""
     from app.design.heat import params
 
-    check_close("heat: P_op=5 bar → P_design=6 bar", params.design_pressure(5), 6.0, 1e-9)
-    check_close("heat: P_op=20 bar → 22 bar", params.design_pressure(20), 22.0, 1e-9)
+    # 入参是 bar(绝),设计压力按 bar(表):5 bar(abs) → 3.99 bar(g) → max(4.385,4.987)=4.99
+    check_close(
+        "heat: P_op=5 bar(绝) → P_design=4.99 bar(表)", params.design_pressure(5), 4.99, 1e-9
+    )
+    check_close("heat: P_op=20 bar(绝) → 20.89 bar(表)", params.design_pressure(20), 20.89, 1e-9)
+    check_close("heat: P_op=1 bar(abs) → 表压≈0", params.gauge_pressure(1.0), -0.013, 1e-3)
     check_eq("heat: P_op=None → None", params.design_pressure(None), None)
+
+    # 真空:不能按 P_op+1 bar 算成正压内压
+    check_eq("heat: 0.2 bar(abs) 判真空", params.is_vacuum(0.2), True)
+    check_close("heat: 真空侧设计压力取 0.1 MPa 外压", params.design_pressure(0.2), 1.0, 1e-9)
+    check("heat: 真空侧设计压力 1.0 而非 1.2", params.design_pressure(0.2) != 1.2)
+    check_close("heat: 1.01325 bar(abs) 不算真空边界", params.design_pressure(1.01325), 1.0, 1e-9)
+
+    # 同一侧取进出口较大值
+    side = {"p_in_bar": 4.0, "p_out_bar": 5.5, "p_bar": 4.0}
+    check_close("heat: 设计压力按 max(P_in,P_out)", params.operating_pressure(side), 5.5, 1e-9)
 
     check_close("heat: T_max=100 → T_design=120", params.design_temperature(100), 120.0, 1e-9)
     check_close(
@@ -365,9 +379,61 @@ def test_heat_design_conditions() -> None:
         1e-9,
     )
 
-    check_close("heat: 气体允许压降 10%P", params.allowable_dp(20, "gas"), 2.0, 1e-9)
-    check_close("heat: 液体允许压降 20%P", params.allowable_dp(20, "liquid"), 4.0, 1e-9)
-    check_close("heat: 低压下限 0.2 bar", params.allowable_dp(0.5, "liquid"), 0.2, 1e-9)
+    # 允许压降:带上下限,高压液相不再放出几 bar
+    check_close("heat: 20 bar 气相封顶 0.5 bar", params.allowable_dp(20, "gas"), 0.5, 1e-9)
+    check_close("heat: 20 bar 液相封顶 1.0 bar", params.allowable_dp(20, "liquid"), 1.0, 1e-9)
+    check_close("heat: 低压液相下限 0.2 bar", params.allowable_dp(0.5, "liquid"), 0.2, 1e-9)
+    check_close("heat: 常压气相下限 0.05 bar", params.allowable_dp(1.01325, "gas"), 0.05, 1e-9)
+    check_close("heat: 6 bar(abs) 气相 ≈0.5 bar", params.allowable_dp(6.0, "gas"), 0.499, 1e-3)
+
+
+def test_heat_vacuum_and_max_pressure() -> None:
+    """③b 真空侧按外压设计;有压侧按 max(P_in,P_out) 取设计压力。"""
+    from app.design.heat import params
+
+    block = _heatx_block()
+    connections = [
+        {"block": "EX0101", "side": "hot", "direction": "in", "stream": "HOT_IN"},
+        {"block": "EX0101", "side": "hot", "direction": "out", "stream": "HOT_OUT"},
+        {"block": "EX0101", "side": "cold", "direction": "in", "stream": "COLD_IN"},
+        {"block": "EX0101", "side": "cold", "direction": "out", "stream": "COLD_OUT"},
+    ]
+    streams = [
+        _stream("HOT_IN", 100, 4.0, 10000),
+        _stream("HOT_OUT", 60, 3.5, 10000),
+        _stream("COLD_IN", 20, 0.30, 12000),
+        _stream("COLD_OUT", 50, 0.25, 12000),
+    ]
+    case = params.build_design(block, connections, streams, tube_fluid="hot")
+
+    tube = case["design"]["tube"]
+    check_close("有压侧取 max(P_in,P_out)=4.0", tube["p_op_bar"], 4.0, 1e-9)
+    check_close("管程设计压力按表压算", tube["p_design_bar"], params.design_pressure(4.0), 1e-9)
+
+    shell = case["design"]["shell"]
+    check_eq("低压侧判为真空", shell["vacuum"], True)
+    check_close("真空侧设计压力 = 0.1 MPa 外压", shell["p_design_bar"], 1.0, 1e-9)
+    check("真空侧不得按 P_op+1 bar 算", shell["p_design_bar"] != 1.3)
+    check("真空工况有告警", "VACUUM_SIDE" in case["warnings"], str(case["warnings"]))
+    check_eq("真空侧表压为负", shell["p_op_bar_g"] < 0, True)
+
+    # 型号编码的压力段取表压 → MPa:真空侧 1.0 bar → 0.1 MPa
+    from app.design.heat import model_code
+
+    code = model_code.build_code(
+        front="B",
+        shell="E",
+        rear="M",
+        dn_mm=400,
+        p_tube_bar=tube["p_design_bar"],
+        p_shell_bar=shell["p_design_bar"],
+        area_nominal_m2=30.0,
+        tube_length_m=3.0,
+        tube_od_mm=25,
+        passes=1,
+    )
+    check_eq("编码里 Pt 用表压→MPa", code["segments"]["p_tube_mpa"], "0.399")
+    check_eq("编码里 Ps 真空侧 0.1 MPa", code["segments"]["p_shell_mpa"], "0.1")
 
 
 def test_heat_heatx_case() -> None:

@@ -106,6 +106,7 @@ CASES: list[tuple[str, object]] = [
     ("HEAT 热流股不算工艺侧", test_heat.test_heat_heat_stream_filter),
     ("换热器 LMTD 边界", test_heat.test_heat_lmtd),
     ("换热器设计条件", test_heat.test_heat_design_conditions),
+    ("真空与设计压力取大值", test_heat.test_heat_vacuum_and_max_pressure),
     ("HeatX 工况反算", test_heat.test_heat_heatx_case),
     ("换热器边界拦截", test_heat.test_heat_blockers),
     ("公用工程等温相变", test_heat.test_heat_utility_isothermal),
@@ -124,6 +125,9 @@ CASES: list[tuple[str, object]] = [
     ("L2 标准表状态与导入", test_hx_l2.test_hx_l2_standards_state),
     ("L2 几何与水力", test_hx_l2.test_hx_l2_geometry),
     ("L2 五态判定", test_hx_l2.test_hx_l2_rating_states),
+    ("L2 面积基准与管壁热阻", test_hx_l2.test_hx_l2_u_basis),
+    ("L2 多管程 F_T 与 cp 门槛", test_hx_l2.test_hx_l2_ft_and_cp_gate),
+    ("L2 Heater 相变公用工程", test_hx_l2.test_hx_l2_heater_utility_phase_change),
     ("L2 缺表降级与三页签导出", test_hx_l2.test_hx_l2_degrade_and_export),
     ("L2 换热器详情接口", test_hx_l2.test_hx_l2_api_detail),
     (

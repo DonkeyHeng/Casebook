@@ -5,15 +5,20 @@
 * `blocked` —— L1 已拦截(相变/温度交叉/多股…),L2 不越界重算;
 * `unknown` —— 缺关键数据(物性、流量、负荷、ΔTm、U),不给结论;
 * `fail`    —— 简捷计算明确不过(压降超允许、面积不足);
-* `reference` —— 算得出但**含任意假设输入**(经验 U、F 未修正、公用工程预设、
-               cp 反推、标准表 partial、人工覆盖几何…),只能当参考;
+* `reference` —— 算得出但**含任意假设输入**(公用工程预设 / F 未定 / cp 反推、
+               标准表 partial、人工覆盖几何、Re 超关联式下限…),只能当参考;
 * `pass`    —— 全部输入是实测、压降与面积都过。**只有这一态能写"简捷通过"**,
                且必须在台账里同时注明"未做 EDR rating"。
 
 为什么把"假设"顶到 reference
 --------------------------
-用户最容易被"通过"两个字误导。经验 U 或 F=1 假设下算出来的"通过"并不成立,
-所以只要有一条假设,结论就封顶在 reference —— 这是 §7.3 的硬约束,不是风格选择。
+用户最容易被"通过"两个字误导。公用工程温度靠预设、ΔTm 直接取 Aspen、几何是人工
+覆盖、Re 已掉出关联式适用区 —— 这些"通过"都不成立,所以只要有一条假设,结论就封顶
+在 reference —— 这是 §7.3 的硬约束,不是风格选择。
+
+注意 L1 的 `U_ASSUMED` / `U_AUTO` / `F_UNCOVERED` / `AREA_ASSUMED` **不算** L2 的假设:
+L2 的 U 由两侧膜系数算出、F_T 由候选自己的程数算出、面积用标准表的 A_std,
+沿用 L1 的假设会让带 Aspen 面积的设备永远到不了 pass。
 """
 
 from __future__ import annotations
@@ -29,11 +34,11 @@ VERDICT_TEXT = {
 }
 VERDICT_RANK = {"pass": 0, "reference": 1, "fail": 2, "unknown": 3, "blocked": 4}
 
-#: 这些 L1 警告本身就说明输入是假设 → 判定封顶 reference
+#: 这些 L1 警告说明"输入是假设" → 判定封顶 reference。
+#: 只收 L2 仍然在用的假设:L2 的 U 由两侧膜系数算出、F_T 由候选自己的程数算出、
+#: 面积用标准表的 A_std,所以 `U_ASSUMED` / `U_AUTO` / `F_UNCOVERED` / `AREA_ASSUMED`
+#: 不进来 —— 否则带 Aspen 面积的设备在 L2 永远到不了 pass(方案 §7.3 修订)。
 ASSUMPTION_WARNINGS = {
-    "U_ASSUMED",
-    "U_AUTO",
-    "F_UNCOVERED",
     "UTILITY_PRESET",
     "UTILITY_MANUAL",
     "TUBE_FLUID_RULE",
@@ -41,21 +46,34 @@ ASSUMPTION_WARNINGS = {
 }
 
 NOTE_TEXT = {
-    "AREA_SHORT": "标准公称面积小于需求面积",
+    "AREA_SHORT": "标准公称面积小于 L1 需求面积(仅对照:该面积按经验 U 估)",
     "AREA_LARGE": "标准公称面积比需求面积大 30% 以上,偏保守",
     "AREA_NEED": "按本次算出的 U,这条几何的真实需求面积超过了它的公称面积",
+    "AREA_TIGHT": "公称面积仅比需求面积大不到 5%:没有裕量,污垢增长后即不足",
     "DP_TUBE": "管程压降超过允许值",
     "DP_SHELL": "壳程压降超过允许值",
     "DP_UNKNOWN": "缺流量/密度/物性,压降算不出",
     "ASSUMED_INPUT": "含假设输入(见 warnings),结论只能是参考",
     "OVERSIZE_PASS": "压降与面积都过,但含假设输入",
+    "F_UNDEFINED": "多管程 F_T 无解(R·S ≥ 1 或 S 越界):该程数不成立",
+    "F_BELOW_MIN": "多管程 F_T 低于 0.75:温差推动力被程数抵消,不宜采用",
+    "LOW_RE": "Re 低于关联式适用下限:膜系数为简捷估计,结论封顶参考",
+    "UTILITY_ISOTHERMAL_L2": (
+        "公用工程侧为等温相变(饱和蒸汽 / 制冷剂):单相 Dittus-Boelter / Kern 不适用,"
+        "该侧膜系数需按冷凝/沸腾关联式由 EDR 计算"
+    ),
+    "U_BASIS": "缺管内径 / 壁厚:U 未按 d_o/d_i 折算,量级可能偏差 20% 以上",
 }
 
-#: 面积比阈值:低于这个算不足,高于这个算偏保守(方案 §7.2)
+#: 面积比阈值:低于这个算不足(仅对照),高于这个算偏保守(方案 §7.2)
 AREA_SHORT_RATIO = 0.98
 AREA_LARGE_RATIO = 1.30
-#: 真实需求面积/公称面积超过这个 → 判不足
-AREA_NEED_LIMIT = 1.05
+#: 真实需求面积 / 公称面积 的允许上限:>1.0 就是面积不够,不留 5% 的"负裕量"
+AREA_NEED_LIMIT = 1.0
+#: 需求面积/公称面积 高于这个 → 提示"没有裕量"
+AREA_TIGHT_RATIO = 0.95
+#: 多管程 F_T 下限(与 `params.FT_MIN` 同源,判定层单独取一份便于阅读)
+FT_MIN = params.FT_MIN
 
 
 def _num(value) -> float | None:
@@ -116,6 +134,17 @@ def judge(
     if dt is None:
         return _unknown("缺有效平均温差 ΔTm", checks, warnings)
 
+    # 公用工程侧等温相变:单相式一律不套,直接给"转 EDR"的结论(不算 unknown 之外的态)
+    if cand.get("l2_limit") == "UTILITY_ISOTHERMAL":
+        warnings.append("UTILITY_ISOTHERMAL")
+        return {
+            "verdict": "unknown",
+            "text": VERDICT_TEXT["unknown"],
+            "notes": [NOTE_TEXT["UTILITY_ISOTHERMAL_L2"]],
+            "checks": checks,
+            "warnings": list(dict.fromkeys(warnings)),
+        }
+
     tube = cand.get("tube") or {}
     shell = cand.get("shell") or {}
     h_t = _num(tube.get("h_wm2k"))
@@ -130,6 +159,22 @@ def judge(
     if not _num(cand.get("u_dirty_wm2k")):
         return _unknown("U 算不出", checks, warnings)
 
+    # 多管程温差修正:单程 F=1(逆流即精确),不进这条判据
+    passes = int(_num(cand.get("tube_passes")) or 1)
+    f_t = _num(cand.get("f_t"))
+    checks["tube_passes"] = passes
+    checks["f_t"] = f_t
+    f_bad = None
+    if passes > 1:
+        if f_t is None:
+            notes.append(NOTE_TEXT["F_UNDEFINED"])
+            f_bad = "F_UNDEFINED"
+        elif f_t < FT_MIN:
+            notes.append(NOTE_TEXT["F_BELOW_MIN"])
+            f_bad = "F_BELOW_MIN"
+        if f_bad:
+            warnings.append(f_bad)
+
     # 压降
     allow_t = _num(((case.get("design") or {}).get("tube") or {}).get("dp_allow_bar"))
     allow_s = _num(((case.get("design") or {}).get("shell") or {}).get("dp_allow_bar"))
@@ -138,24 +183,27 @@ def judge(
     checks["dp_tube"] = _ratio_check(dp_t, allow_t, "DP_TUBE", notes)
     checks["dp_shell"] = _ratio_check(dp_s, allow_s, "DP_SHELL", notes)
 
-    # 面积:A_std vs A_req(L1 需求面积,含裕量) + 真实需求面积 vs A_std
+    # 面积:A_std vs A_need(本条几何的真实需求面积)为准;A_req 只作对照。
+    # 不能用 L1 经验 U 估出的 A_req 去否决 L2 按物性算出的结果。
     a_std = _num(cand.get("area_std_m2"))
     a_req = _num(cand.get("area_req_m2"))
     ratio = _num(cand.get("area_ratio"))
     checks["area_ratio"] = ratio
-    area_short = False
-    if a_std and a_req:
-        if ratio is not None and ratio < AREA_SHORT_RATIO:
+    if a_std and a_req and ratio is not None:
+        if ratio < AREA_SHORT_RATIO:
             notes.append(NOTE_TEXT["AREA_SHORT"])
-            area_short = True
-        elif ratio is not None and ratio > AREA_LARGE_RATIO:
+        elif ratio > AREA_LARGE_RATIO:
             notes.append(NOTE_TEXT["AREA_LARGE"])
             warnings.append("AREA_LARGE")
     need_ratio = _num(cand.get("area_need_ratio"))
     checks["area_need_ratio"] = need_ratio
-    if need_ratio is not None and need_ratio > AREA_NEED_LIMIT:
-        notes.append(NOTE_TEXT["AREA_NEED"])
-        area_short = True
+    area_short = False
+    if need_ratio is not None:
+        if need_ratio > AREA_NEED_LIMIT:
+            notes.append(NOTE_TEXT["AREA_NEED"])
+            area_short = True
+        elif need_ratio > AREA_TIGHT_RATIO:
+            notes.append(NOTE_TEXT["AREA_TIGHT"])
 
     # U 自洽:反算 U 与几何算的 U 差异过大只告警(可能 U 来自经验值)
     u_back = _num((case.get("u") or {}).get("back_calc_wm2k"))
@@ -172,7 +220,7 @@ def judge(
 
     warnings = list(dict.fromkeys(warnings))
 
-    if checks["dp_tube"].get("over") or checks["dp_shell"].get("over") or area_short:
+    if checks["dp_tube"].get("over") or checks["dp_shell"].get("over") or area_short or f_bad:
         return {
             "verdict": "fail",
             "text": VERDICT_TEXT["fail"],
@@ -181,7 +229,10 @@ def judge(
             "warnings": warnings,
         }
 
-    if assumptions:
+    # 关联式超范围 / U 未折算:算得出但只能当参考
+    caps = [NOTE_TEXT[code] for code in ("LOW_RE", "U_BASIS") if code in warnings]
+    if assumptions or caps:
+        notes.extend(caps)
         notes.append(NOTE_TEXT["ASSUMED_INPUT"])
         return {
             "verdict": "reference",

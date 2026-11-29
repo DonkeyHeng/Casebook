@@ -421,9 +421,36 @@ def test_hx_l2_geometry() -> None:
     )
     check("Re 与 Pr 都算得出", t["reynolds"] and t["prandtl"], str(t))
     check_close("Pr = μ·cp/(1000·k)", t["prandtl"], 1.0 * 4180 / (1000 * 0.66), 0.05)
-    nu_expect = 0.023 * t["reynolds"] ** 0.8 * t["prandtl"] ** 0.4
-    check_close("Nu 用加热侧 n=0.4", t["nusselt"], nu_expect, 0.2)
-    check_close("h = Nu·k/d_i", t["h_wm2k"], nu_expect * 0.66 / 0.015, 1.0)
+
+    # Re 4766 → 过渡区:必须换 Gnielinski,并打 LOW_RE
+    check_eq("Re<1e4 走过渡区", t["nusselt_regime"], "transition")
+    check("过渡区触发 LOW_RE", "LOW_RE" in t["warnings"], str(t["warnings"]))
+    f_gn = (0.790 * math.log(t["reynolds"]) - 1.64) ** -2
+    nu_gn = (
+        f_gn
+        / 8.0
+        * (t["reynolds"] - 1000.0)
+        * t["prandtl"]
+        / (1.0 + 12.7 * math.sqrt(f_gn / 8.0) * (t["prandtl"] ** (2.0 / 3.0) - 1.0))
+    )
+    check_close("过渡区 Nu 用 Gnielinski", t["nusselt"], nu_gn, 0.2)
+
+    # Re ≥ 1e4 才用 Dittus-Boelter(加热 n=0.4),且不报 LOW_RE
+    fast = {**side, "mass_flow_kgh": 60000, "vol_flow_m3h": 60.0}
+    t_turb = geometry.tube_side_flow(row, fast, props, "cold")
+    check_eq("Re≥1e4 走湍流", t_turb["nusselt_regime"], "turbulent")
+    check("湍流不报 LOW_RE", "LOW_RE" not in t_turb["warnings"], str(t_turb["warnings"]))
+    nu_expect = 0.023 * t_turb["reynolds"] ** 0.8 * t_turb["prandtl"] ** 0.4
+    check_close("Nu 用加热侧 n=0.4", t_turb["nusselt"], nu_expect, 0.2)
+    check_close("h = Nu·k/d_i", t_turb["h_wm2k"], nu_expect * 0.66 / 0.015, 1.0)
+
+    # Re < 2300 → Sieder-Tate 层流式(取 max(3.66))
+    slow = {**side, "mass_flow_kgh": 3000, "vol_flow_m3h": 3.0}
+    t_lam = geometry.tube_side_flow(row, slow, props, "cold")
+    check_eq("Re<2300 走层流", t_lam["nusselt_regime"], "laminar")
+    check("层流触发 LOW_RE", "LOW_RE" in t_lam["warnings"], str(t_lam["warnings"]))
+    nu_lam = max(3.66, 1.86 * (t_lam["reynolds"] * t_lam["prandtl"] * 15.0 / 6000.0) ** (1.0 / 3.0))
+    check_close("层流 Nu 用 Sieder-Tate", t_lam["nusselt"], nu_lam, 0.2)
 
     s = geometry.shell_side_flow(
         {"shell_id_mm": 400, "tube_od_mm": 19, "tube_pitch_mm": 25, "tube_length_mm": 6000},
@@ -483,15 +510,15 @@ def test_hx_l2_rating_states() -> None:
             "hot": {
                 "t_in_c": 120,
                 "t_out_c": 80,
-                "mass_flow_kgh": 20000,
-                "vol_flow_m3h": 22,
+                "mass_flow_kgh": 80000,
+                "vol_flow_m3h": 88,
                 "vap_in": 0,
             },
             "cold": {
                 "t_in_c": 30,
                 "t_out_c": 70,
-                "mass_flow_kgh": 30000,
-                "vol_flow_m3h": 30,
+                "mass_flow_kgh": 120000,
+                "vol_flow_m3h": 120,
                 "vap_in": 0,
             },
         },
@@ -499,7 +526,7 @@ def test_hx_l2_rating_states() -> None:
         "area": {"required_m2": 30.0},
         "u": {"back_calc_wm2k": 380.0},
         "fouling": {"tube": 0.0002, "shell": 0.0004},
-        "design": {"tube": {"dp_allow_bar": 0.6}, "shell": {"dp_allow_bar": 0.5}},
+        "design": {"tube": {"dp_allow_bar": 0.6}, "shell": {"dp_allow_bar": 3.0}},
     }
     props = {
         "hot": {"mu_cp": 0.6, "cp_jkgk": 2100, "k_wmk": 0.14, "source": {"cp": "aspen"}},
@@ -510,8 +537,23 @@ def test_hx_l2_rating_states() -> None:
     cand = l2["candidates"][0]
     check_eq("候选就是 400/19/3000", cand["std_row_key"], "400|19|25|1|3000")
 
+    # 用本条几何算出的 UA 反推一个"面积刚好六成"的负荷:让 pass 有可达性
+    ua = cand["u_dirty_wm2k"] * cand["dt_eff_c"]
+    case = {**case, "duty_kw": round(0.6 * cand["area_std_m2"] * ua / 1000.0, 1)}
+    l2 = geometry.candidates(case, props, snap)
+    cand = l2["candidates"][0]
+    check_close("需求面积约为公称面积 60%", cand["area_need_ratio"], 0.6, 0.02)
+
     verdict = rating.judge(case, cand, [])
-    check("无假设时不会是 reference", verdict["verdict"] != "reference", str(verdict))
+    check_eq("面积够、压降过、无假设 → pass", verdict["verdict"], "pass")
+    check_eq("单程 F_T=1", cand["f_t"], 1.0)
+
+    # L1 的 U / 面积 / F 假设不再拖住 L2:那几项 L2 自己算了
+    l1_assumed = {**case, "warnings": ["U_AUTO", "AREA_ASSUMED", "F_UNCOVERED"]}
+    check_eq(
+        "L1 的 U/面积/F 假设不进 L2 假设表", rating.assumptions_for(l1_assumed, props, "ok"), []
+    )
+    check_eq("带 L1 假设仍可达 pass", rating.judge(l1_assumed, cand, [])["verdict"], "pass")
 
     # 缺物性 → unknown
     bare = geometry.candidates(case, {}, snap)["candidates"][0]
@@ -519,20 +561,75 @@ def test_hx_l2_rating_states() -> None:
     check_eq("无 props 时判 unknown", no_props["verdict"], "unknown")
     check("unknown 写明缺什么", any("缺" in n for n in no_props["notes"]), str(no_props))
 
-    # 含假设 → 最高 reference
-    ref = rating.judge(case, cand, ["总传热系数取经验值"])
+    # 真·假设(公用工程预设)仍然封顶 reference
+    ref = rating.judge(case, cand, ["公用工程温度取预设"])
     check_eq("含假设封顶 reference", ref["verdict"], "reference")
 
     # 压降超允许 → fail
-    tight = dict(case, design={"tube": {"dp_allow_bar": 0.001}, "shell": {"dp_allow_bar": 0.5}})
-    bad = rating.judge(tight, cand, [])
+    dp_tight = dict(case, design={"tube": {"dp_allow_bar": 0.001}, "shell": {"dp_allow_bar": 0.5}})
+    bad = rating.judge(dp_tight, cand, [])
     check_eq("压降超限 → fail", bad["verdict"], "fail")
     check("fail 指明管程压降", any("管程压降" in n for n in bad["notes"]), str(bad))
 
-    # 面积不足 → fail(把需求面积调到公称面积之上)
-    short_cand = dict(cand, area_req_m2=40.0, area_ratio=round(cand["area_std_m2"] / 40.0, 3))
-    small = rating.judge(case, short_cand, [])
-    check_eq("面积不足 → fail", small["verdict"], "fail")
+    # A_req 由 L1 经验 U 估出:偏小只作对照,不否决 L2 物理结果
+    req_small = dict(cand, area_req_m2=100.0, area_ratio=round(cand["area_std_m2"] / 100.0, 3))
+    small = rating.judge(case, req_small, [])
+    check_eq("A_req 偏小不再判 fail", small["verdict"], "pass")
+    check(
+        "A_req 偏小只留对照说明",
+        any("L1 需求面积" in n for n in small["notes"]),
+        str(small["notes"]),
+    )
+
+    # 真实需求面积超过公称面积 → fail(不再留 5% 负裕量)
+    over = dict(cand, area_needed_m2=round(cand["area_std_m2"] * 1.02, 1))
+    over["area_need_ratio"] = round(over["area_needed_m2"] / over["area_std_m2"], 3)
+    check_eq("A_need > A_std 即 fail", rating.judge(case, over, [])["verdict"], "fail")
+    edge = dict(cand, area_needed_m2=round(cand["area_std_m2"] + 0.2, 1))
+    edge["area_need_ratio"] = round(edge["area_needed_m2"] / edge["area_std_m2"], 3)
+    check_eq("只超 0.7% 也判 fail", rating.judge(case, edge, [])["verdict"], "fail")
+
+    # 裕量不足 5%:仍是 pass,但给出提示
+    tight = dict(cand, area_needed_m2=round(cand["area_std_m2"] * 0.97, 1))
+    tight["area_need_ratio"] = round(tight["area_needed_m2"] / tight["area_std_m2"], 3)
+    tv = rating.judge(case, tight, [])
+    check_eq("裕量 3% 仍是 pass", tv["verdict"], "pass")
+    check("裕量不足给 AREA_TIGHT", any("裕量" in n for n in tv["notes"]), str(tv["notes"]))
+
+    # 多管程 F_T:无解 / 低于 0.75 都判 fail;单程不触发
+    snap2 = standards.Snapshot(
+        rows=(_make_row(400, 19, 25, 2, 3000, 174, 30.1),), passes=(), state="ok"
+    )
+    hot_case = {
+        **case,
+        "sides": {
+            "hot": {**case["sides"]["hot"], "t_in_c": 120, "t_out_c": 20},
+            "cold": case["sides"]["cold"],
+        },
+    }
+    two = geometry.candidates(hot_case, props, snap2)["candidates"][0]
+    check_eq("2 管程候选", two["tube_passes"], 2)
+    check("R·S ≥ 1 时 F_T 无解", two["f_t"] is None, str(two["f_t"]))
+    fv = rating.judge(hot_case, two, [])
+    check_eq("F_T 无解 → fail", fv["verdict"], "fail")
+    check("F_T 无解写明原因", any("F_T" in n for n in fv["notes"]), str(fv["notes"]))
+
+    # 可行但 F_T 偏小(1-2 型 R=1、S=0.556 → F_T≈0.63):低于 0.75 判 fail
+    near = {
+        **case,
+        "sides": {
+            "hot": {**case["sides"]["hot"], "t_in_c": 120, "t_out_c": 70},
+            "cold": {**case["sides"]["cold"], "t_out_c": 80},
+        },
+    }
+    near_cand = geometry.candidates(near, props, snap2)["candidates"][0]
+    check_close("F_T(R=1,S=0.556)≈0.634", near_cand["f_t"], 0.634, 0.01)
+    check("F_T<0.75 判 fail", rating.judge(near, near_cand, [])["verdict"] == "fail")
+    check(
+        "fail 写明 F_T 偏低",
+        any("F_T" in n for n in rating.judge(near, near_cand, [])["notes"]),
+        str(rating.judge(near, near_cand, [])["notes"]),
+    )
 
     # L1 拦截 → blocked,不算 L2
     blocked_case = dict(case, verdict="blocked")
@@ -557,12 +654,149 @@ def test_hx_l2_rating_states() -> None:
         ),
         "空",
     )
-    # 经验表按相态自动挑档(U_AUTO)同样是假设,不能落成"简捷通过"
+    # 经验 U 档(U_AUTO / U_ASSUMED)与 F_UNCOVERED 属于 L1 口径,L2 不再继承
+    check_eq(
+        "U_AUTO 不进 L2 假设",
+        rating.assumptions_for({**case, "warnings": ["U_AUTO", "U_ASSUMED"]}, props, "ok"),
+        [],
+    )
     check(
-        "U_AUTO → 有假设",
-        rating.assumptions_for({**case, "warnings": ["U_AUTO"]}, props, "ok"),
+        "公用工程预设 → 有假设",
+        rating.assumptions_for({**case, "warnings": ["UTILITY_PRESET"]}, props, "ok"),
         "空",
     )
+
+
+def test_hx_l2_u_basis() -> None:
+    """⑩ U 基准:管内侧按 d_o/d_i 折算到外表面,并计入管壁导热。"""
+    from app.design.heat import geometry
+
+    # φ25×2.5(d_i=20),h_i=3000,h_o=1200,R_tube=2e-4,R_shell=4e-4,碳钢 λ=45
+    u = geometry.u_from_h(3000.0, 1200.0, 2e-4, 4e-4, 25.0, 20.0)
+    beta = 25.0 / 20.0
+    r_wall = 0.025 * math.log(beta) / (2 * 45.0)  # d_o 先由 mm 换 m
+    expect_dirty = 1.0 / ((1 / 3000 + 2e-4) * beta + r_wall + 4e-4 + 1 / 1200)
+    expect_clean = 1.0 / ((1 / 3000) * beta + r_wall + 1 / 1200)
+    check_close("U_dirty 含 β 与 R_wall", u["u_dirty_wm2k"], expect_dirty, 0.2)
+    check_close("U_clean 含 β 与 R_wall", u["u_clean_wm2k"], expect_clean, 0.2)
+    check_close("折算比 β=d_o/d_i", u["r_basis"], beta, 1e-9)
+    check_close("R_wall=d_o·ln(d_o/d_i)/(2λ)", u["r_wall"], r_wall, 1e-6)
+    check_eq("几何完整时 basis_ok", u["basis_ok"], True)
+
+    # 不折算会高估 U:同一组输入、β=1 且无壁厚
+    naive = 1.0 / (1 / 3000 + 1 / 1200 + 2e-4 + 4e-4)
+    check("折算后 U 低于不折算", u["u_dirty_wm2k"] < naive, f"{u['u_dirty_wm2k']} vs {naive}")
+
+    # 不锈钢 λ=16:壁阻约为碳钢的 2.8 倍
+    ss = geometry.u_from_h(3000.0, 1200.0, 2e-4, 4e-4, 25.0, 20.0, 16.0)
+    check("不锈钢 U 低于碳钢", ss["u_dirty_wm2k"] < u["u_dirty_wm2k"], str(ss["u_dirty_wm2k"]))
+
+    # 缺内径:β=1、R_wall=0,但必须报 basis_ok=False
+    miss = geometry.u_from_h(3000.0, 1200.0, 2e-4, 4e-4, 25.0, None)
+    check_eq("缺 d_i 时 basis_ok=False", miss["basis_ok"], False)
+    check_close("缺 d_i 时 β 退回 1", miss["r_basis"], 1.0, 1e-9)
+
+
+def test_hx_l2_ft_and_cp_gate() -> None:
+    """⑪ 多管程 F_T 与 cp 反推的单相门槛(纯液 / 纯气)。"""
+    from app.design.heat import params
+
+    # 1-2 型 R=1、S=0.5 的经典点:F≈0.80(手册 F 图)
+    f, note = params.ft_correction(150, 90, 30, 90)
+    check_close("F_T(1,0.5)≈0.80", f, 0.80, 0.02)
+    check_eq("F_T note=ok", note, "ok")
+
+    # R=1、S 超过可行上限 2/(2+√2)=0.586 → 无解
+    f3, note3 = params.ft_correction(150, 66, 30, 114)
+    check_eq("S 越界 → 无解", f3, None)
+    check_eq("S 越界 note=undefined", note3, "undefined")
+    # R·S ≥ 1 → 无解
+    f4, note4 = params.ft_correction(100, 20, 30, 70)
+    check_eq("R·S ≥ 1 → 无解", f4, None)
+    check_eq("R·S 无解 note=undefined", note4, "undefined")
+
+    # 等温侧(冷凝/蒸发)→ F=1
+    f5, note5 = params.ft_correction(100, 100, 30, 70)
+    check_close("等温热侧 F_T=1", f5, 1.0, 1e-9)
+    check_eq("等温 note=isothermal", note5, "isothermal")
+
+    # cp 反推:纯气也要认(ΔT 是显热温升)
+    check_close("纯气 cp=Q/(m·ΔT) J/(kg·K)", params.cp_from_duty(100.0, 3600.0, 80.0), 1250.0, 0.5)
+    check_eq("纯液仍可反推", params.is_single_phase(0.0, 0.01), True)
+    check_eq("纯气可反推", params.is_single_phase(1.0, 0.99), True)
+    check_eq("明显两相不可反推", params.is_single_phase(0.4, 0.2), False)
+    check_eq("进出口都在两相区中间 → 不反推", params.is_single_phase(0.5, 0.9), False)
+
+
+def test_hx_l2_heater_utility_phase_change() -> None:
+    """⑫ Heater 公用工程侧等温相变:L2 绝不套单相式,结论落 unknown 并提示转 EDR。"""
+    from app.design.heat import geometry, params, rating, standards
+
+    block = {
+        "name": "E0101",
+        "type": "Heater",
+        "duty_kw": 566.0,
+        "inlet_temp_c": 20.0,
+        "outlet_temp_c": 100.0,
+        "util_id": "MS",
+        "util_type": "steam",
+        "util_t_in_c": 247.0,
+        "util_t_out_c": 246.0,
+    }
+    conns = [
+        {"block": "E0101", "side": "", "direction": "in", "stream": "F1"},
+        {"block": "E0101", "side": "", "direction": "out", "stream": "F2"},
+    ]
+    streams = [
+        {
+            "name": "F1",
+            "temperature_c": 20.0,
+            "pressure_bar": 3.0,
+            "mass_flow_kgh": 20000.0,
+            "vap_frac": 0.0,
+            "stream_type": "MATERIAL",
+        },
+        {
+            "name": "F2",
+            "temperature_c": 100.0,
+            "pressure_bar": 2.8,
+            "mass_flow_kgh": 20000.0,
+            "vap_frac": 0.0,
+            "stream_type": "MATERIAL",
+        },
+    ]
+    case = params.build_design(block, conns, streams, tube_fluid="process")
+    check_eq("L1 识别等温相变公用工程", case["utility"]["isothermal"], True)
+    check(
+        "L1 告警 UTILITY_ISOTHERMAL",
+        "UTILITY_ISOTHERMAL" in case["warnings"],
+        str(case["warnings"]),
+    )
+
+    snap = standards.Snapshot(
+        rows=(_make_row(400, 25, 32, 1, 3000, 57, 12.0),), passes=(), state="ok"
+    )
+    props = {
+        "process": {"mu_cp": 0.9, "cp_jkgk": 2100.0, "k_wmk": 0.15, "source": {"cp": "aspen"}},
+    }
+    cands = geometry.candidates(case, props, snap)["candidates"]
+    check("标准行照算得出", bool(cands), str(cands))
+    cand = cands[0]
+    check_eq("标记 L2 边界", cand.get("l2_limit"), "UTILITY_ISOTHERMAL")
+    check_eq("公用工程侧不给单相膜系数", cand["shell"]["h_wm2k"], None)
+    check_eq("公用工程侧 U 算不出", cand.get("u_dirty_wm2k"), None)
+    verdict = rating.judge(case, cand, [])
+    check_eq("结论 unknown 而不是 pass/fail", verdict["verdict"], "unknown")
+    check(
+        "提示转 EDR 算冷凝膜系数",
+        any("等温相变" in n or "EDR" in n for n in verdict["notes"]),
+        str(verdict["notes"]),
+    )
+
+    # 非等温公用工程(不饱和水)不触发该边界
+    block2 = dict(block, util_t_in_c=247.0, util_t_out_c=180.0)
+    case2 = params.build_design(block2, conns, streams, tube_fluid="process")
+    check_eq("非等温公用工程 isothermal=False", case2["utility"]["isothermal"], False)
 
 
 def test_hx_l2_degrade_and_export() -> None:

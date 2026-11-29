@@ -18,7 +18,7 @@ import math
 
 from app.design import hydraulics
 
-from . import standards
+from . import params, standards
 
 # ---------------------------------------------------------------- 口径常量
 
@@ -29,12 +29,23 @@ NOZZLE_VELOCITY = {"liquid": 1.5, "gas": 15.0}
 #: 折流板间距默认 = 0.30×壳体内径,夹在 0.20~1.00 D 之间(方案 §5.10)
 BAFFLE_RATIO = 0.30
 BAFFLE_RATIO_RANGE = (0.20, 1.00)
+#: 折流板间距绝对值下限(mm):小壳径按 0.3D 会落到 30~40 mm,制造与检修都不现实
+BAFFLE_MIN_MM = 50.0
 #: 管壁粗糙度(mm)。换热管是新管,取 0.03;与管道默认 0.05 区分开。
 TUBE_ROUGHNESS_MM = 0.03
+#: 管壁导热系数默认值(W/(m·K)):碳钢 / 低合金钢(Q245R 等)0~200 ℃ 取 45;
+#: 不锈钢(304/316)约 16,如需按材质改,由调用方把 `wall_lambda` 传进来。
+WALL_LAMBDA_WMK = 45.0
 #: 膜系数合理区间(W/(m²·K))。超出说明物性/几何有错,给告警而不是照发。
 H_RANGE = (20.0, 20000.0)
 #: 反算 U 与几何算的 U 相差超过这个比例 → 告警(方案 §7.2)
 U_SELF_CONSISTENCY = 0.30
+#: 管程 Re 分区:Dittus-Boelter 只在 Re ≥ 1e4 有效
+RE_LAMINAR = 2300.0
+RE_TURBULENT = 10000.0
+#: 壳程 Re 下限:Kern 传热式拟合下限 2e3,摩擦因子拟合下限 400
+SHELL_RE_MIN_H = 2000.0
+SHELL_RE_MIN_DP = 400.0
 
 WARN_TEXT = {
     "TUBE_VELOCITY": "管程流速超出建议区间 0.5–1.5 m/s",
@@ -42,6 +53,9 @@ WARN_TEXT = {
     "U_MISMATCH": "反算 U 与几何计算 U 偏差超过 30%",
     "NOZZLE_ESTIMATED": "接管口径按目标流速估算并圆整:未做接管压降核算",
     "PITCH_NOT_STANDARD": "管心距非标准值(φ19 取 25、φ25 取 32)",
+    "LOW_RE": "Re 低于关联式适用下限(管程 <1e4 / 壳程 <2e3):膜系数为简捷估计,结论只作参考",
+    "U_BASIS": "缺管内径 / 壁厚:U 未按 d_o/d_i 折算",
+    "UTILITY_ISOTHERMAL": "公用工程侧等温相变:单相膜系数不适用",
 }
 
 BLOCK_HINT = {
@@ -51,6 +65,7 @@ BLOCK_HINT = {
     "NO_DT": "缺有效平均温差 ΔTm",
     "NO_U": "缺反算 U 或 Aspen 设计 U",
     "NO_STD": "未加载标准系列表",
+    "UTILITY_ISOTHERMAL": "公用工程侧为等温相变:单相 Dittus-Boelter / Kern 不适用",
 }
 
 
@@ -64,13 +79,14 @@ def _num(value) -> float | None:
 
 
 def baffle_spacing_mm(shell_id_mm: float | None) -> float | None:
-    """折流板间距默认值 = 0.30×D_s,按 10 mm 取整并夹在 0.2~1.0 D。"""
+    """折流板间距默认值 = 0.30×D_s,按 10 mm 取整,夹在 max(0.2D, 50 mm)~1.0D。"""
     ds = _num(shell_id_mm)
     if ds is None or ds <= 0:
         return None
     b = round(ds * BAFFLE_RATIO / 10.0) * 10.0
     lo, hi = ds * BAFFLE_RATIO_RANGE[0], ds * BAFFLE_RATIO_RANGE[1]
-    return round(min(max(b, lo), hi), 1)
+    b = max(b, lo, BAFFLE_MIN_MM)
+    return round(min(b, hi), 1)
 
 
 def equivalent_diameter_mm(
@@ -87,6 +103,37 @@ def equivalent_diameter_mm(
     if arrangement in ("square", "rotated_square"):
         return round(4 * (p * p - math.pi * do * do / 4) / (math.pi * do), 3)
     return round(1.10 / do * (p * p - 0.917 * do * do), 3)
+
+
+def tube_nusselt(
+    reynolds: float, prandtl: float, di_mm: float, length_mm: float | None, heating: bool
+) -> tuple[float | None, str]:
+    """管程 Nu 与所用关联式分区。
+
+    * `Re ≥ 1e4` → Dittus-Boelter `Nu = 0.023·Re^0.8·Pr^n`(n=0.4 加热 / 0.3 冷却);
+    * `2300 ≤ Re < 1e4` → Gnielinski(过渡区,Re 2300~5e4、Pr 0.5~2000);
+    * `Re < 2300` → Sieder-Tate 层流式,缺管长时退回 `Nu = 3.66`(恒壁温下限)。
+    """
+    if not reynolds or not prandtl or not di_mm:
+        return None, "none"
+    if reynolds < RE_LAMINAR:
+        if length_mm and length_mm > 0:
+            nu = 1.86 * (reynolds * prandtl * di_mm / length_mm) ** (1.0 / 3.0)
+        else:
+            nu = 3.66
+        return max(nu, 3.66), "laminar"
+    if reynolds < RE_TURBULENT:
+        # Gnielinski:摩擦因子用 Petukhov 式,避免再调一次 Colebrook
+        f = (0.790 * math.log(reynolds) - 1.64) ** -2
+        nu = (
+            (f / 8.0)
+            * (reynolds - 1000.0)
+            * prandtl
+            / (1.0 + 12.7 * math.sqrt(f / 8.0) * (prandtl ** (2.0 / 3.0) - 1.0))
+        )
+        return (nu if nu > 0 else None), "transition"
+    n_exp = 0.4 if heating else 0.3
+    return 0.023 * reynolds**0.8 * prandtl**n_exp, "turbulent"
 
 
 def tube_side_flow(row: dict, side: dict, props: dict, tube_fluid: str | None) -> dict:
@@ -108,6 +155,7 @@ def tube_side_flow(row: dict, side: dict, props: dict, tube_fluid: str | None) -
         "reynolds": None,
         "prandtl": None,
         "nusselt": None,
+        "nusselt_regime": None,
         "h_wm2k": None,
         "dp_bar": None,
         "friction_factor": None,
@@ -141,13 +189,19 @@ def tube_side_flow(row: dict, side: dict, props: dict, tube_fluid: str | None) -
         out["prandtl"] = round(mu * cp / (1000.0 * k), 3)
 
     if out["reynolds"] and out["prandtl"] and k:
-        n_exp = 0.4 if side_is_cold(tube_fluid) else 0.3
-        nu = 0.023 * out["reynolds"] ** 0.8 * out["prandtl"] ** n_exp
-        out["nusselt"] = round(nu, 2)
-        h = nu * k / (di / 1000.0)
-        out["h_wm2k"] = round(h, 1)
-        if not H_RANGE[0] <= h <= H_RANGE[1]:
-            out["warnings"].append("H_OUT_OF_RANGE")
+        nu, regime = tube_nusselt(
+            out["reynolds"], out["prandtl"], di, length_mm, side_is_cold(tube_fluid)
+        )
+        out["nusselt_regime"] = regime
+        if nu:
+            out["nusselt"] = round(nu, 2)
+            h = nu * k / (di / 1000.0)
+            out["h_wm2k"] = round(h, 1)
+            if not H_RANGE[0] <= h <= H_RANGE[1]:
+                out["warnings"].append("H_OUT_OF_RANGE")
+        if out["reynolds"] < RE_TURBULENT:
+            # Dittus-Boelter 只覆盖 Re ≥ 1e4;过渡区 / 层流用别的式子算,结论只能参考
+            out["warnings"].append("LOW_RE")
     else:
         for key, name in (("reynolds", "μ"), ("prandtl", "cp/λ")):
             if out[key] is None:
@@ -235,6 +289,9 @@ def shell_side_flow(row: dict, side: dict, props: dict, baffle_mm: float | None)
         out["h_wm2k"] = round(h, 1)
         if not H_RANGE[0] <= h <= H_RANGE[1]:
             out["warnings"].append("H_OUT_OF_RANGE")
+        if out["reynolds"] < SHELL_RE_MIN_H:
+            # Kern 的 Nu 拟合下限 2e3:低于它只能当量级估计
+            out["warnings"].append("LOW_RE")
     else:
         for key, name in (("reynolds", "μ"), ("prandtl", "cp/λ")):
             if out[key] is None:
@@ -247,6 +304,9 @@ def shell_side_flow(row: dict, side: dict, props: dict, baffle_mm: float | None)
         out["friction_factor"] = round(f_s, 5)
         dp_pa = f_s * g * g * (nb + 1) * (ds / 1000.0) / (2 * rho * (de / 1000.0))
         out["dp_bar"] = round(dp_pa / 1e5, 3)
+        if out["reynolds"] < SHELL_RE_MIN_DP and "LOW_RE" not in out["warnings"]:
+            # 摩擦因子拟合下限 400:更低时 Δp 只作量级参考
+            out["warnings"].append("LOW_RE")
     else:
         out["missing"].append("密度")
     return out
@@ -324,26 +384,81 @@ def _side_phase(side: dict) -> str:
     return "liquid"
 
 
-def thermal_resistance(h_i: float | None, h_o: float | None) -> float | None:
-    """1/U_clean(不含污垢)。h 缺失返回 None。"""
+def area_basis_ratio(d_o: float | None, d_i: float | None) -> float:
+    """面积基准折算比 β = d_o / d_i。
+
+    标准公称面积按**外径**基准,而管程膜系数按**内径**基准算,必须乘这个比值
+    才能相加。几何不成立(d_i 缺失或 ≥ d_o)时返回 1.0,并由 `basis_ok=False` 报出来。
+    """
+    do, di = _num(d_o), _num(d_i)
+    if not do or not di or di <= 0 or do <= 0 or do < di:
+        return 1.0
+    return do / di
+
+
+def wall_resistance(
+    d_o: float | None, d_i: float | None, wall_lambda: float | None = None
+) -> float:
+    """管壁导热热阻 R_wall = d_o·ln(d_o/d_i) / (2λ),已折算到外表面(m²·K/W)。
+
+    材质缺省按碳钢 45 W/(m·K)(见 `WALL_LAMBDA_WMK`);几何不成立时返回 0。
+    """
+    do, di = _num(d_o), _num(d_i)
+    lam = _num(wall_lambda) or WALL_LAMBDA_WMK
+    if not do or not di or di <= 0 or do <= di or lam <= 0:
+        return 0.0
+    # d_o 进的是 mm,先换 m:R_wall = d_o·ln(d_o/d_i)/(2λ) 才是 m²·K/W
+    return (do / 1000.0) * math.log(do / di) / (2.0 * lam)
+
+
+def thermal_resistance(
+    h_i: float | None, h_o: float | None, ratio: float = 1.0, r_wall: float = 0.0
+) -> float | None:
+    """1/U_clean(不含污垢):管内侧按 β=d_o/d_i 折到外表面,再串管壁导热。"""
     if not h_i or not h_o or h_i <= 0 or h_o <= 0:
         return None
-    return 1.0 / h_i + 1.0 / h_o
+    return ratio / h_i + (r_wall or 0.0) + 1.0 / h_o
 
 
-def u_from_h(h_i: float | None, h_o: float | None, r_tube, r_shell) -> dict:
-    """由两侧膜系数与污垢算 U_clean / U_dirty。缺 h 就返回 None,不猜。"""
-    base = thermal_resistance(h_i, h_o)
-    if base is None:
-        return {"u_clean_wm2k": None, "u_dirty_wm2k": None, "r_total": None}
+def u_from_h(
+    h_i: float | None,
+    h_o: float | None,
+    r_tube,
+    r_shell,
+    d_o: float | None = None,
+    d_i: float | None = None,
+    wall_lambda: float | None = None,
+) -> dict:
+    """由两侧膜系数与污垢算 U_clean / U_dirty。缺 h 就返回 None,不猜。
+
+    口径(全部折算到**管外表面**,与标准公称面积 A1 同基准):
+
+    >>> 1/U_dirty = (1/h_tube + R_tube)·d_o/d_i + R_wall + R_shell + 1/h_shell
+    >>> 1/U_clean = (1/h_tube)·d_o/d_i + R_wall + 1/h_shell
+    """
+    ratio = area_basis_ratio(d_o, d_i)
+    r_wall = wall_resistance(d_o, d_i, wall_lambda)
+    basis_ok = bool(_num(d_o) and _num(d_i) and (_num(d_i) or 0) > 0 and _num(d_o) >= _num(d_i))
+    clean = thermal_resistance(h_i, h_o, ratio, r_wall)
+    if clean is None:
+        return {
+            "u_clean_wm2k": None,
+            "u_dirty_wm2k": None,
+            "r_total": None,
+            "r_basis": round(ratio, 4),
+            "r_wall": round(r_wall, 6),
+            "basis_ok": basis_ok,
+        }
     rt = _num(r_tube) or 0.0
     rs = _num(r_shell) or 0.0
-    u_clean = 1.0 / base
-    u_dirty = 1.0 / (base + rt + rs)
+    dirty = clean + ratio * rt + rs
     return {
-        "u_clean_wm2k": round(u_clean, 1),
-        "u_dirty_wm2k": round(u_dirty, 1),
-        "r_total": round(base + rt + rs, 6),
+        "u_clean_wm2k": round(1.0 / clean, 1),
+        "u_dirty_wm2k": round(1.0 / dirty, 1),
+        "r_total": round(dirty, 6),
+        "r_basis": round(ratio, 4),
+        "r_wall": round(r_wall, 6),
+        "basis_ok": basis_ok,
     }
 
 
@@ -380,7 +495,7 @@ def candidates(
     lmtd = case.get("lmtd") or {}
     dt = _num(lmtd.get("used_c"))
     f = _num(lmtd.get("f")) or 1.0
-    dt_eff = (dt * f) if dt else None
+    dt_eff = (dt * f) if dt else None  # L1 口径(Aspen F),只作对照
     u_back = _num((case.get("u") or {}).get("back_calc_wm2k")) or _num(
         (case.get("u") or {}).get("aspen_wm2k")
     )
@@ -416,7 +531,7 @@ def candidates(
     if duty is None:
         notes.append(BLOCK_HINT["NO_DUTY"])
         return base
-    if dt_eff is None:
+    if dt is None:
         notes.append(BLOCK_HINT["NO_DT"])
         return base
     if a_req is None:
@@ -448,7 +563,7 @@ def candidates(
                 shell_key,
                 a_req,
                 duty,
-                dt_eff,
+                dt,
                 std_row_key=geom.get("key"),
             )
         )
@@ -481,8 +596,8 @@ def manual_candidate(case: dict, geom: dict, side_props: dict | None = None) -> 
     a_req = _num((case.get("area") or {}).get("required_m2"))
     duty = _num(case.get("duty_kw"))
     dt = _num((case.get("lmtd") or {}).get("used_c"))
-    f = _num((case.get("lmtd") or {}).get("f")) or 1.0
-    dt_eff = (dt * f) if dt else None
+    if not dt:
+        return None
     full = {
         "std_row_key": None,
         "dn_mm": _num(geom.get("shell_id_mm")),
@@ -498,9 +613,7 @@ def manual_candidate(case: dict, geom: dict, side_props: dict | None = None) -> 
         "arrangement": geom.get("arrangement") or "triangular",
         "geom_source": "manual",
     }
-    return _build_candidate(
-        case, full, side_props or {}, tube_fluid, shell_key, a_req, duty, dt_eff
-    )
+    return _build_candidate(case, full, side_props or {}, tube_fluid, shell_key, a_req, duty, dt)
 
 
 def _build_candidate(
@@ -511,21 +624,55 @@ def _build_candidate(
     shell_key: str | None,
     a_req: float | None,
     duty: float | None,
-    dt_eff: float | None,
+    dt_base: float | None,
     std_row_key: str | None = None,
 ) -> dict:
-    """把一条几何(标准行或人工填)算成候选:两侧水力 + U + 接管。"""
+    """把一条几何(标准行或人工填)算成候选:两侧水力 + U + 接管 + F_T。
+
+    平均温差按**本条几何自己的管程数**算 F_T:单程 F=1(逆流即精确),
+    多程按 1-2 / 1-2n 的 F_T(R,S)。不再沿用 L1 的 Aspen F —— 那个 F 属于
+    设备实际结构,与候选行的程数无关。
+    """
     tube_side = (case.get("sides") or {}).get(tube_fluid) if tube_fluid else None
     shell_side = (case.get("sides") or {}).get(shell_key) if shell_key else None
+    passes = int(_num(geom.get("tube_passes")) or 1)
+    sides = case.get("sides") or {}
+    hot = case.get("hot") or sides.get("hot") or {}
+    cold = case.get("cold") or sides.get("cold") or {}
+    if passes <= 1:
+        f_t, f_note = 1.0, "single_pass"
+    else:
+        f_t, f_note = params.ft_correction(
+            hot.get("t_in_c"), hot.get("t_out_c"), cold.get("t_in_c"), cold.get("t_out_c")
+        )
+    dt_eff = round(dt_base * f_t, 3) if (dt_base and f_t) else None
+
     b = baffle_spacing_mm(geom.get("shell_id_mm"))
     t = tube_side_flow(geom, tube_side or {}, side_props.get(tube_fluid or "", {}), tube_fluid)
     s = shell_side_flow(geom, shell_side or {}, side_props.get(shell_key or "", {}), b)
+
+    # 公用工程侧是等温相变(饱和蒸汽 / 制冷剂)时,单相 Dittus-Boelter / Kern 一律不适用:
+    # 该侧膜系数置空并标出 L2 边界,由判定层给"转 EDR"的结论,不硬套单相式。
+    limit = None
+    if (case.get("utility") or {}).get("isothermal"):
+        for key, side_out in ((tube_fluid, t), (shell_key, s)):
+            if key == "utility":
+                side_out["h_wm2k"] = None
+                side_out["nusselt"] = None
+                side_out["missing"].append("公用工程等温相变")
+                limit = "UTILITY_ISOTHERMAL"
+
     u = u_from_h(
         t["h_wm2k"],
         s["h_wm2k"],
         (case.get("fouling") or {}).get("tube"),
         (case.get("fouling") or {}).get("shell"),
+        geom.get("tube_od_mm"),
+        geom.get("tube_id_mm"),
     )
+    warnings = list(dict.fromkeys(t["warnings"] + s["warnings"]))
+    if u["basis_ok"] is False:
+        warnings.append("U_BASIS")
     item = {
         **geom,
         "std_row_key": std_row_key if std_row_key is not None else geom.get("std_row_key"),
@@ -534,6 +681,9 @@ def _build_candidate(
         "area_ratio": round(_num(geom.get("area_m2")) / a_req, 3)
         if (a_req and _num(geom.get("area_m2")))
         else None,
+        "f_t": f_t,
+        "f_t_note": f_note,
+        "dt_eff_c": dt_eff,
         "area_needed_m2": (
             round(duty * 1000.0 / (u["u_dirty_wm2k"] * dt_eff), 1)
             if (u["u_dirty_wm2k"] and dt_eff and duty)
@@ -552,6 +702,8 @@ def _build_candidate(
         },
         "baffle_mm": b,
         "geom_source": geom.get("geom_source") or "standard",
+        "l2_limit": limit,
+        "warnings": warnings,
     }
     item["area_need_ratio"] = (
         round(item["area_needed_m2"] / item["area_std_m2"], 3)
@@ -576,10 +728,15 @@ def _filter_rows(source: standards.Snapshot, a_req: float | None) -> list:
 
 
 def _rank(items: list[dict], limit: int) -> list[dict]:
-    """按"公称面积/需求面积"最接近 1 排序(压降与判定由 `rating` 做,这里不越界)。"""
+    """按"需求面积/公称面积"最接近 1 排序(判定与压降由 `rating` 做,这里不越界)。
+
+    有 `A_need` 时以它为准 —— `A_req` 是 L1 经验 U 的产物,只作对照。
+    """
 
     def key(item):
-        ratio = item.get("area_ratio")
+        ratio = item.get("area_need_ratio")
+        if ratio is None:
+            ratio = item.get("area_ratio")
         return abs((ratio or 0) - 1.0)
 
     return sorted(items, key=key)[:limit]

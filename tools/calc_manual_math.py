@@ -174,27 +174,38 @@ FORMULAS: dict[str, list[tuple[str, str]]] = {
             "m 为面积裕量，默认 0.30",
         )
     ],
-    "P_design = max(1.1 · P_op, P_op + 1 bar)": [
+    "P_g = P_op − 1.01325 bar ； P_design = max(1.1 · P_g, P_g + 1 bar)": [
         (
-            r"P_{\text{design}}=\max\left(1.1P_{\text{op}},\ P_{\text{op}}"
-            r"+1\ \text{bar}\right)",
+            r"P_g=P_{\text{op}}-1.01325\ \text{bar}",
             "",
+        ),
+        (
+            r"P_{\text{design}}=\max\left(1.1P_g,\ P_g+1\ \text{bar}\right)",
+            "表压口径；每侧 P_op 取进出口较大值",
+        ),
+    ],
+    "P_op < 1.01325 bar(绝) → P_design = max(1.0 bar, 1.01325 − P_op)": [
+        (
+            r"P_{\text{op}}<1.01325\ \text{bar}\left(\text{绝}\right)"
+            r"\ \Rightarrow\ P_{\text{design}}=\max\left(1.0\ \text{bar},\ "
+            r"1.01325-P_{\text{op}}\right)",
+            "真空侧按设计外压取值",
         )
     ],
     "T_design = T_max + ΔT_offset": [
         (r"T_{\text{design}}=T_{\max}+\Delta T_{\text{offset}}", ""),
     ],
-    "ΔP_allow,gas = max(0.10 · P_op, 0.2 bar)": [
+    "ΔP_allow,gas = min(max(0.10 · P_g, 0.05 bar), 0.5 bar)": [
         (
-            r"\Delta P_{\text{allow,gas}}=\max\left(0.10P_{\text{op}},\ "
-            r"0.2\ \text{bar}\right)",
+            r"\Delta P_{\text{allow,gas}}=\min\left(\max\left(0.10P_g,\ "
+            r"0.05\ \text{bar}\right),\ 0.5\ \text{bar}\right)",
             "",
         )
     ],
-    "ΔP_allow,liq = max(0.20 · P_op, 0.2 bar)": [
+    "ΔP_allow,liq = min(max(0.20 · P_g, 0.2 bar), 1.0 bar)": [
         (
-            r"\Delta P_{\text{allow,liq}}=\max\left(0.20P_{\text{op}},\ "
-            r"0.2\ \text{bar}\right)",
+            r"\Delta P_{\text{allow,liq}}=\min\left(\max\left(0.20P_g,\ "
+            r"0.2\ \text{bar}\right),\ 1.0\ \text{bar}\right)",
             "",
         )
     ],
@@ -206,26 +217,44 @@ FORMULAS: dict[str, list[tuple[str, str]]] = {
             "",
         )
     ],
-    "A1 = n · π · d_o · (L − 2δ − 2L1)": [
-        (r"A_1=n\pi d_o\left(L-2\delta-2L_1\right)", ""),
+    "A1 = n · π · d_o · (L − 2δ_ts − 2L1)": [
+        (r"A_1=n\pi d_o\left(L-2\delta_{\text{ts}}-2L_1\right)", ""),
     ],
     "A_flow = (n / Np) · π · d_i² / 4": [
         (r"A_{\text{flow}}=\frac{n}{N_p}\cdot\frac{\pi d_i^2}{4}", ""),
     ],
-    "v = Q_v / A_flow": [
-        (r"v=\frac{Q_v}{A_{\text{flow}}}", ""),
-    ],
-    "Re = 4 · (m/3600) · Np / (n · π · d_i · μ)": [
+    "v = Q_v / (3600 · A_flow)": [
         (
-            r"\mathrm{Re}=\frac{4\left(m/3600\right)N_p}{n\pi d_i\mu}",
-            "管程雷诺数",
+            r"v=\frac{Q_v}{3600\,A_{\text{flow}}}",
+            "Q_v 为 m³/h，/3600 换 m³/s",
+        )
+    ],
+    "Re = 4 · (m/3600) · Np / (n · π · d_i · (μ/1000))": [
+        (
+            r"\mathrm{Re}=\frac{4\left(m/3600\right)N_p}"
+            r"{n\pi d_i\left(\mu/1000\right)}",
+            "管程雷诺数；μ 为 cP，/1000 换 Pa·s",
         )
     ],
     "Pr = μ · c_p / (1000 · λ)": [
         (r"\Pr=\frac{\mu c_p}{1000\lambda}", ""),
     ],
     "Nu = 0.023 · Re^0.8 · Pr^n": [
-        (r"\mathrm{Nu}=0.023\,\mathrm{Re}^{0.8}\Pr^{n}", ""),
+        (r"\mathrm{Nu}=0.023\,\mathrm{Re}^{0.8}\Pr^{n}", "Dittus–Boelter，Re ≥ 1e4"),
+    ],
+    "Nu = (f/8) · (Re − 1000) · Pr / (1 + 12.7 · √(f/8) · (Pr^(2/3) − 1))": [
+        (
+            r"\mathrm{Nu}=\frac{\left(f/8\right)\left(\mathrm{Re}-1000\right)\Pr}"
+            r"{1+12.7\sqrt{f/8}\left(\Pr^{2/3}-1\right)}",
+            "Gnielinski，2300 ≤ Re < 1e4；f = (0.79 ln Re − 1.64)⁻²",
+        )
+    ],
+    "Nu = 1.86 · (Re · Pr · d_i / L)^(1/3) ，下限 3.66": [
+        (
+            r"\mathrm{Nu}=1.86\left(\frac{\mathrm{Re}\Pr d_i}{L}\right)^{1/3}"
+            r"\quad\left(\text{下限 }3.66\right)",
+            "Sieder–Tate 层流式，Re < 2300",
+        )
     ],
     "h = Nu · λ / d_i": [
         (r"h=\frac{\mathrm{Nu}\,\lambda}{d_i}", "管程对流传热系数"),
@@ -260,31 +289,66 @@ FORMULAS: dict[str, list[tuple[str, str]]] = {
     "N_b = round(L / B) − 1": [
         (r"N_b=\text{round}\left(L/B\right)-1", "折流板数"),
     ],
-    "Δp = f · G² · (N_b + 1) · D_s / (2 · ρ · d_e)": [
-        (r"\Delta p=\frac{f G^2\left(N_b+1\right)D_s}{2\rho d_e}", ""),
-    ],
-    "d_req = sqrt(4 · Q_v / (3600 · π · v))": [
-        (r"d_{\text{req}}=\sqrt{\frac{4Q_v}{3600\pi v}}", ""),
-    ],
-    "1/U_dirty = 1/h_tube + R_tube + R_shell + 1/h_shell": [
+    "Δp = f · G² · (N_b + 1) · D_s / (2 · ρ · d_e) / 1e5 [bar]": [
         (
-            r"\frac{1}{U_{\text{dirty}}}=\frac{1}{h_{\text{tube}}}"
-            r"+R_{\text{tube}}+R_{\text{shell}}+\frac{1}{h_{\text{shell}}}",
+            r"\Delta p=\frac{f G^2\left(N_b+1\right)D_s}{2\rho d_e}"
+            r"\quad\left[\text{Pa}\right]\ \rightarrow\ /10^5\ \left[\text{bar}\right]",
             "",
         )
     ],
-    "1/U_clean = 1/h_tube + 1/h_shell": [
+    "d_req = 1000 · sqrt(4 · Q_v / (3600 · π · v)) [mm]": [
+        (
+            r"d_{\text{req}}=1000\sqrt{\frac{4Q_v}{3600\pi v}}"
+            r"\quad\left[\text{mm}\right]",
+            "开方结果为 m，×1000 换 mm",
+        )
+    ],
+    "1/U_dirty = (1/h_tube + R_tube)·d_o/d_i + R_wall + R_shell + 1/h_shell": [
+        (
+            r"\frac{1}{U_{\text{dirty}}}=\left(\frac{1}{h_{\text{tube}}}"
+            r"+R_{\text{tube}}\right)\frac{d_o}{d_i}+R_{\text{wall}}"
+            r"+R_{\text{shell}}+\frac{1}{h_{\text{shell}}}",
+            "管内侧热阻与污垢按 d_o/d_i 折到管外表面",
+        )
+    ],
+    "1/U_clean = (1/h_tube)·d_o/d_i + R_wall + 1/h_shell": [
         (
             r"\frac{1}{U_{\text{clean}}}=\frac{1}{h_{\text{tube}}}"
-            r"+\frac{1}{h_{\text{shell}}}",
+            r"\frac{d_o}{d_i}+R_{\text{wall}}+\frac{1}{h_{\text{shell}}}",
             "",
         )
     ],
-    "A_need = |Q| / (U_dirty · ΔTm · F)": [
+    "R_wall = d_o · ln(d_o/d_i) / (2 · λ_wall)": [
+        (
+            r"R_{\text{wall}}=\frac{d_o\ln\left(d_o/d_i\right)}{2\lambda_{\text{wall}}}",
+            "λ_wall 默认 45 W/(m·K)",
+        )
+    ],
+    "A_need = |Q| / (U_dirty · ΔTm · F_T)": [
         (
             r"A_{\text{need}}=\frac{\left|Q\right|}"
-            r"{U_{\text{dirty}}\Delta T_m F}",
+            r"{U_{\text{dirty}}\,\Delta T_m\,F_T}",
+            "ΔTm 为逆流 LMTD，F_T 按本条候选管程数",
+        )
+    ],
+    "S = (t_c,out − t_c,in) / (T_h,in − t_c,in) ； R = (T_h,in − T_h,out) / (t_c,out − t_c,in)": [
+        (
+            r"S=\frac{t_{c,\text{out}}-t_{c,\text{in}}}"
+            r"{T_{h,\text{in}}-t_{c,\text{in}}}",
             "",
+        ),
+        (
+            r"R=\frac{T_{h,\text{in}}-T_{h,\text{out}}}"
+            r"{t_{c,\text{out}}-t_{c,\text{in}}}",
+            "",
+        ),
+    ],
+    "F_T = √(R²+1)·ln((1−S)/(1−R·S)) / ((R−1)·ln((2−S(R+1−√(R²+1)))/(2−S(R+1+√(R²+1)))))": [
+        (
+            r"F_T=\frac{\sqrt{R^2+1}\ \ln\frac{1-S}{1-RS}}"
+            r"{\left(R-1\right)\ln\frac{2-S\left(R+1-\sqrt{R^2+1}\right)}"
+            r"{2-S\left(R+1+\sqrt{R^2+1}\right)}}",
+            "1-2 / 1-2n 程；R = 1 时用极限式",
         )
     ],
 }

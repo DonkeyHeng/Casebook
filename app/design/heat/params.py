@@ -27,19 +27,30 @@ TEMP_CROSS_DT = 1.0
 LMTD_FLAT_RATIO = 1e-3
 # 设计温度默认附加值(℃),方案 §5.5 允许 15~30
 DESIGN_T_DEFAULT_OFFSET = 20.0
-# 设计压力:取操作压力 ×1.1 与 操作压力 +1 bar 的较大者(方案 §5.4)
+# 标准大气压(bar 绝)。Aspen 给的是绝压,国标设计压力与型号编码是表压,必须减掉它
+P_ATM_BAR = 1.01325
+# 设计压力:取表压 ×1.1 与 表压 +1 bar 的较大者(方案 §5.4)
 DESIGN_P_FACTOR = 1.1
 DESIGN_P_MARGIN_BAR = 1.0
-# 允许压降默认:气体 0.1×P,液体 0.2×P,但不低于 0.2 bar(方案 §5.6)
+# 真空容器按 GB/T 151 取 0.1 MPa 设计外压,不拿 P_op+1 bar 当内压
+DESIGN_VACUUM_BAR = 1.0
+# 允许压降默认:气体 0.1×表压,液体 0.2×表压;各带上限,避免高压侧放出几 bar 的预算
 DP_ALLOW_GAS_RATIO = 0.10
 DP_ALLOW_LIQUID_RATIO = 0.20
-DP_ALLOW_FLOOR_BAR = 0.2
+DP_ALLOW_FLOOR_BAR = 0.2  # 液相下限
+DP_ALLOW_GAS_FLOOR_BAR = 0.05  # 常压/真空气相:0.2 bar 偏松,按 0.05 bar 收
+DP_ALLOW_LIQUID_CAP_BAR = 1.0
+DP_ALLOW_GAS_CAP_BAR = 0.5
+# 1 壳程多管程温差修正系数下限:低于此值不宜采用(设计惯例 0.8,简捷校核放到 0.75)
+FT_MIN = 0.75
+# 温差修正系数算式的端差容差(K):两侧温差小于它按"等温侧"处理,F 取 1
+FT_ISOTHERMAL_DT = 0.05
 
 # 拦截代码 → 中文提示(界面、导出共用)
 BLOCKER_TEXT = {
     "PHASE_CHANGE": "相变工况:工艺侧汽化率变化,纯显热 LMTD 不适用;须转 EDR 分段计算",
     "NEAR_ISOTHERMAL_PROCESS": "工艺侧近等温:端差退化,纯显热 LMTD 不可靠;须转 EDR",
-    "TEMP_CROSS": "温度交叉:逆流端差 ≤ 0,LMTD 无定义;须转 EDR",
+    "TEMP_CROSS": "温度交叉 / 夹点:逆流端差 ≤ 1 ℃,LMTD 无定义;须转 EDR",
     "MISSING_PROCESS_TEMPS": "缺工艺侧进出口温度:无法计算 LMTD",
     "MISSING_DUTY": "缺设备热负荷:无法计算 U 与需求面积",
     "MULTI_STREAM": "多股 / 多侧换热(MHeatX 或多端口):L1 不处理",
@@ -59,6 +70,7 @@ WARNING_TEXT = {
     "F_UNCOVERED": "F 修正系数未取得:按纯逆流(F=1)计算;单壳程多管程实际约 0.85–0.9,校核时按此折算",
     "TUBE_FLUID_RULE": "管 / 壳程分配为规则建议,未经用户确认",
     "DTLM_FROM_ASPEN": "平均温差直接取 Aspen HX_DTLM,未独立复算",
+    "VACUUM_SIDE": "该侧操作压力低于大气压:按真空外压 0.1 MPa 设计,另需做外压失稳校核",
 }
 
 
@@ -95,12 +107,31 @@ def lmtd(th_in: float, th_out: float, tc_in: float, tc_out: float) -> tuple[floa
     return (d1 - d2) / math.log(d1 / d2), "ok"
 
 
+def is_vacuum(p_op_bar: float | None) -> bool:
+    """操作压力是否为负压(绝压 < 1 个大气压)。缺值不算真空。"""
+    p = _num(p_op_bar)
+    return p is not None and p < P_ATM_BAR - 1e-9
+
+
+def gauge_pressure(p_op_bar: float | None) -> float | None:
+    """绝压 → 表压(bar)。负压时为负值,不做 0 截断。"""
+    p = _num(p_op_bar)
+    return None if p is None else p - P_ATM_BAR
+
+
 def design_pressure(p_op_bar: float | None) -> float | None:
-    """设计压力 = max(1.1×P_op, P_op+1 bar);P_op 缺失返回 None。"""
+    """设计压力(bar,**表压**);入参是 Aspen 的操作压力 bar(绝)。缺失返回 None。
+
+    正压:`max(1.1×P_g, P_g+1 bar)`;真空(`P_op < 1 个大气压`):按 GB/T 151 取
+    0.1 MPa 设计外压,不能用 `P_op+1 bar` 算成正压内压。
+    """
     p = _num(p_op_bar)
     if p is None:
         return None
-    return round(max(p * DESIGN_P_FACTOR, p + DESIGN_P_MARGIN_BAR), 2)
+    if is_vacuum(p):
+        return round(max(DESIGN_VACUUM_BAR, P_ATM_BAR - p), 2)
+    pg = p - P_ATM_BAR
+    return round(max(pg * DESIGN_P_FACTOR, pg + DESIGN_P_MARGIN_BAR), 2)
 
 
 def design_temperature(t_max_c: float | None, offset: float | None = None) -> float | None:
@@ -117,12 +148,64 @@ def design_temperature(t_max_c: float | None, offset: float | None = None) -> fl
 
 
 def allowable_dp(p_op_bar: float | None, phase: str | None) -> float | None:
-    """允许压降估算:气体 10%P、液体 20%P,下限 0.2 bar。"""
+    """允许压降估算(bar):气体 10%、液体 20% 表压,各带上下限。
+
+    下限:液相 0.2 bar、气相 0.05 bar(常压/真空气相 0.2 bar 太松);
+    上限:液相 1.0 bar、气相 0.5 bar(20 bar 高压液相按 20% 会放出 4 bar,
+    那不是压降预算而是"随便流")。
+    """
     p = _num(p_op_bar)
     if p is None:
         return None
-    ratio = DP_ALLOW_GAS_RATIO if phase == "gas" else DP_ALLOW_LIQUID_RATIO
-    return round(max(p * ratio, DP_ALLOW_FLOOR_BAR), 3)
+    pg = max(p - P_ATM_BAR, 0.0)
+    if phase == "gas":
+        value = min(max(pg * DP_ALLOW_GAS_RATIO, DP_ALLOW_GAS_FLOOR_BAR), DP_ALLOW_GAS_CAP_BAR)
+    else:
+        value = min(max(pg * DP_ALLOW_LIQUID_RATIO, DP_ALLOW_FLOOR_BAR), DP_ALLOW_LIQUID_CAP_BAR)
+    return round(value, 3)
+
+
+def ft_correction(
+    th_in: float | None, th_out: float | None, tc_in: float | None, tc_out: float | None
+) -> tuple[float | None, str]:
+    """1 壳程 / 2、4、6 管程的温差修正系数 F_T(R, S)。
+
+    返回 `(F, note)`,note ∈ `ok` / `isothermal` / `undefined`:
+    一侧无温变(等温相变)时 F=1(逆流即精确);`R·S ≥ 1`、`S ∉ (0,1)` 或
+    log 自变量非正时 F 无定义(`undefined`),由判定层按 `FT_MIN` 处理。
+    """
+    if None in (th_in, th_out, tc_in, tc_out):
+        return None, "undefined"
+    dth = float(th_in) - float(th_out)
+    dtc = float(tc_out) - float(tc_in)
+    span = float(th_in) - float(tc_in)
+    if dth < -FT_ISOTHERMAL_DT or dtc < -FT_ISOTHERMAL_DT:
+        return None, "undefined"  # 温度反向,工况本身不成立
+    if abs(dth) <= FT_ISOTHERMAL_DT or abs(dtc) <= FT_ISOTHERMAL_DT:
+        return 1.0, "isothermal"
+    if span <= 0:
+        return None, "undefined"
+    r = dth / dtc
+    s = dtc / span
+    if not 0.0 < s < 1.0 or r <= 0:
+        return None, "undefined"
+    if r * s >= 1.0 - 1e-9:
+        return None, "undefined"
+    try:
+        if abs(r - 1.0) < 1e-9:
+            root2 = math.sqrt(2.0)
+            den = (1.0 - s) * math.log((2.0 - s * (2.0 - root2)) / (2.0 - s * (2.0 + root2)))
+            f = root2 * s / den
+        else:
+            a = math.sqrt(r * r + 1.0)
+            num = a * math.log((1.0 - s) / (1.0 - r * s))
+            den = (r - 1.0) * math.log((2.0 - s * (r + 1.0 - a)) / (2.0 - s * (r + 1.0 + a)))
+            f = num / den
+    except (ValueError, ZeroDivisionError):
+        return None, "undefined"
+    if not math.isfinite(f) or f <= 0:
+        return None, "undefined"
+    return round(min(f, 1.0), 4), "ok"
 
 
 # ---------------------------------------------------------------- 物性(Phase 2)
@@ -139,6 +222,8 @@ CP_DERIVE_MIN_DUTY_KW = 0.5
 CP_DERIVE_MIN_DT_K = 2.0
 #: 单相判据:汽化率低于这个值就当全是液相;None 按"未知但允许"处理(相变另有拦截)
 CP_DERIVE_MAX_VAP = 0.02
+#: 纯气相判据:进出口汽化率都不低于这个值才允许按单相反推 cp
+CP_DERIVE_MIN_DRY_VAP = 0.98
 
 PROP_TEXT = {
     "aspen": "Aspen 实测",
@@ -146,6 +231,20 @@ PROP_TEXT = {
     "manual": "人工录入",
     "missing": "未取得",
 }
+
+
+def is_single_phase(vap_in: float | None, vap_out: float | None) -> bool:
+    """进出口是否都落在单相区:纯液(都 ≤0.02)或纯气(都 ≥0.98)。
+
+    汽化率未知(None)按"未知但允许"处理 —— 相变另有 `PHASE_CHANGE` 拦截,
+    这里只负责挡住"明显两相"的侧,不让潜热被折成显热。
+    """
+    values = [v for v in (_num(vap_in), _num(vap_out)) if v is not None]
+    if not values:
+        return True
+    if all(v <= CP_DERIVE_MAX_VAP for v in values):
+        return True
+    return all(v >= CP_DERIVE_MIN_DRY_VAP for v in values)
 
 
 def cp_from_duty(
@@ -193,11 +292,10 @@ def side_props(side: dict | None, stored: dict | None = None, duty_kw: float | N
     if out["cp_jkgk"] is None and side:
         vap_in = _num(side.get("vap_in"))
         vap_out = _num(side.get("vap_out"))
-        single_phase = all(v is None or v <= CP_DERIVE_MAX_VAP for v in (vap_in, vap_out))
         dt = None
         if side.get("t_in_c") is not None and side.get("t_out_c") is not None:
             dt = float(side["t_in_c"]) - float(side["t_out_c"])
-        if single_phase:
+        if is_single_phase(vap_in, vap_out):
             derived = cp_from_duty(duty_kw, side.get("mass_flow_kgh"), dt)
             if derived is not None:
                 out["cp_jkgk"] = derived
@@ -270,8 +368,12 @@ def build_sides(block, connections, streams) -> dict:
                 rec.setdefault("inlets", [])
                 if _get(conn, "stream") not in rec["inlets"]:
                     rec["inlets"].append(_get(conn, "stream"))
+                # 该侧的物性与流量一律按**进口流股**取(不做进出口平均),显式钉住,
+                # 免得连接顺序变化时物性来源跟着变
+                rec["stream"] = _get(stream, "name")
                 rec["t_in_c"] = _num(_get(stream, "temperature_c"))
                 rec["vap_in"] = _num(_get(stream, "vap_frac"))
+                rec["p_in_bar"] = _num(_get(stream, "pressure_bar"))
                 if rec.get("p_bar") is None:
                     rec["p_bar"] = _num(_get(stream, "pressure_bar"))
                 if rec.get("mass_flow_kgh") is None:
@@ -281,6 +383,7 @@ def build_sides(block, connections, streams) -> dict:
             elif direction == "out":
                 rec["t_out_c"] = _num(_get(stream, "temperature_c"))
                 rec["vap_out"] = _num(_get(stream, "vap_frac"))
+                rec["p_out_bar"] = _num(_get(stream, "pressure_bar"))
             else:
                 _merge_side(rec, stream)
         return sides
@@ -320,10 +423,13 @@ def build_sides(block, connections, streams) -> dict:
                 # 汽化率独立于温度取值:块上有温度时也要拿到进口相态,否则自动 U 会把两相判成未知
                 if process["vap_in"] is None:
                     process["vap_in"] = _num(_get(stream, "vap_frac"))
+                process["p_in_bar"] = _num(_get(stream, "pressure_bar"))
                 if process["p_bar"] is None:
                     process["p_bar"] = _num(_get(stream, "pressure_bar"))
                 if process["mass_flow_kgh"] is None:
                     process["mass_flow_kgh"] = _num(_get(stream, "mass_flow_kgh"))
+            elif _get(conn, "direction") == "out":
+                process["p_out_bar"] = _num(_get(stream, "pressure_bar"))
         if process["p_bar"] is None:
             # 没有连接流股时退回块上的泵式压力字段(有的模型 HEATER 也带 P_IN/P_OUT)
             process["p_bar"] = _num(_get(block, "p_in_bar"))
@@ -490,6 +596,25 @@ def _is_electric(uid: str | None) -> bool:
     return str(uid or "").upper().startswith("ELE")
 
 
+def operating_pressure(side: dict | None) -> float | None:
+    """该侧用于设计压力的操作压力(bar 绝):取进出口的**较大值**。
+
+    换热器两侧压力沿程下降,设计压力按最高操作压力取,所以不能只用进口值。
+    """
+    if not side:
+        return None
+    values = [
+        value
+        for value in (
+            _num(side.get("p_in_bar")),
+            _num(side.get("p_out_bar")),
+            _num(side.get("p_bar")),
+        )
+        if value is not None
+    ]
+    return max(values) if values else None
+
+
 def check_tube_fluid_boundaries(kind: str, value: str | None) -> list[str]:
     """管程分配越界检查;返回拦截代码(空列表 = 合法)。"""
     message = data.check_tube_fluid(kind, value)
@@ -562,6 +687,8 @@ def build_design(
         if not side:
             return {
                 "p_op_bar": None,
+                "p_op_bar_g": None,
+                "vacuum": None,
                 "p_design_bar": None,
                 "t_design_c": None,
                 "dp_allow_bar": None,
@@ -569,15 +696,20 @@ def build_design(
         temps = [t for t in (side.get("t_in_c"), side.get("t_out_c")) if t is not None]
         t_max = max(temps) if temps else None
         phase = "gas" if side.get("vap_in", 0) and side.get("vap_in") >= 0.5 else "liquid"
+        p_op = operating_pressure(side)
         return {
-            "p_op_bar": side.get("p_bar"),
-            "p_design_bar": design_pressure(side.get("p_bar")),
+            "p_op_bar": p_op,
+            "p_op_bar_g": round(gauge_pressure(p_op), 3) if p_op is not None else None,
+            "vacuum": is_vacuum(p_op) if p_op is not None else None,
+            "p_design_bar": design_pressure(p_op),
             "t_design_c": design_temperature(t_max),
-            "dp_allow_bar": allowable_dp(side.get("p_bar"), phase),
+            "dp_allow_bar": allowable_dp(p_op, phase),
         }
 
     tube_cond = _conditions(tube_side)
     shell_cond = _conditions(shell_side)
+    if tube_cond["vacuum"] or shell_cond["vacuum"]:
+        warnings.append("VACUUM_SIDE")
 
     # 污垢热阻(按管/壳程查表;查不到就是 None,不猜档)
     fouling_tube = data.fouling_value(fouling_cfg, fouling_tube_key)
