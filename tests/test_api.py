@@ -96,13 +96,15 @@ def test_http_entry() -> None:
             check(f"HTTP:静态路径穿越被拒 {probe}", call("GET", probe) == 403)
         check("HTTP:首页仍可读", call("GET", "/") == 200)
 
-        # 两册《计算说明书》:管道页 / 泵页的「导出计算书」直接下发 docs 里的 Word 原件。
+        # 三册《计算说明书》:管道页 / 泵页的「导出计算书」与换热页的「导出说明书」
+        # 直接下发 docs 里的 Word 原件。
         # 只认"是个能打开的 docx + 中文名解得回来",不卡字节数 —— 说明书一改版就变。
         import urllib.parse
 
         for kind, title in (
             ("pipe", "Casebook-管路选型计算说明书.docx"),
             ("pump", "Casebook-泵计算说明书.docx"),
+            ("hx", "Casebook-换热器选型计算说明书.docx"),
         ):
             req = urllib.request.Request(
                 base + f"/api/manuals/{kind}.docx", headers={"X-Casebook-Client": "1"}

@@ -12,8 +12,13 @@ ROOT = Path(__file__).resolve().parents[1]
 DOCS = {
     "pipe": ROOT / "docs" / "casebook-pipe-calc-manual.md",
     "pump": ROOT / "docs" / "casebook-pump-calc-manual.md",
+    "hx": ROOT / "docs" / "casebook-hx-calc-manual.md",
 }
-TITLES = {"泵计算说明书": "pump", "管路选型计算说明书": "pipe"}
+TITLES = {
+    "泵计算说明书": "pump",
+    "管路选型计算说明书": "pipe",
+    "换热器选型计算说明书": "hx",
+}
 
 SECTION_RE = re.compile(r"(?<![\d.])(\d+(?:\.\d+){0,2})\s*节")
 CHAPTER_RE = re.compile(r"第\s*(\d+)\s*章")
@@ -97,17 +102,11 @@ def main() -> int:
         refs = references(lines)
         broken: list[str] = []
         for number, kind, value in refs:
-            if kind == "section":
-                ok = value in sections
-            elif kind == "section@pipe":
-                ok = value in cache["pipe"][0]
-            elif kind == "section@pump":
-                ok = value in cache["pump"][0]
-            elif kind == "table@pipe":
-                ok = value in cache["pipe"][1]
-            elif kind == "table@pump":
-                ok = value in cache["pump"][1]
-            elif kind == "chapter":
+            if kind.startswith("section@"):
+                ok = value in cache[kind.split("@", 1)[1]][0]
+            elif kind.startswith("table@"):
+                ok = value in cache[kind.split("@", 1)[1]][1]
+            elif kind in ("section", "chapter"):
                 ok = value in sections
             elif kind in ("table", "app_table"):
                 ok = value in tables
@@ -127,7 +126,7 @@ def main() -> int:
     if failed:
         print(f"FAILED: {failed} 处断链")
         return 1
-    print("PASS: 两份说明书交叉引用 100% 命中")
+    print("PASS: 三册说明书交叉引用 100% 命中")
     return 0
 
 

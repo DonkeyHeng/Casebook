@@ -31,10 +31,12 @@ ROOT = Path(__file__).resolve().parents[1]
 DOCS = {
     "pipe": ROOT / "docs" / "casebook-pipe-calc-manual.md",
     "pump": ROOT / "docs" / "casebook-pump-calc-manual.md",
+    "hx": ROOT / "docs" / "casebook-hx-calc-manual.md",
 }
 DOCX = {
     "pipe": ROOT / "docs" / "casebook-pipe-calc-manual.docx",
     "pump": ROOT / "docs" / "casebook-pump-calc-manual.docx",
+    "hx": ROOT / "docs" / "casebook-hx-calc-manual.docx",
 }
 
 FULL_PATH = re.compile(r"\\Data\\(?:Streams|Blocks)\\[^\s，。；、（）()|`]+")
@@ -341,6 +343,8 @@ def check_all() -> list[Issue]:
         issues.extend(check_text(kind, texts[kind]))
         issues.extend(check_docx(kind, texts[kind]))
     for kind, text in texts.items():
+        if kind not in ("pipe", "pump"):
+            continue  # SHARED 是管路 / 泵两册共用的输送类事实,换热册不涉及
         compact = _norm(text)
         for phrase, why in SHARED:
             if _norm(phrase) not in compact:

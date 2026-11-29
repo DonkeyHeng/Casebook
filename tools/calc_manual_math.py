@@ -146,6 +146,147 @@ FORMULAS: dict[str, list[tuple[str, str]]] = {
     "P_估 = ρ·Q·H·g ÷ (3.6×10⁶·η)": [
         (r"P_{\text{估}}=\frac{\rho Q H g}{3.6\times 10^6\eta}", ""),
     ],
+    # ---- 换热册: L1 ----
+    "ΔT1 = T_h,in − T_c,out": [
+        (r"\Delta T_1=T_{h,\text{in}}-T_{c,\text{out}}", ""),
+    ],
+    "ΔT2 = T_h,out − T_c,in": [
+        (r"\Delta T_2=T_{h,\text{out}}-T_{c,\text{in}}", ""),
+    ],
+    "ΔTm = (ΔT1 − ΔT2) / ln(ΔT1/ΔT2)": [
+        (
+            r"\Delta T_m=\frac{\Delta T_1-\Delta T_2}"
+            r"{\ln\left(\Delta T_1/\Delta T_2\right)}",
+            "",
+        )
+    ],
+    "U_back = |Q| / (A_aspen · ΔTm,self · F)": [
+        (
+            r"U_{\text{back}}=\frac{\left|Q\right|}"
+            r"{A_{\text{aspen}}\,\Delta T_{m,\text{self}}\,F}",
+            "",
+        )
+    ],
+    "A_req = |Q| / (U_ref · ΔTm,self · F) · (1 + margin)": [
+        (
+            r"A_{\text{req}}=\frac{\left|Q\right|}"
+            r"{U_{\text{ref}}\,\Delta T_{m,\text{self}}\,F}\left(1+m\right)",
+            "m 为面积裕量，默认 0.30",
+        )
+    ],
+    "P_design = max(1.1 · P_op, P_op + 1 bar)": [
+        (
+            r"P_{\text{design}}=\max\left(1.1P_{\text{op}},\ P_{\text{op}}"
+            r"+1\ \text{bar}\right)",
+            "",
+        )
+    ],
+    "T_design = T_max + ΔT_offset": [
+        (r"T_{\text{design}}=T_{\max}+\Delta T_{\text{offset}}", ""),
+    ],
+    "ΔP_allow,gas = max(0.10 · P_op, 0.2 bar)": [
+        (
+            r"\Delta P_{\text{allow,gas}}=\max\left(0.10P_{\text{op}},\ "
+            r"0.2\ \text{bar}\right)",
+            "",
+        )
+    ],
+    "ΔP_allow,liq = max(0.20 · P_op, 0.2 bar)": [
+        (
+            r"\Delta P_{\text{allow,liq}}=\max\left(0.20P_{\text{op}},\ "
+            r"0.2\ \text{bar}\right)",
+            "",
+        )
+    ],
+    # ---- 换热册: L2 ----
+    "cp = |Q| / ((m/3600) · |ΔT|)": [
+        (
+            r"c_p=\frac{\left|Q\right|}"
+            r"{\left(m/3600\right)\left|\Delta T\right|}",
+            "",
+        )
+    ],
+    "A1 = n · π · d_o · (L − 2δ − 2L1)": [
+        (r"A_1=n\pi d_o\left(L-2\delta-2L_1\right)", ""),
+    ],
+    "A_flow = (n / Np) · π · d_i² / 4": [
+        (r"A_{\text{flow}}=\frac{n}{N_p}\cdot\frac{\pi d_i^2}{4}", ""),
+    ],
+    "v = Q_v / A_flow": [
+        (r"v=\frac{Q_v}{A_{\text{flow}}}", ""),
+    ],
+    "Re = 4 · (m/3600) · Np / (n · π · d_i · μ)": [
+        (
+            r"\mathrm{Re}=\frac{4\left(m/3600\right)N_p}{n\pi d_i\mu}",
+            "管程雷诺数",
+        )
+    ],
+    "Pr = μ · c_p / (1000 · λ)": [
+        (r"\Pr=\frac{\mu c_p}{1000\lambda}", ""),
+    ],
+    "Nu = 0.023 · Re^0.8 · Pr^n": [
+        (r"\mathrm{Nu}=0.023\,\mathrm{Re}^{0.8}\Pr^{n}", ""),
+    ],
+    "h = Nu · λ / d_i": [
+        (r"h=\frac{\mathrm{Nu}\,\lambda}{d_i}", "管程对流传热系数"),
+    ],
+    "A_c = D_s · (P − d_o) · B / P": [
+        (r"A_c=D_s\left(P-d_o\right)\frac{B}{P}", ""),
+    ],
+    "G = (m/3600) / A_c": [
+        (r"G=\frac{m/3600}{A_c}", ""),
+    ],
+    "d_e = 1.10/d_o · (P² − 0.917·d_o²)": [
+        (r"d_e=\frac{1.10}{d_o}\left(P^2-0.917d_o^2\right)", "正三角形排列"),
+    ],
+    "d_e = 4(P² − π·d_o²/4) / (π·d_o)": [
+        (
+            r"d_e=\frac{4\left(P^2-\pi d_o^2/4\right)}{\pi d_o}",
+            "正方形排列",
+        )
+    ],
+    "Re = d_e · G / μ": [
+        (r"\mathrm{Re}=\frac{d_e G}{\mu}", "壳程雷诺数"),
+    ],
+    "Nu = 0.36 · Re^0.55 · Pr^(1/3)": [
+        (r"\mathrm{Nu}=0.36\,\mathrm{Re}^{0.55}\Pr^{1/3}", ""),
+    ],
+    "h = Nu · λ / d_e": [
+        (r"h=\frac{\mathrm{Nu}\,\lambda}{d_e}", "壳程对流传热系数"),
+    ],
+    "f = exp(0.576 − 0.19·ln Re)": [
+        (r"f=\exp\left(0.576-0.19\ln\mathrm{Re}\right)", ""),
+    ],
+    "N_b = round(L / B) − 1": [
+        (r"N_b=\text{round}\left(L/B\right)-1", "折流板数"),
+    ],
+    "Δp = f · G² · (N_b + 1) · D_s / (2 · ρ · d_e)": [
+        (r"\Delta p=\frac{f G^2\left(N_b+1\right)D_s}{2\rho d_e}", ""),
+    ],
+    "d_req = sqrt(4 · Q_v / (3600 · π · v))": [
+        (r"d_{\text{req}}=\sqrt{\frac{4Q_v}{3600\pi v}}", ""),
+    ],
+    "1/U_dirty = 1/h_tube + R_tube + R_shell + 1/h_shell": [
+        (
+            r"\frac{1}{U_{\text{dirty}}}=\frac{1}{h_{\text{tube}}}"
+            r"+R_{\text{tube}}+R_{\text{shell}}+\frac{1}{h_{\text{shell}}}",
+            "",
+        )
+    ],
+    "1/U_clean = 1/h_tube + 1/h_shell": [
+        (
+            r"\frac{1}{U_{\text{clean}}}=\frac{1}{h_{\text{tube}}}"
+            r"+\frac{1}{h_{\text{shell}}}",
+            "",
+        )
+    ],
+    "A_need = |Q| / (U_dirty · ΔTm · F)": [
+        (
+            r"A_{\text{need}}=\frac{\left|Q\right|}"
+            r"{U_{\text{dirty}}\Delta T_m F}",
+            "",
+        )
+    ],
 }
 
 

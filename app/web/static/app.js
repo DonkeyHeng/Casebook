@@ -244,6 +244,14 @@ function bindEvents() {
     window.location.href = url;
   });
 
+  // 换热页「导出说明书」:同一套下发方式,取 docs/ 里的《换热器选型计算说明书》
+  const heatCalcDoc = document.getElementById("heatCalcDoc");
+  if (heatCalcDoc) heatCalcDoc.addEventListener("click", async () => {
+    const url = "/api/manuals/hx.docx";
+    if (await saveFromUrl(url)) return;
+    window.location.href = url;
+  });
+
   document.getElementById("readBtn").addEventListener("click", startRead);
 
   // 导出 Excel:给人看

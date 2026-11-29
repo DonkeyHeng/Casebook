@@ -1021,8 +1021,17 @@ has("⑮ 闸阀 ζ 改为全开值 0.17", pumpJsSrc, "zeta: 0.17");
 has("⑮ λ 口径提示带过渡区说明", pumpJsSrc, "lambda_note");
 has("⑮ 反向/自流不给选型扬程", pumpJsSrc, "反向/自流");
 
-console.log(`\n新增覆盖:${passed - basePassed} 条断言(⑥ 流股表 / ⑦ 首页 / ⑧ 家族页签 / ⑨ 常驻区块 / ⑩ λ 口径 / ⑪ 对比页 / ⑫ 报告勾选 / ⑬ 缺字段兜底 / ⑭ 详细参数折叠 / ⑮ 泵面板结构)`);
-console.log(`本轮新增:${passed - roundBase} 条断言(⑩ / ⑪ / ⑫ / ⑬ / ⑭ / ⑮)`);
+console.log("\n[新增组 ⑯] 换热说明书入口 —— 家族参数条 / 按钮 / 下发地址");
+has("⑯ 换热家族有参数条", indexHtml, 'id="heatBar"');
+has("⑯ 参数条里有导出说明书按钮", indexHtml, 'id="heatCalcDoc"');
+const appJsSrc = fs.readFileSync(path.join(ROOT, "app", "web", "static", "app.js"), "utf8");
+has("⑯ 按钮下发换热说明书", appJsSrc, "/api/manuals/hx.docx");
+const tableJsSrc = fs.readFileSync(
+  path.join(ROOT, "app", "web", "static", "views", "table.js"), "utf8");
+has("⑯ 参数条跟随换热家族显隐", tableJsSrc, 'getElementById("heatBar")');
+
+console.log(`\n新增覆盖:${passed - basePassed} 条断言(⑥ 流股表 / ⑦ 首页 / ⑧ 家族页签 / ⑨ 常驻区块 / ⑩ λ 口径 / ⑪ 对比页 / ⑫ 报告勾选 / ⑬ 缺字段兜底 / ⑭ 详细参数折叠 / ⑮ 泵面板结构 / ⑯ 换热说明书入口)`);
+console.log(`本轮新增:${passed - roundBase} 条断言(⑩ / ⑪ / ⑫ / ⑬ / ⑭ / ⑮ / ⑯)`);
 console.log(`前端渲染最小回归:${passed} 条通过`);
 if (failures.length) {
   for (const item of failures) console.error(`  ✗ ${item}`);

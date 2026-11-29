@@ -83,10 +83,10 @@ def _module_constants() -> dict[str, object]:
 
 @lru_cache(maxsize=1)
 def stream_rel_paths() -> tuple[str, ...]:
-    """流股侧物性候选（p_v / 粘度），相对 `\\Output` 的写法。"""
+    """流股侧物性候选：p_v / 粘度 / 换热 cp、λ，相对 `\\Output` 的写法。"""
     consts = _module_constants()
     rels: list[str] = []
-    for key in ("PV_STREAM_PATHS", "VISC_STREAM_PATHS"):
+    for key in ("PV_STREAM_PATHS", "VISC_STREAM_PATHS", "CP_STREAM_NODES", "K_STREAM_NODES"):
         value = consts.get(key)
         if isinstance(value, (tuple, list)):
             rels.extend(item for item in value if isinstance(item, str))

@@ -12,7 +12,7 @@ from app.api import read_job
 from app.api.serialize import row_to_dict
 from app.store import db
 
-#: 两册《计算说明书》:页面上的「导出计算书」就下发这两份 Word,不另排一份
+#: 三册《计算说明书》:页面上的「导出计算书 / 导出说明书」就下发这三份 Word,不另排一份
 MANUALS: dict[str, dict[str, str]] = {
     "pipe": {
         "file": "casebook-pipe-calc-manual.docx",
@@ -211,10 +211,10 @@ class MetaRoutes:
             conn.close()
 
     def get_manual_docx(self, m, query):
-        """GET /api/manuals/{pipe|pump}.docx —— 两册《计算说明书》的 Word 原件。
+        """GET /api/manuals/{pipe|pump|hx}.docx —— 三册《计算说明书》的 Word 原件。
 
-        管道页 / 泵页的「导出计算书」下发的就是这两份文件(不按工况现算):
-        正文源是同名 `.md`,由 `tools/make_calc_manuals.py` 渲染成 docx;
+        管道页 / 泵页的「导出计算书」与换热页的「导出说明书」下发的就是这三份文件
+        (不按工况现算):正文源是同名 `.md`,由 `tools/make_calc_manuals.py` 渲染成 docx;
         打包版靠 `tools/build_exe.py` 的 `--add-data` 带进 `_MEIPASS/docs`。
         """
         kind = (m.groupdict() or {}).get("kind")

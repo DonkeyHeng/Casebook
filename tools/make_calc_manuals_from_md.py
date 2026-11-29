@@ -1,10 +1,10 @@
-"""从 docs/*.md 渲染两份《计算说明书》.docx。
+"""从 docs/*.md 渲染三份《计算说明书》.docx。
 
-md 是这两份说明书的唯一正文源；本脚本只做版式渲染，不再维护第二套正文。
+md 是这三份说明书的唯一正文源；本脚本只做版式渲染，不再维护第二套正文。
 样式函数复用 make_calc_manuals 的排版层（封面、目录域、页眉页脚、标题、表格）。
 
 运行: python -m tools.make_calc_manuals_from_md
-输出: docs/casebook-pipe-calc-manual.docx、docs/casebook-pump-calc-manual.docx
+输出: docs/casebook-{pipe,pump,hx}-calc-manual.docx
 目录是 Word 域，生成后需在 Word 里更新域（或由交付流程刷新）。
 """
 
@@ -103,6 +103,15 @@ def _widths(headers: list[str], rows: list[list[str]]) -> list[float]:
             default=1,
         )
         floors.append(max(2.3, token * 0.21))
+    # 路径列（如 app/design/heat/model_code.py）在 Word 里是一整段不可拆的词，
+    # 按 21 字/列宽估算会在词中断行成「model_code.p / y」；按字符数单独给足。
+    for column in range(len(headers)):
+        texts = [headers[column]] + [row[column] for row in rows]
+        longest_path = max(
+            (len(text) for text in texts if "/" in text and text.isascii()), default=0
+        )
+        if longest_path > 14:
+            floors[column] = max(floors[column], min(7.0, longest_path * 0.165))
     spare = WIDTH_TOTAL_CM - sum(floors)
     if spare <= 0:
         # 列数多时「每列至少 2.3 cm」会超过版心（如 10 列 ×2.3 = 23 cm），
@@ -138,6 +147,25 @@ def _render_table(doc, block: list[str], caption: str) -> None:
         cells += [""] * (len(headers) - len(cells))
         fixed.append(cells)
     widths = _widths(headers, fixed)
+    if len(headers) == 3 and headers[0] in ("函数", "文档对象"):
+        # 代码映射附表:位置列是整段路径,在 Word 里不可断词,按字符数给足;
+        # 首列只放函数名 / 文档对象,给到能容下最长一项即可,余下留给说明列。
+        def _text_cm(text: str) -> float:
+            return sum(0.36 if ord(ch) > 127 else 0.18 for ch in text)
+
+        name_w = min(4.8, max(_text_cm(row[0]) for row in [headers, *rows]) + 0.3)
+        # 位置列按表头认;认不出时退化为「含 .py 最多的那一列」,别把函数名列里的
+        # 「a / b / c」当成路径去量长度。
+        path_col = next((idx for idx, head in enumerate(headers) if "位置" in head), None)
+        if path_col is None:
+            hits = [sum(1 for row in rows if ".py" in row[idx]) for idx in range(len(headers))]
+            path_col = hits.index(max(hits))
+        longest_path = max(
+            (len(row[path_col]) for row in rows if ".py" in row[path_col]),
+            default=0,
+        )
+        path_w = min(8.5, longest_path * 0.18 + 0.4)
+        widths = [name_w, path_w, WIDTH_TOTAL_CM - name_w - path_w]
     # 9 列以上的宽表降到 7.5 pt：10 列表均宽只有 1.5 cm 左右，8.5 pt 会把数字拆行
     font_pt = 7.5 if len(headers) >= 9 else 8.5
     mcm.table(doc, headers, fixed, widths, caption=caption, font_pt=font_pt)
@@ -196,7 +224,7 @@ def render(kind: str, md_path: Path) -> Path:
         stamp=stamp,
     )
     mcm._toc(doc, kind)
-    mcm._body(doc, kind, f"v{version}　{book['title']}")
+    mcm._body(doc, kind, f"v{version}　{book['title']}", book_name=book["book"])
 
     index = 0
     # 封面与目录由样式层生成：跳过 md 的标题块，直到「## 目录」及其条目结束。

@@ -423,6 +423,15 @@
         </span>
       </div>
 
+      <!-- 换热参数条:只在「换热」家族显示。说明书与工况无关,按钮直接下发 docs/ 里的 Word -->
+      <div id="heatBar" class="pump-bar hidden">
+        <span class="muted">口径、五态判定、溯源标签与 V15 复算算例</span>
+        <span class="pump-bar-actions">
+          <button id="heatCalcDoc" class="btn" type="button"
+                  title="导出说明书:公式、五态判定、溯源标签、15 列口径与 V15 复算算例(.docx)">导出说明书</button>
+        </span>
+      </div>
+
       <!-- tabindex: 表格横向滚很长,键盘用户也要能滚(与管道页 #pipeTableWrap 一致) -->
       <div class="table-wrap" id="tableWrap" tabindex="0" aria-label="数据表,可用方向键滚动">
         <table id="table">

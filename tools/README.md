@@ -34,11 +34,11 @@
 | `check_public_safe.py` | 提交 / 发布前自检:密钥、隐私、本机路径、内网、误入库;`--all` 连全历史一起查 | ❌ | 只打印 |
 | `build_exe.py` | 用 PyInstaller 打包：默认单文件浏览器版，`--desktop --onedir` 出桌面壳目录版（需要 `pip install pyinstaller`） | ❌ | 写 `data/preview/{dist,build}` |
 | `make_release.py` | 打源码 zip 与 Windows 桌面 zip 两个发布包，打印大小与 SHA-256 | ❌ | 写 `data/preview/dist` |
-| `make_calc_manuals.py` | 两册《计算说明书》的入口：兼容旧调用，实际转调 md 渲染器。**正文改动请改 `docs/*.md`** | ❌ | 写 `docs/*.docx` |
+| `make_calc_manuals.py` | 三册《计算说明书》的入口：兼容旧调用，实际转调 md 渲染器。**正文改动请改 `docs/*.md`** | ❌ | 写 `docs/*.docx` |
 | `make_calc_manuals_from_md.py` | 从 `docs/casebook-*-calc-manual.md` 渲染 docx（md 是正文唯一来源），复用排版层；目录是 Word 域，生成后需刷新 | ❌ | 写 `docs/*.docx` |
 | `calc_manual_math.py` | 说明书公式与上下标符号 → Word 原生公式（OMML，经 pandoc）；正文保持纯文本写法 | ❌ | 只读（渲染器调用） |
-| `manual_facts.py` | 从源码抽「事实基线」：节点路径、单位换算系数、真实符号名与边界值，供内容自检比对 | ❌ | 只读 |
-| `manual_appendix_b.py` | 两册附录 B（版本记录）的唯一数据源，条目按 `[管路册]` / `[泵册]` / `[两册]` 标注 | ❌ | 只读 |
+| `manual_facts.py` | 从源码抽「事实基线」：节点路径（含换热 cp / λ 候选）、单位换算系数、真实符号名与边界值，供内容自检比对 | ❌ | 只读 |
+| `manual_appendix_b.py` | 三册附录 B（版本记录）的唯一数据源，条目按 `[管路册]` / `[泵册]` / `[换热册]` / `[两册]` 标注 | ❌ | 只读 |
 | `check_manual_refs.py` | 校验说明书 md 的章节 / 表格交叉引用是否全部落地 | ❌ | 只打印 |
 | `check_manual_content.py` | 内容级自检：路径段、单位系数、符号名与 `app/` 源码逐条比对，抓「句子合法但描述不对」 | ❌ | 只打印 |
 
@@ -53,7 +53,7 @@
   `fixtures/`,再跑 `selftest.py`:夹具会拦住"新路径拼错 / 版本少了一层"这类静默变空
 - 改了 `app/web/static/` 下任意 JS 的渲染逻辑 → `node --check` 查语法,再 `node tools/check_render.mjs` 查静默空白
 - 改了前端 / CSS 且服务已起来 → `python -m tools.ui_sweep`(无头浏览器过 7 页 × 两主题,抓控制台报错);脚本不会自己启动服务,截图不入库
-- 改两册《计算说明书》 → 只改 `docs/casebook-*-calc-manual.md`,再 `python -m tools.make_calc_manuals`(转调 md 渲染),最后 `python -m tools.check_manual_content` 查描述与代码是否一致
+- 改三册《计算说明书》 → 只改 `docs/casebook-*-calc-manual.md`,再 `python -m tools.make_calc_manuals`(转调 md 渲染),最后 `python -m tools.check_manual_content` 查描述与代码是否一致
 - 读完工况、想给整份工况补组成(导出样本 / 离线分析)→ `fill_composition.py --case N`,要趁 Aspen 还开着
 - 读得太慢 → `bench.py`
 - 提交前 / 发布前 → `check_public_safe.py --all`

@@ -257,6 +257,8 @@ function renderHeatTypeBar() {
   if (!box) return;
   const show = state.tab === "blocks" && state.family === "heat";
   box.classList.toggle("hidden", !show);
+  // 换热参数条与通道页签同一显隐条件:切走即收起,避免说明书按钮留在别的家族页
+  document.getElementById("heatBar")?.classList.toggle("hidden", !show);
   if (!show) return;
   const rows = state.blocks.filter((r) => blockFamilyOf(r) === "heat");
   const counts = { all: rows.length, heatx: 0, heater: 0 };
@@ -943,7 +945,10 @@ export function syncToolbar(tab) {
   document.getElementById("blockFamilies").classList.toggle("hidden", !isBlocks);
   // 换热通道开关仅在「设备 → 换热」页签显示:切走即收起,避免残留无效筛选
   if (isBlocks) renderHeatTypeBar();
-  else document.getElementById("heatTypeBar").classList.toggle("hidden", true);
+  else {
+    document.getElementById("heatTypeBar").classList.toggle("hidden", true);
+    document.getElementById("heatBar")?.classList.toggle("hidden", true);
+  }
   document.getElementById("count").classList.toggle("hidden", isCompare);
   // 设备页右上角「导出 Excel」:只导当前分类;没有工况时禁用
   const exportBtn = document.getElementById("exportFamily");

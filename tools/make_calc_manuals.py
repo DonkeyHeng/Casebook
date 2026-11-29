@@ -1,8 +1,9 @@
-"""生成两份《计算说明书》.docx —— 管路选型 / 泵。
+"""生成三份《计算说明书》.docx —— 管路选型 / 泵 / 换热器选型。
 
-口径来源: app/design/pipe/*、app/design/pump*.py;版式复用 app/export/docx_kit.py。
+口径来源: app/design/pipe/*、app/design/pump*.py、app/design/heat/*;
+版式复用 app/export/docx_kit.py。
 运行: python -m tools.make_calc_manuals
-输出: docs/casebook-pipe-calc-manual.docx、docs/casebook-pump-calc-manual.docx
+输出: docs/casebook-{pipe,pump,hx}-calc-manual.docx
 """
 
 from __future__ import annotations
@@ -383,7 +384,7 @@ def _toc(doc, kind: str):
     doc.add_page_break()
 
 
-def _body(doc, kind: str, header_note: str):
+def _body(doc, kind: str, header_note: str, book_name: str | None = None):
     """正文节:页眉标题 + 版本,页脚页码。"""
     meta = kit.kind_meta(kind)
     kit.activate(kind)
@@ -411,7 +412,7 @@ def _body(doc, kind: str, header_note: str):
     head = header.paragraphs[0]
     head.alignment = WD_ALIGN_PARAGRAPH.LEFT
     head.paragraph_format.tab_stops.add_tab_stop(Cm(16.0), WD_TAB_ALIGNMENT.RIGHT)
-    _fonts(head.add_run(f"Casebook · {meta['book']}"), Pt(8.5), False)
+    _fonts(head.add_run(f"Casebook · {book_name or meta['book']}"), Pt(8.5), False)
     _fonts(head.add_run(f"\t{header_note}"), Pt(8.5), False).font.color.rgb = kit._rgb("808080")
     p_pr = head._p.get_or_add_pPr()
     borders = OxmlElement("w:pBdr")
