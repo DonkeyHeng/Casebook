@@ -9,7 +9,7 @@
 **简体中文** | [English](README-en.md)
 
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
-[![Version: v1.8.1](https://img.shields.io/badge/version-v1.8.1-0F766E)](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.8.1)
+[![Version: v1.9.0](https://img.shields.io/badge/version-v1.9.0-0F766E)](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.9.0)
 [![安装说明](https://img.shields.io/badge/安装说明-docs%2Finstall.md-4D6BFE)](docs/install.md)
 
 > **免责与隐私声明**
@@ -245,7 +245,9 @@ Casebook/
 
 ## 版本演进
 
-**当前最新版本：[v1.8.1](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.8.1)**（完整发布包与更新日志见 [Releases](https://github.com/DonkeyHeng/Casebook/releases)）
+**当前最新版本：[v1.9.0](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.9.0)**（完整发布包与更新日志见 [Releases](https://github.com/DonkeyHeng/Casebook/releases)）
+
+- **v1.9.0（管路强度口径补全：焊接管、外压温度、液柱静压与手动设计压力）**：焊接管不再固定按 100% 检测取 φ=1.0——DN > 600 或页面选「全部按焊接管」时默认 φ=0.85，负偏差改按 GB/T 709 钢板表随名义壁厚取 0.3–0.8 mm，无缝管维持 φ=1.0 与 12.5%。真空外压的弹性模量改为按材质与设计温度插值（碳钢 20/300 ℃ 取 200/175 GPa，奥氏体不锈钢取 193/172 GPa），超过 300 ℃ 标不适用并新增 V16，提示改按 GB/T 150.3 图表法。计算压力新增液柱静压项：液相 ρgh 达到 5%·Pd 才叠加，不足则免计并注明；设计压力支持手动指定，计算书标注来源。新增 V17 提示确认焊接管检测比例，计算说明书同步到 V1–V17。实测：`pytest` 110 条、`selftest` 1716 条、`check_render` 216 条全部通过。
 
 - **v1.8.1（换热器双通道与物性读取修正，配置入口收口）**：换热器 L1 拆成工艺-工艺（HeatX/MHeatX）与工艺-公用工程（Heater/HeaterX）两条提取通道——Heater 的连接侧在 Aspen 里是空串，此前工艺侧流股整片漏读，现统一归入工艺侧。U 取值改为四级顺序（Aspen 设计 U → 人工选定经验档 → 按两侧相态自动挑档 → 反算值兜底），自动档标「经验查表」并写清依据，不进合格判定；`|Q| < 1e-3 kW` 的零负荷 Heater（仅调压或物流标签点）不再进设备表。物性读取按 V15 实测修正：`MUMX`/`CPMX`/`KMX` 的相态位于 `MIXED` 之后且气相只有 `VAPOR` 分支有值，下钻改为逐支取首个读到值的分支；`CPMX` 为摩尔基（`cal/mol-K`），按流股分子量折算质量基；`HX_UAVD` 补 `kcal/hr-sqm-K` 单位别名（此前换算静默返回空，8 台 HeatX 的设计 U 与需求面积缺失），老工况可用 `tools/repair_cases` 离线回填。界面侧：管路 3 张与换热 2 张标准表、Aspen 物性组配置教程统一收到首页；设备表补「入口压力 / 出口压力」与可点击的进出口流股列，换热家族按 HeatX / Heater 分档筛选；塔详情改为与泵、换热一致的居中悬浮窗。全站界面文案与代码注释按新增的 `docs/conventions.md` §5 收敛（状态提示 ≤ 25 字、结论前置、注释只写 Why / 标准号 / 边界）。实测：`selftest` 1595 条、`check_render` 212 条全部通过。
 - **v1.8.0（换热器选型闭环）**：新增换热器页与 L1 参考结论——管壳式设备表（热负荷、自算与 Aspen LMTD、反算 U、需求面积与裕量、设计压力 / 温度、允许压降、污垢热阻、五态判定与拦截）、逐项溯源标签、15 列《换热器选型一览表》导出；公用工程温度按实测 / 预设 / 人工三档取用，缺项如实留空不编造。L2 增补几何初选：GB/T 28712.2 标准系列表以版本化目录导入并原子切换、标准行枚举与管 / 壳侧水力（Dittus-Boelter、Darcy、Kern）、接管按目标流速圆整、五态判定与三页签 EDR 输入导出。
