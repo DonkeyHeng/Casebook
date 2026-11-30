@@ -26,6 +26,7 @@ import { saveFromUrl } from "./download.js";
 const PIPE_DEFAULT_PARAMS = {
   liquid: 1.5, gas: 15, two: 8, pump_inlet: 0.8,
   factor: 1.15, floor: 1.0, max_dn: 1000, material: "S30408",
+  pipe_type: "auto", weld_joint_factor: null, static_head: 0, design_pressure: null,
 };
 
 /* 推荐流速区间:与 pipe.py 的 VELOCITY_RANGE 同步,只用于 title 提示,不参与计算 */
@@ -50,7 +51,8 @@ const PIPE_CODE_TEXT = {
   V4: "等级号压力不足", V5: "两相按单相流速选型", V6: "真空流股(L1E/PN10配级)",
   V7: "超出材料使用温度", V8: "泵出口按泵入口流速", V9: "高温未加保温代号",
   V10: "非标准流水号", V11: "真空 DN≥150 外压失稳需复核", V12: "大口径两相分层流风险",
-  V13: "高压不锈钢升 R1E", V15: "缺/非法操作压力",
+  V13: "高压不锈钢升 R1E", V15: "缺/非法操作压力", V16: "外压计算温度超 300 ℃",
+  V17: "焊接管焊缝系数待确认",
 };
 
 /* 列定义:group=calc 的列勾选「显示计算过程」才显示 —— 那一组就是每个数字怎么来的 */
@@ -75,6 +77,7 @@ const PIPE_COLUMNS = [
   { key: "warnings", label: "备注" },
   { key: "od_mm", label: "管外径 mm", num: true, digits: 1, group: "calc" },
   { key: "design_pressure_mpa", label: "设计压力", num: true, group: "calc" },
+  { key: "calc_pressure_mpa", label: "计算压力（含液柱）", num: true, group: "calc" },
   { key: "design_temp_c", label: "设计温度 ℃", num: true, digits: 2, group: "calc" },
   { key: "stress_mpa", label: "许用应力 MPa", num: true, digits: 1, group: "calc" },
   { key: "t_calc_mm", label: "计算厚度 mm", num: true, digits: 2, group: "calc" },
@@ -113,6 +116,16 @@ function pipeQuery(params) {
     if (Number.isFinite(params[k])) q.set(k, String(params[k]));
   });
   if (params.material) q.set("material", params.material);
+  if (params.pipe_type === "welded") q.set("pipe_type", "welded");
+  if (Number.isFinite(params.weld_joint_factor)) {
+    q.set("weld_joint_factor", String(params.weld_joint_factor));
+  }
+  if (Number.isFinite(params.static_head) && params.static_head > 0) {
+    q.set("static_head", String(params.static_head));
+  }
+  if (Number.isFinite(params.design_pressure)) {
+    q.set("design_pressure", String(params.design_pressure));
+  }
   return q.toString();
 }
 
@@ -133,19 +146,26 @@ const PIPE_PARAM_FIELDS = [
   { id: "ppPumpInlet", key: "pump_inlet", min: 0.05 },
   { id: "ppFactor", key: "factor", min: 1 },
   { id: "ppFloor", key: "floor", min: 0 },
+  { id: "ppStaticHead", key: "static_head", min: 0, optional: true },
+  { id: "ppDesignPressure", key: "design_pressure", min: 0.01, optional: true },
 ];
 
-/* 从面板读参数:留空 → 当场写回默认值;填错 → 标红并返回出错的 key。
+/* 从面板读参数:留空 → 当场写回默认值(可选项留空 = 不启用);填错 → 标红并返回出错的 key。
    有错就一个请求都不发 —— 服务端会把认不出的值静默换成默认值(server.py 的 _f()),
    那样"界面显示 1.5、实际按 15 算"永远查不出来。 */
 function readPipeParamsFromDom() {
   const params = pipeState.params;
   const bad = [];
-  PIPE_PARAM_FIELDS.forEach(({ id, key, min, int }) => {
+  PIPE_PARAM_FIELDS.forEach(({ id, key, min, int, optional }) => {
     const el = document.getElementById(id);
     if (!el) return;
     const raw = el.value.trim();
     if (raw === "") {
+      if (optional) {
+        params[key] = null;
+        el.classList.remove("invalid");
+        return;
+      }
       params[key] = PIPE_DEFAULT_PARAMS[key];
       el.value = String(PIPE_DEFAULT_PARAMS[key]);
       el.classList.remove("invalid");
@@ -160,6 +180,13 @@ function readPipeParamsFromDom() {
   });
   const mat = document.getElementById("ppMaterial");
   if (mat && mat.value) params.material = mat.value;
+  const ptype = document.getElementById("ppPipeType");
+  if (ptype) params.pipe_type = ptype.value === "welded" ? "welded" : "auto";
+  const wf = document.getElementById("ppWeldFactor");
+  if (wf) {
+    const raw = wf.value.trim();
+    params.weld_joint_factor = raw === "" ? null : Number(raw);
+  }
   return bad;
 }
 
@@ -167,11 +194,19 @@ function applyPipeParamsToDom() {
   PIPE_PARAM_FIELDS.forEach(({ id, key }) => {
     const el = document.getElementById(id);
     if (!el) return;
-    el.value = String(pipeState.params[key] ?? "");
+    const v = pipeState.params[key];
+    el.value = v === null || v === undefined ? "" : String(v);
     el.classList.remove("invalid");
   });
   const mat = document.getElementById("ppMaterial");
   if (mat) mat.value = pipeState.params.material;
+  const ptype = document.getElementById("ppPipeType");
+  if (ptype) ptype.value = pipeState.params.pipe_type || "auto";
+  const wf = document.getElementById("ppWeldFactor");
+  if (wf) {
+    const v = pipeState.params.weld_joint_factor;
+    wf.value = v === null || v === undefined ? "" : String(v);
+  }
   const unit = document.getElementById("ppUnit");
   if (unit) unit.value = pipeState.view.unit;
 }
@@ -230,6 +265,10 @@ function bindPipeEvents() {
   });
   const mat = document.getElementById("ppMaterial");
   if (mat) mat.addEventListener("change", onPipeParamInput);
+  ["ppPipeType", "ppWeldFactor"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener("change", onPipeParamInput);
+  });
   const allGrades = document.getElementById("ppAllGrades");
   if (allGrades) allGrades.addEventListener("change", () => fillPipeSelects(pipeState.tables));
 
@@ -520,6 +559,10 @@ async function savePipeParamsWithPreview() {
       pressure_floor_mpa: pipeState.params.floor,
       max_dn: pipeState.params.max_dn,
       material: pipeState.params.material,
+      pipe_type: pipeState.params.pipe_type || "auto",
+      weld_joint_factor: pipeState.params.weld_joint_factor,
+      static_head_m: pipeState.params.static_head || 0,
+      design_pressure_override_mpa: pipeState.params.design_pressure,
     },
   };
   try {
@@ -583,6 +626,12 @@ async function loadPipeSettings(caseId) {
       // 旧存档可能存有 600:统一按默认覆盖,避免旧工况产生大量超限提示。
       max_dn: PIPE_DEFAULT_PARAMS.max_dn,
       material: opt.material || PIPE_DEFAULT_PARAMS.material,
+      pipe_type: opt.pipe_type === "welded" ? "welded" : "auto",
+      weld_joint_factor: Number.isFinite(opt.weld_joint_factor)
+        ? opt.weld_joint_factor : null,
+      static_head: Number.isFinite(opt.static_head_m) ? opt.static_head_m : 0,
+      design_pressure: Number.isFinite(opt.design_pressure_override_mpa)
+        ? opt.design_pressure_override_mpa : null,
     };
     pipeState.savedParams = { ...pipeState.params };
   } catch (err) {
@@ -804,7 +853,11 @@ function pipeCellValue(row, col, ctx) {
       return `<span title="u=${fmt(line.u_ms, 2)} m/s · Re=${fmt(line.re, 0)} · λ=${fmt(line.lam, 4)}">${fmt(line.hf_m, 3)}</span>`;
     }
     case "material": return esc(row.material || "—");
-    case "type": return "无缝";        // 本期口径 Φw=1,焊管以后再加参数
+    case "type": {
+      const t = row.pipe_type || "无缝";
+      const phi = Number.isFinite(row.weld_joint_factor) ? ` · φ=${fmt(row.weld_joint_factor, 2)}` : "";
+      return esc(t) + (t === "焊接" ? `<span class="muted">${phi}</span>` : "");
+    }
     case "grade_code": return row.grade_code
       ? `<span class="mono" title="压力代号 + 顺序号 + 材质代号,规则见 docs/pipe-class-codes.md">${esc(row.grade_code)}</span>`
       : '<span class="badge idle">待确认</span>';
@@ -816,6 +869,7 @@ function pipeCellValue(row, col, ctx) {
         (list.length > 1 ? ` <span class="muted">+${list.length - 1}</span>` : "") + "</span>";
     }
     case "design_pressure_mpa": return pipePressure(row.design_pressure_mpa);
+    case "calc_pressure_mpa": return pipePressure(row.calc_pressure_mpa);
     default:
       return col.num ? fmt(row[col.key], col.digits ?? 2) : esc(row[col.key] ?? "—");
   }

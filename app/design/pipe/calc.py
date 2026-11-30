@@ -46,9 +46,11 @@ from .step_phase import medium_code, phase_of, velocity_for
 from .step_wall import (
     calc_wall_thickness,
     design_wall_for_od,
+    external_pressure_applicable,
     external_pressure_min_wall,
     near_boiling_liquid,
     round_up_wall,
+    vacuum_buckling_e_mpa,
 )
 from .validate import actual_velocity, validate
 
@@ -78,7 +80,9 @@ __all__ = [
     "allowable_stress",
     "calc_wall_thickness",
     "design_wall_for_od",
+    "external_pressure_applicable",
     "external_pressure_min_wall",
+    "vacuum_buckling_e_mpa",
     "near_boiling_liquid",
     "round_up_wall",
     "pn_code_for",

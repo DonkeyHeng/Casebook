@@ -180,7 +180,10 @@ def hp_ss_required_wall(
 
 
 def design_pressure(
-    press_bar_abs: float | None, options: Mapping[str, Any] | None = None
+    press_bar_abs: float | None,
+    options: Mapping[str, Any] | None = None,
+    *,
+    override_mpa: float | None = None,
 ) -> dict[str, Any]:
     """操作绝压(bar) → 设计压力(MPa)。
 
@@ -190,6 +193,11 @@ def design_pressure(
         标准壁厚,外压按 0.1 MPa 失稳校核;100 kPa 的 1 bar 常压流股不再误判;
       * 非真空:`P_design = max(0, P_表压 × 1.15, P_表压 + 0.15 MPa, 1.0 MPa)`;
         95–101.3 kPa 的表压为负,0 兜底后为 0 MPa(等级 H,按最小壁厚)。
+
+    2026-11-30 增加**手动指定**口:`override_mpa` 或 `options.design_pressure_override_mpa`
+    非空且为有限正数时,设计压力直接取该值,不再走倍率/附加/下限;绝压仍用于
+    真空判定、汽蚀与升档判定,表压与绝压照常返回。来源记在 `pressure_source`
+    (`manual` / `vacuum` / `auto`),供计算书标注。
     """
     opts = options or {}
     factor = float(opts.get("pressure_factor", 1.15))
@@ -197,7 +205,29 @@ def design_pressure(
     floor_mpa = float(opts.get("pressure_floor_mpa", 1.0))
     vacuum_kpa = float(opts.get("vacuum_abs_kpa", VACUUM_ABS_KPA))
 
+    raw_override = (
+        override_mpa if override_mpa is not None else opts.get("design_pressure_override_mpa")
+    )
+    manual = None
+    if raw_override is not None:
+        try:
+            candidate = float(raw_override)
+        except (TypeError, ValueError):
+            candidate = float("nan")
+        if math.isfinite(candidate) and candidate > 0:
+            manual = candidate
+
     if press_bar_abs is None:
+        if manual is not None:
+            return {
+                "design_mpa": manual,
+                "gauge_mpa": None,
+                "abs_kpa": None,
+                "vacuum": False,
+                "invalid": False,
+                "note": f"缺操作压力；设计压力按手动指定 {manual:g} MPa（真空与汽蚀未判定）",
+                "pressure_source": "manual",
+            }
         return {
             "design_mpa": None,
             "gauge_mpa": None,
@@ -205,12 +235,23 @@ def design_pressure(
             "vacuum": False,
             "invalid": True,
             "note": "缺操作压力，无法计算设计压力、壁厚与等级号",
+            "pressure_source": "none",
         }
     try:
         p_abs_bar = float(press_bar_abs)
     except (TypeError, ValueError):
         p_abs_bar = float("nan")
     if not math.isfinite(p_abs_bar):
+        if manual is not None:
+            return {
+                "design_mpa": manual,
+                "gauge_mpa": None,
+                "abs_kpa": None,
+                "vacuum": False,
+                "invalid": False,
+                "note": f"操作压力非法；设计压力按手动指定 {manual:g} MPa（真空与汽蚀未判定）",
+                "pressure_source": "manual",
+            }
         return {
             "design_mpa": None,
             "gauge_mpa": None,
@@ -218,8 +259,19 @@ def design_pressure(
             "vacuum": False,
             "invalid": True,
             "note": "操作压力不是有限数值，无法计算设计压力、壁厚与等级号",
+            "pressure_source": "none",
         }
     if p_abs_bar <= 0:
+        if manual is not None:
+            return {
+                "design_mpa": manual,
+                "gauge_mpa": None,
+                "abs_kpa": p_abs_bar * 100.0,
+                "vacuum": False,
+                "invalid": False,
+                "note": f"操作绝压 ≤ 0；设计压力按手动指定 {manual:g} MPa（真空与汽蚀未判定）",
+                "pressure_source": "manual",
+            }
         return {
             "design_mpa": None,
             "gauge_mpa": None,
@@ -227,12 +279,27 @@ def design_pressure(
             "vacuum": False,
             "invalid": True,
             "note": "操作绝压 ≤ 0 非法，无法计算设计压力、壁厚与等级号",
+            "pressure_source": "none",
         }
 
     p_mpa_abs = p_abs_bar / 10.0
     abs_kpa = p_abs_bar * 100.0
     gauge = p_mpa_abs - ATM_MPA
-    if abs_kpa < vacuum_kpa - 1e-9:
+    vacuum = abs_kpa < vacuum_kpa - 1e-9
+    if manual is not None:
+        note = f"设计压力按手动指定 {manual:g} MPa（覆盖自动推算）"
+        if vacuum:
+            note += "；绝压仍判为真空，壁厚按外压筛查"
+        return {
+            "design_mpa": manual,
+            "gauge_mpa": gauge,
+            "abs_kpa": abs_kpa,
+            "vacuum": vacuum,
+            "invalid": False,
+            "note": note,
+            "pressure_source": "manual",
+        }
+    if vacuum:
         return {
             "design_mpa": VACUUM_DESIGN_MPA,
             "gauge_mpa": gauge,
@@ -242,6 +309,7 @@ def design_pressure(
             "note": (
                 f"真空管道(绝压 < {vacuum_kpa:g} kPa):内压按最小标准壁厚,按外压 0.1 MPa 失稳校核"
             ),
+            "pressure_source": "vacuum",
         }
     return {
         "design_mpa": max(0.0, gauge * factor, gauge + add_mpa, floor_mpa),
@@ -250,6 +318,7 @@ def design_pressure(
         "vacuum": False,
         "invalid": False,
         "note": "",
+        "pressure_source": "auto",
     }
 
 

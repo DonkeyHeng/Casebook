@@ -65,10 +65,13 @@ def _recompute_wall(
     custom: bool = False,
 ) -> dict | None:
     """按生效外径重算标准壁厚;自定义规格时只算 `t_required` 供 V3 用。"""
-    pressure = _nonnegative(row.get("design_pressure_mpa"))
+    pressure = _nonnegative(row.get("calc_pressure_mpa"))
+    if pressure is None:
+        pressure = _nonnegative(row.get("design_pressure_mpa"))
     sigma = _positive(row.get("stress_mpa"))
     if pressure is None or sigma is None:
         return None
+    welded = str(row.get("pipe_type") or "") == "焊接"
     return design_wall_for_od(
         od_mm,
         pressure,
@@ -81,6 +84,8 @@ def _recompute_wall(
         hot_vacuum=bool(row.get("hot_vacuum")),
         hp_c_mm=_nonnegative(row.get("r1e_c_mm")),
         force_pn_code="R" if row.get("hp_ss_upgraded") else None,
+        welded_pipe=welded,
+        weld_joint_factor=(_positive(row.get("weld_joint_factor")) if welded else None),
         options=options,
     )
 
@@ -124,6 +129,9 @@ def apply_pipe_run_overrides(
                 row["min_wall_mm"] = result.get("min_wall_mm")
                 row["wall_floored"] = False
                 row["external_wall_mm"] = result.get("ext_wall_mm")
+                row["c1_rule"] = result.get("c1_rule")
+                row["ext_applicable"] = result.get("ext_applicable", True)
+                row["weld_joint_factor"] = result.get("joint_factor")
             else:
                 row["t_calc_mm"] = None
                 row["t_required_mm"] = None
@@ -155,15 +163,20 @@ def apply_pipe_run_overrides(
                     row["wall_floored"] = bool(result.get("floored"))
                     row["external_wall_mm"] = result.get("ext_wall_mm")
                     hp = bool(result.get("hp_formula"))
-                    row["c1_mm"] = (
-                        0.0
-                        if hp
-                        else pipe_data.negative_deviation(
+                    row["c1_rule"] = result.get("c1_rule")
+                    row["ext_applicable"] = result.get("ext_applicable", True)
+                    row["pipe_type"] = result.get("pipe_type") or row.get("pipe_type")
+                    row["weld_joint_factor"] = result.get("joint_factor")
+                    if hp:
+                        row["c1_mm"] = 0.0
+                    elif result.get("c1_rule") == "plate":
+                        row["c1_mm"] = pipe_data.plate_negative_deviation(wall)
+                    else:
+                        row["c1_mm"] = pipe_data.negative_deviation(
                             float(od),
                             wall,
                             str(opts.get("wall_grade") or pipe_data.DEFAULT_WALL_TOL_GRADE),
                         )
-                    )
                 else:
                     row["wall_mm"] = None
                     row["c1_mm"] = None

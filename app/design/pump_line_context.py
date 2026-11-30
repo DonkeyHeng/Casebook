@@ -30,6 +30,10 @@ def default_pipe_options() -> dict:
         "pressure_floor_mpa": 1.0,
         "max_dn": 1000,
         "material": "S30408",
+        "pipe_type": "auto",
+        "weld_joint_factor": None,
+        "static_head_m": 0.0,
+        "design_pressure_override_mpa": None,
     }
 
 

@@ -2196,3 +2196,171 @@ def test_grade_groups_and_csv_bom() -> None:
     # 带 BOM 才能双击用 Excel 打开而不乱码
     csv_path = pipe_data._CURATED_DIR / "t3-20801-tableB1.csv"
     assert csv_path.read_bytes()[:3] == b"\xef\xbb\xbf", "表 B.1 CSV 缺 UTF-8 BOM"
+
+
+def test_pipe_welded_and_pressure_courseware() -> None:
+    """焊接管分流、外压 E(T)、液柱静压与设计压力手动指定(2026-11-30)。"""
+    from app.design import pipe as pipe_calc
+    from app.design.pipe import data as pipe_data
+
+    # 1) 钢板负偏差按名义厚度落档(GB/T 709)
+    check_close("负偏差: t=5 → 0.3", pipe_data.plate_negative_deviation(5.0), 0.3)
+    check_close("负偏差: t=5.01 → 0.4", pipe_data.plate_negative_deviation(5.01), 0.4)
+    check_close("负偏差: t=15 → 0.5", pipe_data.plate_negative_deviation(15.0), 0.5)
+    check_close("负偏差: t=25 → 0.6", pipe_data.plate_negative_deviation(25.0), 0.6)
+    check_close("负偏差: t=40 → 0.8", pipe_data.plate_negative_deviation(40.0), 0.8)
+
+    # 2) 焊接管未指定 φ 时按 0.85,负偏差走钢板表;无缝管仍 1.0 + 12.5%
+    welded = pipe_calc.design_wall_for_od(
+        711.0,
+        1.0,
+        dn=700,
+        material="20#",
+        sigma=137.0,
+        design_temp_c=60.0,
+        welded_pipe=True,
+        options={},
+        od_to_walls={711.0: (8.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0)},
+        min_wall_map={1000: 10.0},
+    )
+    check_eq("焊接管: 类型", welded["pipe_type"], "焊接")
+    check_close("焊接管: 默认 φ", welded["joint_factor"], 0.85)
+    check_eq("焊接管: C1 走钢板表", welded["c1_rule"], "plate")
+    t_manual = 1.0 * 711.0 / (2.0 * (137.0 * 0.85 + 1.0 * 0.4))
+    check_close("焊接管: t_req 按 φ=0.85", welded["t_required_mm"], t_manual, tol=0.01)
+
+    seamless = pipe_calc.design_wall_for_od(
+        711.0,
+        1.0,
+        dn=600,
+        material="20#",
+        sigma=137.0,
+        design_temp_c=60.0,
+        welded_pipe=False,
+        options={},
+        od_to_walls={711.0: (8.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0)},
+        min_wall_map={1000: 10.0},
+    )
+    check_eq("无缝管: 类型", seamless["pipe_type"], "无缝")
+    check_close("无缝管: φ=1.0", seamless["joint_factor"], 1.0)
+    check_eq("无缝管: C1 走表 8", seamless["c1_rule"], "pipe")
+    t_seamless = 1.0 * 711.0 / (2.0 * (137.0 + 1.0 * 0.4))
+    check_close("无缝管: t_req 按 φ=1.0", seamless["t_required_mm"], t_seamless, tol=0.01)
+
+    # 3) 显式 φ=1.0 覆盖默认 0.85
+    explicit = pipe_calc.design_wall_for_od(
+        711.0,
+        1.0,
+        dn=700,
+        material="20#",
+        sigma=137.0,
+        welded_pipe=True,
+        weld_joint_factor=1.0,
+        options={},
+        od_to_walls={711.0: (8.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0)},
+        min_wall_map={1000: 10.0},
+    )
+    check_close("焊接管: 显式 100% 检测取 1.0", explicit["joint_factor"], 1.0)
+    check_close("焊接管: 显式 1.0 的 t_req", explicit["t_required_mm"], t_seamless, tol=0.01)
+
+    # 4) 外压 E(T):同外径下 300 ℃ 所需壁厚大于 20 ℃;>300 ℃ 标不适用
+    e20 = pipe_calc.external_pressure_min_wall(711.0, design_temp_c=20.0, material="20#")
+    e300 = pipe_calc.external_pressure_min_wall(711.0, design_temp_c=300.0, material="20#")
+    e_sst = pipe_calc.external_pressure_min_wall(711.0, design_temp_c=20.0, material="S30408")
+    check("外压 E(T): 300 ℃ 更厚", e300 > e20, f"{e300} vs {e20}")
+    check("外压 E(T): 不锈钢 20 ℃ 的 E 低于碳钢", e_sst > e20, f"{e_sst} vs {e20}")
+    check_eq("外压适用域: 300 ℃ 仍适用", pipe_calc.external_pressure_applicable(300.0), True)
+    check_eq("外压适用域: 300.1 ℃ 不适用", pipe_calc.external_pressure_applicable(300.1), False)
+    vac_hot = pipe_calc.design_wall_for_od(
+        711.0,
+        0.1,
+        dn=700,
+        material="20#",
+        sigma=137.0,
+        design_temp_c=320.0,
+        vacuum=True,
+        options={},
+        od_to_walls={711.0: (8.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0)},
+        min_wall_map={1000: 10.0},
+    )
+    check_eq("外压: 320 ℃ 标记不适用", vac_hot["ext_applicable"], False)
+
+    # 5) 设计压力手动指定
+    override = pipe_calc.design_pressure(11.0, {"design_pressure_override_mpa": 2.5})
+    check_close("Pd 手动指定: 取指定值", override["design_mpa"], 2.5)
+    check_eq("Pd 手动指定: 来源", override["pressure_source"], "manual")
+    check("Pd 手动指定: 说明里写覆盖", "覆盖" in override["note"], override["note"])
+    auto = pipe_calc.design_pressure(11.0)
+    check_eq("Pd 未指定: 仍自动推算", auto["pressure_source"], "auto")
+
+    # 6) 液柱静压 5% 阈值 + 计算压力
+    stream = {
+        "name": "S1",
+        "vol_flow_m3h": 36.0,
+        "mass_flow_kgh": 36000.0,
+        "temperature_c": 60.0,
+        "pressure_bar": 11.0,
+        "vap_frac": 0.0,
+    }
+    # Pd=1.15×(1.1−0.1013)+0.15 取大 → 1.0 MPa 下限;5% = 0.05 MPa
+    below = pipe_calc.build([stream], tables=SYNTH_TABLES, options={"static_head_m": 5.0})
+    row_b = below["rows"][0]
+    check_close(
+        "液柱静压: <5% 时 p_c 不变", row_b["calc_pressure_mpa"], row_b["design_pressure_mpa"]
+    )
+    check(
+        "液柱静压: <5% 时写明免计", "免计" in row_b["static_head_note"], row_b["static_head_note"]
+    )
+
+    above = pipe_calc.build([stream], tables=SYNTH_TABLES, options={"static_head_m": 6.0})
+    row_a = above["rows"][0]
+    check_close(
+        "液柱静压: ≥5% 时 p_c 叠加 ρgh",
+        row_a["calc_pressure_mpa"],
+        row_a["design_pressure_mpa"] + 1000.0 * 9.80665 * 6.0 * 1e-6,
+        tol=1e-4,
+    )
+    check(
+        "液柱静压: ≥5% 时写进备注",
+        "计入液柱静压" in row_a["static_head_note"],
+        row_a["static_head_note"],
+    )
+
+    # 7) V16 / V17
+    v16 = pipe_calc.validate(
+        [
+            {
+                "stream": "V16",
+                "phase": "liquid",
+                "dn": 200,
+                "design_temp_c": 320.0,
+                "vacuum": True,
+                "is_vacuum": True,
+                "external_wall_mm": 3.0,
+                "wall_mm": 4.0,
+                "design_pressure_mpa": 0.1,
+            }
+        ]
+    )
+    codes16 = [f["code"] for f in v16["findings"]]
+    check("V16: 真空 320 ℃ 触发", "V16" in codes16, f"{codes16}")
+    v17 = pipe_calc.validate(
+        [
+            {
+                "stream": "V17",
+                "phase": "liquid",
+                "dn": 700,
+                "pipe_type": "焊接",
+                "weld_joint_factor": 0.85,
+                "wall_mm": 10.0,
+                "design_pressure_mpa": 1.0,
+            }
+        ]
+    )
+    codes17 = [f["code"] for f in v17["findings"]]
+    check("V17: 焊接管提示确认检测比例", "V17" in codes17, f"{codes17}")
+    check(
+        "V17: 文案带 φ",
+        any("φ=0.85" in f["message"] for f in v17["findings"] if f["code"] == "V17"),
+        f"{v17['findings']}",
+    )

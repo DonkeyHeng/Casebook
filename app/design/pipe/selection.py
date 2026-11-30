@@ -185,21 +185,27 @@ def _size_pipe(  # noqa: PLR0913, PLR0917 —— 纯选型步骤,入参显式列
     material: str = "",
     hot_vacuum: bool = False,
     hp_c_mm: float | None = None,
-) -> tuple[int, float, dict, dict, float | None, float | None, str, float | None] | None:
+    pc_mpa: float | None = None,
+    welded_pipe: bool = False,
+    weld_joint_factor: float | None = None,
+) -> tuple[int, float, dict, dict, float | None, float | None, str, float | None, dict] | None:
     """选 DN、定壁厚、核实际流速。
 
-    返回 (dn, od, w, wall, min_wall_mm, t_req, pipe_type, ext_wall_mm);选不出档位时 None。
-    `force_pn_code` 是高压不锈钢升 R1E(§17.3/§17.8)的代号。
+    返回 (dn, od, w, wall, min_wall_mm, t_req, pipe_type, ext_wall_mm, wall_meta);
+    选不出档位时 None。`force_pn_code` 是高压不锈钢升 R1E(§17.3/§17.8)的代号。
     **R1E 不锈钢族(升档或自然)按 §17.8 公式算壁厚**,不吃整档 PN 类保护 ——
     类保护按 PN10 算会让 DN600 两相线要 25+ mm 超出标准系列,而旧的 16 mm 下限
     又让 190 ℃ 管比 173 ℃ 管薄(倒挂);公式化后同一压力族内"温度越高壁越厚"。
     `hot_vacuum`:操作 ≥250 ℃ 的真空管,壁厚下限提到 10 mm(§17.8 高温外压失稳)。
+    `pc_mpa`:计算压力(设计压力 + 可能计入的液柱静压);缺省按 `pd["design_mpa"]`。
+    `welded_pipe` / `weld_joint_factor`:焊接管口径,见 `design_wall_for_od()`。
     """
     dn_to_od = ctx.dn_series if ctx.dn_series is not None else ctx.dn_to_od
     od_to_dn = ctx.od_to_dn
     wall_grade = ctx.wall_grade
     max_dn = ctx.max_dn
     min_dn = ctx.min_dn
+    p_calc = float(pd["design_mpa"]) if pc_mpa is None and pd["design_mpa"] is not None else pc_mpa
 
     hp_formula = bool(
         design_c is not None
@@ -212,7 +218,7 @@ def _size_pipe(  # noqa: PLR0913, PLR0917 —— 纯选型步骤,入参显式列
         """统一壁厚口径：管道页与泵面板都走 `design_wall_for_od`。"""
         return design_wall_for_od(
             od,
-            pd["design_mpa"],
+            p_calc,
             dn=dn if dn is not None else od_to_dn.get(float(od)),
             material=material,
             sigma=sigma,
@@ -223,6 +229,8 @@ def _size_pipe(  # noqa: PLR0913, PLR0917 —— 纯选型步骤,入参显式列
             hp_c_mm=hp_c_mm,
             force_pn_code=force_pn_code,
             wall_grade=wall_grade,
+            welded_pipe=welded_pipe,
+            weld_joint_factor=weld_joint_factor,
             options=ctx.opts,
             od_to_walls=od_to_walls_used,
             min_wall_map=ctx.min_wall_map,
@@ -291,7 +299,7 @@ def _size_pipe(  # noqa: PLR0913, PLR0917 —— 纯选型步骤,入参显式列
     if pd["design_mpa"] is None:
         w = {"t_calc_mm": None, "applicable": False, "note": ""}
     else:
-        w = calc_wall_thickness(pd["design_mpa"], od, sigma or 0.0)
+        w = calc_wall_thickness(p_calc or 0.0, od, sigma or 0.0)
         if not w["applicable"]:
             # 缺温度时不要把"缺许用应力"重复贴两遍;给一条能直接动手的提示。
             if design_c is None:
@@ -319,6 +327,10 @@ def _size_pipe(  # noqa: PLR0913, PLR0917 —— 纯选型步骤,入参显式列
             )
         else:
             _add_warning("真空流股:外压失稳最小壁厚未算出,需专项复核")
+        if not wall_res.get("ext_applicable", True):
+            _add_warning(
+                "设计温度超过 300 ℃，长圆筒弹性屈曲简化公式不适用，须按 GB/T 150.3 外压图表法校核"
+            )
     if hot_vacuum and dn is not None and dn >= pipe_data.VACUUM_HOT_MIN_DN:
         floor_hot = float(ctx.opts.get("vacuum_hot_min_wall_mm", pipe_data.VACUUM_HOT_MIN_WALL_MM))
         warnings.append(f"高温真空 DN{dn}:壁厚下限 {floor_hot:g} mm 已计入(§17.8)")
@@ -338,9 +350,12 @@ def _size_pipe(  # noqa: PLR0913, PLR0917 —— 纯选型步骤,入参显式列
             else:
                 _add_warning(wall["note"])
     else:
-        c1 = (
-            pipe_data.negative_deviation(od, wall["wall_mm"], wall_grade) if not hp_formula else 0.0
-        )
+        if hp_formula:
+            c1 = 0.0
+        elif wall_res.get("c1_rule") == "plate":
+            c1 = pipe_data.plate_negative_deviation(wall["wall_mm"])
+        else:
+            c1 = pipe_data.negative_deviation(od, wall["wall_mm"], wall_grade)
         v_act = actual_velocity(float(q), od - 2.0 * wall["wall_mm"])
         if v_act is not None:
             lo, hi = VELOCITY_RANGE.get("pump_inlet" if is_pump_in else phase, (0.0, float("inf")))
@@ -357,8 +372,14 @@ def _size_pipe(  # noqa: PLR0913, PLR0917 —— 纯选型步骤,入参显式列
             f"R1E 项目专用非标准公式(不声称标准符合性):t={t_req:.2f} mm"
             f"(按 [σ]^t 插值、C={c_used:g} mm、÷0.875),圆整到该外径标准壁厚(§17.8)"
         )
-    pipe_type = "无缝" if dn <= DN_SEAMLESS_MAX else "焊接"
-    return dn, od, w, wall, min_wall_mm, t_req, pipe_type, ext_wall_mm
+    pipe_type = str(wall_res.get("pipe_type") or ("无缝" if dn <= DN_SEAMLESS_MAX else "焊接"))
+    wall_meta = {
+        "joint_factor": wall_res.get("joint_factor"),
+        "c1_rule": wall_res.get("c1_rule"),
+        "ext_applicable": bool(wall_res.get("ext_applicable", True)),
+        "welded_fallback": welded,
+    }
+    return dn, od, w, wall, min_wall_mm, t_req, pipe_type, ext_wall_mm, wall_meta
 
 
 def _upstream_liquid_inner(
@@ -522,6 +543,38 @@ def _select_stream(
     pd = design_pressure(s.get("pressure_bar"), opts)
     if pd["invalid"]:
         abs_kpa = None  # 不给下游(升档/汽蚀/V4)拿非法绝压继续算
+    # 计算压力:设计压力 + 液柱静压(仅液相,且静压 ≥5%·Pd 时才叠加,§4.1)。
+    # 默认 static_head_m=0,历史工况的 p_c 与 P_d 完全相同,不产生回归差异。
+    pc_mpa = pd["design_mpa"]
+    static_head_mpa = None
+    static_head_note = ""
+    head_m = float(opts.get("static_head_m", 0.0) or 0.0)
+    if pc_mpa is not None and head_m > 0:
+        mass = s.get("mass_flow_kgh")
+        if phase == "liquid" and isinstance(mass, (int, float)) and mass > 0 and float(q) > 0:
+            rho = float(mass) / float(q)
+            dp_h = rho * 9.80665 * head_m * 1e-6
+            static_head_mpa = dp_h
+            if dp_h >= 0.05 * float(pc_mpa) - 1e-12:
+                pc_mpa = float(pc_mpa) + dp_h
+                static_head_note = (
+                    f"计算压力计入液柱静压 {dp_h:.4f} MPa(ρ={rho:.1f} kg/m³,h={head_m:g} m)"
+                )
+                warnings.append(static_head_note)
+            else:
+                static_head_note = f"已评估液柱静压 {dp_h:.4f} MPa,小于 5%·Pd,按规范予以免计"
+        else:
+            static_head_note = "液柱静压未计:非液相或缺质量流量"
+            warnings.append("已填液柱高度,但流股非液相或缺质量流量,静压未计入计算压力")
+    # 焊接管口径:auto 时 DN>600 由壁厚函数自行判定;显式 welded 则全线按焊接管。
+    force_welded = str(opts.get("pipe_type") or "auto").lower() == "welded"
+    weld_factor = opts.get("weld_joint_factor")
+    if weld_factor is not None:
+        try:
+            weld_factor = float(weld_factor)
+        except (TypeError, ValueError):
+            weld_factor = None
+
     td = design_temperature(s.get("temperature_c"), opts.get("insulated"), opts)
     medium = medium_code(phase, opts.get("medium_codes"))
     pressure_error = str(pd.get("note") or "") if pd.get("invalid") else None
@@ -645,6 +698,9 @@ def _select_stream(
         material=material,
         hot_vacuum=hot_vacuum,
         hp_c_mm=r1e_c_mm,
+        pc_mpa=pc_mpa,
+        welded_pipe=force_welded,
+        weld_joint_factor=weld_factor,
     )
     if sized is None:
         od_max = max(dn_to_od.values()) if dn_to_od else None
@@ -664,17 +720,14 @@ def _select_stream(
             + (f";{pressure_error}" if pressure_error else ""),
         }
 
-    dn, od, w, wall, min_wall_mm, t_req, pipe_type, ext_wall_mm = sized
+    dn, od, w, wall, min_wall_mm, t_req, pipe_type, ext_wall_mm, wall_meta = sized
     # 扣负偏差校验要用的 C1:非 R1E 才算;R1E 的 12.5% 已除入 t_req
-    c1_mm = (
-        0.0
-        if hp_formula_row
-        else (
-            pipe_data.negative_deviation(od, wall["wall_mm"], ctx.wall_grade)
-            if wall["wall_mm"] is not None
-            else None
-        )
-    )
+    if hp_formula_row or wall["wall_mm"] is None:
+        c1_mm = 0.0 if hp_formula_row else None
+    elif wall_meta.get("c1_rule") == "plate":
+        c1_mm = pipe_data.plate_negative_deviation(wall["wall_mm"])
+    else:
+        c1_mm = pipe_data.negative_deviation(od, wall["wall_mm"], ctx.wall_grade)
     mcode, msource = pipe_data.material_code_for(material)
     if mcode is None:  # 表外牌号判不了类别:标"待人工确认",不硬猜一个代号
         mcode = "E"
@@ -756,8 +809,15 @@ def _select_stream(
         "dn": dn,
         "od_mm": od,
         "pipe_type": pipe_type,
+        "weld_joint_factor": wall_meta.get("joint_factor"),
+        "c1_rule": wall_meta.get("c1_rule"),
+        "ext_applicable": wall_meta.get("ext_applicable", True),
         "vol_flow_m3h": float(q),
         "design_pressure_mpa": pd["design_mpa"],
+        "calc_pressure_mpa": pc_mpa,
+        "pressure_source": pd.get("pressure_source"),
+        "static_head_mpa": static_head_mpa,
+        "static_head_note": static_head_note,
         "pressure_error": pressure_error,
         "gauge_pressure_mpa": pd["gauge_mpa"],
         "abs_pressure_kpa": abs_kpa,

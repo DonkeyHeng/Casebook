@@ -446,7 +446,11 @@ def build_workbook(conn, case_id: int) -> bytes:
                     (
                         r["c1_mm"]
                         if r.get("c1_mm") is not None
-                        else pipe_calc.pipe_data.negative_deviation(r["od_mm"], r["wall_mm"])
+                        else (
+                            pipe_calc.pipe_data.plate_negative_deviation(r["wall_mm"])
+                            if r.get("c1_rule") == "plate"
+                            else pipe_calc.pipe_data.negative_deviation(r["od_mm"], r["wall_mm"])
+                        )
                     )
                     if r["wall_mm"]
                     else None,

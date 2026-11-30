@@ -268,11 +268,25 @@
           <legend>设计压力</legend>
           <label title="压力放大系数:设计压力 = 操作压力 × 系数,常规 1.1">放大系数<input id="ppFactor" type="number" step="0.05" min="1"></label>
           <label title="最低设计压力:设计压力下限,常规 1.0 MPa">最低值 MPa<input id="ppFloor" type="number" step="0.1" min="0"></label>
+          <label title="手动指定设计压力:留空按倍率自动推算;填写后覆盖全部流股(计算书会标注来源)">指定 Pd MPa<input id="ppDesignPressure" type="number" step="0.1" min="0" placeholder="自动"></label>
           <label title="压力单位:仅影响「压力」「设计压力」两列显示">压力单位<select id="ppUnit">
             <option value="kpa">kPa</option>
             <option value="mpa">MPa</option>
             <option value="bar">bar</option>
           </select></label>
+        </fieldset>
+        <fieldset class="pipe-group">
+          <legend>管型与壁厚</legend>
+          <label title="管型:自动 = DN≤600 无缝、DN>600 焊接;全部按焊接管 = 全线取 φ 折减与钢板负偏差">管型<select id="ppPipeType">
+            <option value="auto">自动(按 DN)</option>
+            <option value="welded">全部按焊接管</option>
+          </select></label>
+          <label title="焊接管焊缝系数:留空 = 局部检测 0.85(安全侧默认);100% 无损检测方可取 1.0">焊接 φ<select id="ppWeldFactor">
+            <option value="">自动(0.85)</option>
+            <option value="1">1.0(100% 检测)</option>
+            <option value="0.85">0.85(局部检测)</option>
+          </select></label>
+          <label title="最高液柱高度:只对液相生效;ρgh ≥5%·Pd 时计入计算压力,否则免计并在计算书注明">液柱高 m<input id="ppStaticHead" type="number" step="0.5" min="0" placeholder="0"></label>
         </fieldset>
         <fieldset class="pipe-group">
           <legend>其他</legend>
@@ -281,7 +295,7 @@
             <input id="ppAllGrades" type="checkbox"> 显示全部牌号(含铸铁)
           </label>
         </fieldset>
-        <label class="pipe-toggle" title="显示计算过程:增加 7 列中间结果(管外径、设计压力、设计温度、许用应力、计算厚度、加裕量厚度、最小壁厚下限)。&#10;壁厚 = 计算厚度 + 腐蚀裕量,圆整至标准壁厚,且不低于小口径下限(DN10–100:2–3 mm);「—」表示该档不设下限">
+        <label class="pipe-toggle" title="显示计算过程:增加 8 列中间结果(管外径、设计压力、计算压力、设计温度、许用应力、计算厚度、加裕量厚度、最小壁厚下限)。&#10;壁厚 = 计算厚度 + 腐蚀裕量,圆整至标准壁厚,且不低于小口径下限(DN10–100:2–3 mm);「—」表示该档不设下限">
           <input id="ppShowCalc" type="checkbox"> 显示计算过程
         </label>
         <label class="pipe-toggle" title="筛选:仅显示含校验提示的行(流速、真空、超温等)"><input id="ppOnlyBad" type="checkbox"> 只看有提示的</label>

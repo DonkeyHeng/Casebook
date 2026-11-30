@@ -345,9 +345,20 @@ VACUUM_STIFFENER_MIN_DN = 700
 #: 算出 t_min 后与内压壁厚取大;结果只作筛查,仍需按实际支撑跨距复核(§17.1)。
 VACUUM_EXTERNAL_P_MPA = 0.1
 VACUUM_BUCKLING_SF = 3.0
+#: 旧口径的定值 E,只作 options 未给材质/温度时的兜底;实际按 `vacuum_buckling_e_mpa()`
+#: 取 20–300 ℃ 分段插值(碳钢 200→175 GPa、奥氏体不锈钢 193→172 GPa)。
 VACUUM_BUCKLING_E_MPA = 180000.0
 VACUUM_BUCKLING_NU = 0.3
 VACUUM_EXTERNAL_MIN_DN = 150
+#: 长圆筒弹性屈曲简化式的温度上限(GB/T 20801.1—2025 6.6.1.3 b):超过它不再适用,
+#: 只能按 GB/T 150.3 图表法;代码仍在 E(300 ℃) 下继续算,但结果标记为不适用(V16)。
+VACUUM_BUCKLING_TEMP_LIMIT_C = 300.0
+#: E(T) 分段点:(温度 ℃, 弹性模量 MPa)。中间线性插值,低于首档取下限值;
+#: 高于末档仍取末档值,由 `VACUUM_BUCKLING_TEMP_LIMIT_C` 另行拦截适用域。
+VACUUM_BUCKLING_E_BY_MATERIAL = {
+    "carbon": ((20.0, 200000.0), (300.0, 175000.0)),
+    "austenitic": ((20.0, 193000.0), (300.0, 172000.0)),
+}
 
 #: 零流量阈值(m³/h):低于它视作备用/放空管线,不按常规物流定死管径(§17.5)。
 ZERO_FLOW_M3H = 0.01
@@ -459,6 +470,31 @@ def negative_deviation(
     if rule[0] == "lower":
         return rule[1] * s_mm
     raise ValueError(f"未知的偏差规则:{rule!r}")
+
+
+#: 钢板负偏差(GB/T 709,按名义厚度取绝对值,mm)。焊接管由钢板卷制,负偏差
+#: 走这张表而不是钢管 S/D 分档的 12.5%:同厚度下绝对值通常小于百分比,
+#: 但它是**板材**的验收偏差,不能拿钢管表 8 的 −12.5% 去套。
+PLATE_NEG_DEV_TABLE: tuple[tuple[float, float], ...] = (
+    (5.0, 0.3),
+    (8.0, 0.4),
+    (15.0, 0.5),
+    (25.0, 0.6),
+    (float("inf"), 0.8),
+)
+
+
+def plate_negative_deviation(tn_mm: float) -> float:
+    """焊接管用钢板负偏差 C1(mm):按名义壁厚 t_n 落档(GB/T 709)。
+
+    t_n ≤ 5 → 0.3;5 < t_n ≤ 8 → 0.4;8 < t_n ≤ 15 → 0.5;15 < t_n ≤ 25 → 0.6;
+    t_n > 25 → 0.8。非正厚度按最小档 0.3 处理,不返回负值。
+    """
+    t = float(tn_mm)
+    for upper, value in PLATE_NEG_DEV_TABLE:
+        if t <= upper + 1e-9:
+            return float(value)
+    return 0.8
 
 
 def min_wall_for_negative_deviation(

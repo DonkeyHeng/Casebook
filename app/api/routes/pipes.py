@@ -110,6 +110,21 @@ class PipeRoutes:
                     if available
                     else "还没有录入表 B.1,先导入标准表再选管材"
                 )
+
+            pipe_type = str(_q("pipe_type") or base.get("pipe_type") or "auto").strip().lower()
+            if pipe_type not in ("auto", "welded"):
+                raise BadQuery(f"参数 pipe_type 只能是 auto / welded,收到 {pipe_type!r}")
+
+            def _optional(key: str, lo: float, hi: float) -> float | None:
+                """空串 / auto 视为未指定;其余必须落在范围内。"""
+                raw = _q(key)
+                if raw is None or str(raw).strip() == "" or str(raw).strip().lower() == "auto":
+                    return None
+                return _f(key, 0.0, lo, hi)
+
+            weld_factor = _optional("weld_joint_factor", 0.5, 1.0)
+            design_pressure = _optional("design_pressure", 0.01, 100.0)
+            static_head = _f("static_head", float(base.get("static_head_m") or 0.0), 0.0, 200.0)
             options = {
                 "velocity": {
                     "liquid": _f("liquid", base["velocity"]["liquid"], 0.01, 100.0),
@@ -123,6 +138,10 @@ class PipeRoutes:
                 "pressure_floor_mpa": _f("floor", base["pressure_floor_mpa"], 0.0, 100.0),
                 "max_dn": int(_f("max_dn", base["max_dn"], 1, 10000)),
                 "material": material,
+                "pipe_type": pipe_type,
+                "weld_joint_factor": weld_factor,
+                "static_head_m": static_head,
+                "design_pressure_override_mpa": design_pressure,
             }
             explicit = any(
                 k in query
@@ -135,6 +154,10 @@ class PipeRoutes:
                     "floor",
                     "max_dn",
                     "material",
+                    "pipe_type",
+                    "weld_joint_factor",
+                    "static_head",
+                    "design_pressure",
                 )
             )
             options_source = "query" if explicit else ("saved" if stored else "default")

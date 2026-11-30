@@ -10,6 +10,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from . import data as pipe_data
+from .constants import DN_SEAMLESS_MAX
 from .step_design import hp_ss_allowable_stress, hp_ss_required_wall
 from .step_grade import pn_code_for
 
@@ -33,8 +34,50 @@ def calc_wall_thickness(
     }
 
 
+def vacuum_buckling_e_mpa(
+    design_temp_c: float | None = None,
+    material: str = "",
+    options: Mapping[str, Any] | None = None,
+) -> float:
+    """外压屈曲用的弹性模量 E(T)(MPa):20–300 ℃ 分段线性插值。
+
+    碳钢/低合金钢 20 ℃ 取 200 GPa、300 ℃ 取 175 GPa;奥氏体不锈钢(S3 开头)
+    20 ℃ 取 193 GPa、300 ℃ 取 172 GPa。低于 20 ℃ 取下限值,高于 300 ℃ 仍取
+    300 ℃ 值,但 `external_pressure_applicable()` 会同时把结果标成不适用(V16)。
+    `options.vacuum_buckling_e_mpa` 仍是显式覆盖口,传了就按它算(旧口径兼容)。
+    """
+    opts = options or {}
+    if opts.get("vacuum_buckling_e_mpa") is not None:
+        return float(opts["vacuum_buckling_e_mpa"])
+    key = "austenitic" if str(material).startswith("S3") else "carbon"
+    points = pipe_data.VACUUM_BUCKLING_E_BY_MATERIAL[key]
+    if design_temp_c is None:
+        return float(points[0][1])
+    temp = float(design_temp_c)
+    if temp <= points[0][0]:
+        return float(points[0][1])
+    if temp >= points[-1][0]:
+        return float(points[-1][1])
+    for (t0, e0), (t1, e1) in zip(points, points[1:], strict=False):
+        if t0 <= temp <= t1:
+            ratio = (temp - t0) / (t1 - t0)
+            return float(e0 + (e1 - e0) * ratio)
+    return float(points[-1][1])
+
+
+def external_pressure_applicable(design_temp_c: float | None) -> bool:
+    """长圆筒弹性屈曲简化式是否仍在适用温域(≤300 ℃,GB/T 20801.1 6.6.1.3 b)。"""
+    if design_temp_c is None:
+        return True
+    return float(design_temp_c) <= pipe_data.VACUUM_BUCKLING_TEMP_LIMIT_C + 1e-9
+
+
 def external_pressure_min_wall(
-    od_mm: float | None, options: Mapping[str, Any] | None = None
+    od_mm: float | None,
+    options: Mapping[str, Any] | None = None,
+    *,
+    design_temp_c: float | None = None,
+    material: str = "",
 ) -> float | None:
     """真空管道外压失稳最小壁厚(mm,§17.1)。
 
@@ -43,14 +86,16 @@ def external_pressure_min_wall(
     真实支撑跨距、初始椭圆度、材料温度折减需另按 GB/T 20801.1-2025 6.6.1.3
     与 GB/T 150.3 外压章节复核。
 
-    这些系数都在 `pipe_data` 里,可经 options 覆盖;不返回 None 除非缺外径。
+    E 由 `vacuum_buckling_e_mpa()` 按材质与设计温度取 20–300 ℃ 插值;
+    超过 300 ℃ 仍按 300 ℃ 值算,但结果由 `external_pressure_applicable()` 标为
+    不适用,上层据此报 V16,不能把它当合格结论。
     """
     if od_mm is None or od_mm <= 0:
         return None
     opts = options or {}
     p = float(opts.get("vacuum_external_p_mpa", pipe_data.VACUUM_EXTERNAL_P_MPA))
     sf = float(opts.get("vacuum_buckling_sf", pipe_data.VACUUM_BUCKLING_SF))
-    e = float(opts.get("vacuum_buckling_e_mpa", pipe_data.VACUUM_BUCKLING_E_MPA))
+    e = vacuum_buckling_e_mpa(design_temp_c, material, opts)
     nu = float(opts.get("vacuum_buckling_nu", pipe_data.VACUUM_BUCKLING_NU))
     base = 2.0 * e / (1.0 - nu * nu)
     return float(od_mm) * (sf * p / base) ** (1.0 / 3.0)
@@ -82,12 +127,17 @@ def round_up_wall(
     od_mm: float | None = None,
     grade: str | None = None,
     min_wall: float | None = None,
+    *,
+    c1_mode: str = "pipe",
 ) -> dict[str, Any]:
     """向上圆整到标准壁厚。
 
     `od_mm` + `grade` 给了的话,会**把壁厚负偏差一起算进去**:
     选中的 S 必须满足 `S − C1(S) ≥ 所需壁厚`(C1 依赖 S,所以要逐档试),
     否则就会出现"圆整完扣掉负偏差还不够"的情况(实测 #20 有 20 多条)。
+
+    `c1_mode="plate"` 时改按钢板负偏差取值(GB/T 709,按名义厚度落档),
+    供焊接管使用;此时不再看 `od_mm` / `grade`。
 
     `min_wall` 是**工艺最小壁厚下限**(见 `pipe_data.MIN_WALL_BY_DN`):
     承压需要的厚度可能只有 0.07 mm,但 DN15 实际得从 2.0 mm 起,否则焊不出来。
@@ -104,14 +154,20 @@ def round_up_wall(
     t_req = float(t_required_mm)
     floor = t_req if min_wall is None else max(t_req, float(min_wall))
 
+    def _c1(s: float) -> float | None:
+        if c1_mode == "plate":
+            return pipe_data.plate_negative_deviation(s)
+        if od_mm and grade:
+            return pipe_data.negative_deviation(od_mm, s, grade)
+        return None
+
     def _pick(start: float) -> float | None:
         for s in usable:
             if s < start - 1e-9:
                 continue
-            if od_mm and grade:
-                c1 = pipe_data.negative_deviation(od_mm, s, grade)
-                if s - c1 < t_req - 1e-9:
-                    continue
+            c1 = _c1(s)
+            if c1 is not None and s - c1 < t_req - 1e-9:
+                continue
             return float(s)
         return None
 
@@ -126,7 +182,8 @@ def round_up_wall(
         return {"wall_mm": chosen, "note": "", "min_wall_mm": min_wall, "floored": floored}
 
     s_max = float(max(usable))
-    net_top = s_max - pipe_data.negative_deviation(od_mm, s_max, grade) if od_mm and grade else None
+    c1_top = _c1(s_max)
+    net_top = s_max - c1_top if c1_top is not None else None
     if min_wall is not None and float(min_wall) > s_max + 1e-9:
         # 名义下限就超过序列最大档:与负偏差无关,分开说
         note = (
@@ -165,6 +222,8 @@ def design_wall_for_od(
     hp_c_mm: float | None = None,
     force_pn_code: str | None = None,
     wall_grade: str = pipe_data.DEFAULT_WALL_TOL_GRADE,
+    welded_pipe: bool | None = None,
+    weld_joint_factor: float | None = None,
     options: Mapping[str, Any] | None = None,
     od_to_walls: Mapping[float, Sequence[float]] | None = None,
     min_wall_map: Mapping[int, float] | None = None,
@@ -179,12 +238,45 @@ def design_wall_for_od(
       * 工艺最小壁厚 `MIN_WALL_BY_DN`；
       * DN>600 未录标准壁厚时按该外径的 `welded_wall_series`（HG/T 20553 Ia）兜底。
 
+    焊接管口径（2026-11-30）：`welded_pipe=True` 或 `dn > 600` 时按焊接管算——
+    `weld_joint_factor` 未给取 0.85（局部检测，安全侧），负偏差改按钢板表
+    `plate_negative_deviation()` 逐档取绝对值；无缝管仍取 φ=1.0、负偏差 12.5%。
+    `welded_pipe` 显式给定时以它为准（DN≤600 也可按焊接管算），不给时按
+    「DN>600 或壁厚序列只能走焊接管兜底」推断。
+
     `od_to_walls` 由调用方给时可传入本次标准表快照（selection 用）；
     不传则按材质从 `data` 的当前快照里选表。返回 `wall_mm`、`t_required_mm`、
     `min_wall_mm`、`hp_formula`、`welded` 与说明 `note`。
     """
     opts = options or {}
     opts_dict = dict(opts)
+    od = float(od_mm)
+    mat = str(material or "")
+    walls_table = od_to_walls
+    if walls_table is None:
+        walls_table = pipe_data.OD_TO_WALLS_SST if mat.startswith("S3") else pipe_data.OD_TO_WALLS
+    walls = walls_table.get(od) if walls_table else None
+    welded_fallback = False
+    if not walls and od > 630.0:
+        walls = pipe_data.welded_wall_series(od)
+        welded_fallback = True
+
+    is_welded = (
+        bool(welded_pipe)
+        if welded_pipe is not None
+        else bool((dn is not None and dn > DN_SEAMLESS_MAX) or welded_fallback)
+    )
+    if is_welded:
+        phi_w = 0.85 if weld_joint_factor is None else float(weld_joint_factor)
+        if not 0.0 < phi_w <= 1.0:
+            phi_w = 0.85
+        c1_mode = "plate"
+        pipe_type = "焊接"
+    else:
+        phi_w = 1.0
+        c1_mode = "pipe"
+        pipe_type = "无缝"
+
     if design_pressure_mpa is None:
         return {
             "wall_mm": None,
@@ -194,14 +286,16 @@ def design_wall_for_od(
             "floored": False,
             "note": "缺设计压力，无法计算壁厚",
             "hp_formula": False,
-            "welded": False,
-            "walls": None,
+            "welded": welded_fallback,
+            "walls": walls,
             "ext_wall_mm": None,
             "pn_code": None,
+            "pipe_type": pipe_type,
+            "joint_factor": phi_w,
+            "c1_rule": c1_mode,
+            "ext_applicable": True,
         }
     p_mpa = float(design_pressure_mpa or 0.0)
-    od = float(od_mm)
-    mat = str(material or "")
     hp_formula = bool(
         design_temp_c is not None
         and mat in pipe_data.HP_SS_GRADES
@@ -213,23 +307,17 @@ def design_wall_for_od(
         # 真空按外压校核；R1E 按设计压力走 §17.8 公式，都不吃整档 PN 保护
         class_mpa = None
 
-    walls_table = od_to_walls
-    if walls_table is None:
-        walls_table = pipe_data.OD_TO_WALLS_SST if mat.startswith("S3") else pipe_data.OD_TO_WALLS
-    walls = walls_table.get(od) if walls_table else None
-    welded = False
-    if not walls and od > 630.0:
-        walls = pipe_data.welded_wall_series(od)
-        welded = True
-
-    t_calc = calc_wall_thickness(p_mpa, od, sigma or 0.0)
+    t_calc = calc_wall_thickness(p_mpa, od, sigma or 0.0, phi_w=phi_w)
     t_note = ""
     if hp_formula:
+        r1e_opts = dict(opts_dict)
+        if is_welded:
+            r1e_opts["hp_ss_weld_factor"] = phi_w
         t_req = hp_ss_required_wall(
             p_mpa,
             od,
             design_temp_c,
-            opts_dict,
+            r1e_opts,
             sigma_override=None if mat == "S30408" else sigma,
             c_mm=hp_c_mm,
         )
@@ -240,7 +328,7 @@ def design_wall_for_od(
             if design_temp_c is None or sigma_eff is None or sigma_eff <= 0:
                 t_note = "R1E 壁厚未算出:缺设计温度或许用应力"
             else:
-                ej = float(opts_dict.get("hp_ss_weld_factor", pipe_data.HP_SS_WELD_FACTOR))
+                ej = phi_w
                 t_c = p_mpa * od / (2.0 * sigma_eff * ej + p_mpa)
                 t_note = (
                     "超出薄壁圆筒公式适用范围（t_c ≥ D_o/6），需另行校核"
@@ -257,14 +345,18 @@ def design_wall_for_od(
                 "floored": False,
                 "note": str(t_calc.get("note") or "壁厚公式算不出"),
                 "hp_formula": False,
-                "welded": welded,
+                "welded": welded_fallback,
                 "walls": walls,
                 "ext_wall_mm": None,
                 "pn_code": pn_code,
+                "pipe_type": pipe_type,
+                "joint_factor": phi_w,
+                "c1_rule": c1_mode,
+                "ext_applicable": True,
             }
         t_req = float(t_calc.get("t_calc_mm") or 0.0)
         if class_mpa:
-            t_class = calc_wall_thickness(float(class_mpa), od, sigma or 0.0)
+            t_class = calc_wall_thickness(float(class_mpa), od, sigma or 0.0, phi_w=phi_w)
             if t_class.get("t_calc_mm"):
                 t_req = max(t_req, float(t_class["t_calc_mm"]))
                 if not t_class.get("applicable"):
@@ -285,8 +377,12 @@ def design_wall_for_od(
                 min_wall = float(min_wall_map[upper])
                 break
     ext_wall = None
+    ext_applicable = True
     if vacuum:
-        ext_wall = external_pressure_min_wall(od, opts_dict)
+        ext_applicable = external_pressure_applicable(design_temp_c)
+        ext_wall = external_pressure_min_wall(
+            od, opts_dict, design_temp_c=design_temp_c, material=mat
+        )
         if ext_wall is not None and t_req is not None:
             # 外压失稳厚度是**承压厚度**,与内压厚度同口径:先叠腐蚀裕量 C2,
             # 再并入 t_req,让后面的 S−C1 ≥ t_req 把负偏差一起扣掉。
@@ -310,16 +406,20 @@ def design_wall_for_od(
             "floored": False,
             "note": t_note,
             "hp_formula": hp_formula,
-            "welded": welded,
+            "welded": welded_fallback,
             "walls": walls,
             "ext_wall_mm": ext_wall,
             "pn_code": pn_code,
+            "pipe_type": pipe_type,
+            "joint_factor": phi_w,
+            "c1_rule": c1_mode,
+            "ext_applicable": ext_applicable,
         }
     # R1E 的负偏差已按 12.5% 除入 t_req，圆整时不再叠一次
     got = (
         round_up_wall(t_req, walls, None, None, min_wall)
         if hp_formula
-        else round_up_wall(t_req, walls, od, wall_grade, min_wall)
+        else round_up_wall(t_req, walls, od, wall_grade, min_wall, c1_mode=c1_mode)
     )
     return {
         "wall_mm": got.get("wall_mm"),
@@ -329,8 +429,12 @@ def design_wall_for_od(
         "floored": bool(got.get("floored")),
         "note": "；".join(x for x in (t_note, got.get("note")) if x),
         "hp_formula": hp_formula,
-        "welded": welded,
+        "welded": welded_fallback,
         "walls": walls,
         "ext_wall_mm": ext_wall,
         "pn_code": pn_code,
+        "pipe_type": pipe_type,
+        "joint_factor": phi_w,
+        "c1_rule": c1_mode,
+        "ext_applicable": ext_applicable,
     }

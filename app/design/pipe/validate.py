@@ -1,4 +1,4 @@
-"""选型结果校验 V1–V15（V1 为历史校验、无产出方；V14 未实现）与实际流速反算。
+"""选型结果校验 V1–V17（V1 为历史校验、无产出方；V14 未实现）与实际流速反算。
 
 `validate()` 只读一张已生成的表，不做任何选型计算，也不改行；
 每条 finding 带 `field`，前端据此只标单元格而不是整行。
@@ -25,7 +25,7 @@ def actual_velocity(vol_flow_m3h: float, inner_d_mm: float) -> float | None:
 def validate(
     rows: Iterable[Mapping[str, Any]], options: Mapping[str, Any] | None = None
 ) -> dict[str, Any]:
-    """对选型结果跑 §6 的 V1–V15,只陈述事实,不给"该怎么改模型"的建议。
+    """对选型结果跑 §6 的 V1–V17,只陈述事实,不给"该怎么改模型"的建议。
 
     返回 `{"findings": [...], "summary": {"error": n, "warn": n}}`,
     每条 finding 是 `{stream, code, level, message, field}`。
@@ -234,6 +234,34 @@ def validate(
                 "高压不锈钢(操作绝压 4.7–6.4 MPa，P_d≤10.0 MPa):等级升 R1E,"
                 "按 [σ]^t 公式重算壁厚,避免高温薄壁倒挂",
                 "grade_code",
+            )
+
+        # V16 真空/外压:长圆筒弹性屈曲简化式只适用到 300 ℃(GB/T 20801.1 6.6.1.3 b)
+        design_temp = r.get("design_temp_c")
+        if (
+            is_vacuum
+            and isinstance(design_temp, (int, float))
+            and float(design_temp) > pipe_data.VACUUM_BUCKLING_TEMP_LIMIT_C + 1e-9
+        ):
+            add(
+                name,
+                "V16",
+                "warn",
+                "设计温度超过 300 ℃，长圆筒弹性屈曲简化公式不适用，须按 GB/T 150.3 外压图表法校核",
+                "design_temp_c",
+            )
+
+        # V17 焊接管:φ 与无损检测比例必须人工确认,不能默认按 100% 检测签认
+        if str(r.get("pipe_type") or "") == "焊接":
+            phi = r.get("weld_joint_factor")
+            phi_txt = f"{float(phi):g}" if isinstance(phi, (int, float)) else "0.85"
+            add(
+                name,
+                "V17",
+                "warn",
+                f"焊接管按 φ={phi_txt} 计算:请确认无损检测比例与接头型式,"
+                "局部检测按 0.85、100% 检测方可取 1.0",
+                "wall_mm",
             )
 
     return {

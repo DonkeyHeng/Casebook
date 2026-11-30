@@ -307,6 +307,23 @@ class LineRoutes:
         available = pipe_data.piping_class_grades()
         if material and available and material not in available:
             raise ValueError(f"牌号 {material!r} 不在已录入的表 B.1 里")
+
+        pipe_type = str(raw.get("pipe_type") or base.get("pipe_type") or "auto").strip().lower()
+        if pipe_type not in ("auto", "welded"):
+            raise ValueError("pipe_type 只能是 auto / welded")
+
+        def optional_num(key: str, lo: float, hi: float) -> float | None:
+            v = raw.get(key, base.get(key))
+            if v in (None, "") or str(v).strip().lower() == "auto":
+                return None
+            try:
+                val = float(v)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"{key} 必须是数字") from exc
+            if not lo <= val <= hi:
+                raise ValueError(f"{key} 超出合理范围({lo}~{hi})")
+            return val
+
         return {
             "velocity": velocity,
             "pressure_factor": num("pressure_factor", 1.0, 10.0),
@@ -314,6 +331,12 @@ class LineRoutes:
             "pressure_floor_mpa": num("pressure_floor_mpa", 0.0, 100.0),
             "max_dn": int(num("max_dn", 1, 10000, int)),
             "material": material or base["material"],
+            "pipe_type": pipe_type,
+            "weld_joint_factor": optional_num("weld_joint_factor", 0.5, 1.0),
+            "static_head_m": num("static_head_m", 0.0, 200.0),
+            "design_pressure_override_mpa": optional_num(
+                "design_pressure_override_mpa", 0.01, 100.0
+            ),
         }
 
     def _save_pipe_settings(self, conn, case_id: int):
