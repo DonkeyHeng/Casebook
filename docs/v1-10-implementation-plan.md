@@ -167,13 +167,13 @@ gap_summary(gaps) -> {"blocking": n, "warnings": n, "codes": [...]}
 
 ```python
 TEST_FACTOR = {"hydraulic": 1.5, "pneumatic": 1.15}
-TEST_RATIO_CAP = 6.5            # GB 50235-2010 8.6.4-5-2
+TEST_RATIO_CAP = 6.5  # GB 50235-2010 8.6.4-5-2
 TEST_TEMP_C = 20.0
-TEST_PNEUMATIC_MAX_PD_MPA = 0.6 # 8.6.1-1
+TEST_PNEUMATIC_MAX_PD_MPA = 0.6  # 8.6.1-1
 TEST_PNEUMATIC_TEMP_CORRECTION = False  # 8.6.5-1 未规定温度修正，默认不乘
-TEST_VACUUM_MPA = 0.2           # 8.6.4-9 / 8.6.5-1
-TEST_BURIED_MIN_MPA = 0.4       # 8.6.4-4
-TEST_WATER_DENSITY = 1000.0     # kg/m³，静压用（8.6.4-8）
+TEST_VACUUM_MPA = 0.2  # 8.6.4-9 / 8.6.5-1
+TEST_BURIED_MIN_MPA = 0.4  # 8.6.4-4
+TEST_WATER_DENSITY = 1000.0  # kg/m³，静压用（8.6.4-8）
 TEST_BRITTLE_MATERIAL_CODES = ("A",)  # 铸铁：材质代号 A，禁止气压
 ```
 

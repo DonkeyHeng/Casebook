@@ -834,7 +834,11 @@ def test_hx_l2_degrade_and_export() -> None:
     import openpyxl
 
     wb = openpyxl.load_workbook(io.BytesIO(data))
-    check_eq("三页签 + 说明", wb.sheetnames, ["EDR工艺输入", "EDR结构输入", "结果与提示", "说明"])
+    check_eq(
+        "四页签 + 说明",
+        wb.sheetnames,
+        ["EDR工艺输入", "EDR结构输入", "结果与提示", "EDR物性", "说明"],
+    )
     ws1 = wb["EDR工艺输入"]
     check_eq("工艺页表头列数", ws1.max_column, len(heat_export.PROCESS_HEADERS))
     check("工艺页有数据行", ws1.max_row >= 3, str(ws1.max_row))
@@ -845,6 +849,148 @@ def test_hx_l2_degrade_and_export() -> None:
     check_eq("结果页列数", ws3.max_column, len(heat_export.RESULT_HEADERS))
     check("结果页有 A_req 列", "A_req m²" in [c.value for c in ws3[1]], "列名缺失")
     check("结果页有判定列", "判定 L2" in [c.value for c in ws3[1]], "列名缺失")
+
+    # v1.10.0 需求一:物性页在末尾,前三页列序不动;工艺页末尾追加 3 列
+    check_eq("物性页列数", wb["EDR物性"].max_column, 12)
+    check_eq(
+        "物性页表头",
+        [c.value for c in wb["EDR物性"][1]],
+        [
+            "位号",
+            "侧别",
+            "流股",
+            "密度 kg/m³",
+            "比热 J/(kg·K)",
+            "黏度 mPa·s",
+            "导热系数 W/(m·K)",
+            "表面张力 mN/m",
+            "汽化潜热 kJ/kg",
+            "来源",
+            "单位缺口",
+            "缺口码",
+        ],
+    )
+    heads = [c.value for c in ws1[1]]
+    check_eq("工艺页前 16 列不变", heads[:16], heat_export.PROCESS_HEADERS[:16])
+    check_eq("工艺页末尾三列", heads[16:], ["密度 kg/m³", "物性来源", "缺口数"])
+    check("结果页有缺口数列", "缺口数" in [c.value for c in ws3[1]], "列名缺失")
+
+    # 「数据来源」讲这行从哪来,「物性来源」讲 ρ/cp/μ/λ 取自哪里,两者不能混
+    src_col = heads.index("数据来源") + 1
+    prop_col = heads.index("物性来源") + 1
+    first_src = ws1.cell(row=3, column=src_col).value
+    first_prop = ws1.cell(row=3, column=prop_col).value
+    check("数据来源仍是来源标签", first_src in ("Aspen 实测", "公用工程实测", None), str(first_src))
+    check(
+        "物性来源写 ρ/cp/μ/λ 的出处",
+        bool(first_prop) and ("aspen" in str(first_prop) or "missing" in str(first_prop)),
+        str(first_prop),
+    )
+    # 空值留空,不补 0:样本库没有缓存物性,比热/黏度/导热应为 None
+    ws4 = wb["EDR物性"]
+    check_eq("物性页有数据行", ws4.max_row >= 3, True)
+    blanks = [ws4.cell(row=3, column=i).value for i in (5, 6, 7)]
+    check_eq("未取得的物性留空不补 0", blanks, [None, None, None])
+    check(
+        "物性页写出本期未读项",
+        "PROP_NOT_READ" in str(ws4.cell(row=3, column=12).value),
+        str(ws4.cell(row=3, column=12).value),
+    )
+
+
+def test_hx_prop_gaps() -> None:
+    """⑩ 物性缺口码:码表、去重、单位缺口细化、derived 只 warn、几何拆分。"""
+    from app.design.heat import geometry, params, prop_gaps
+
+    # 1) 三缺(block):码集合与旧短名一一对应
+    side = {"stream": "S1", "t_in_c": 120.0, "t_out_c": 80.0, "mass_flow_kgh": 5000.0}
+    info = params.side_props(side, None, None)  # 不给负荷:不做 cp 反推
+    check_eq("side_props 给码", info["missing_codes"], ["CP_MISSING", "K_MISSING", "MU_MISSING"])
+    check_eq("旧 missing 由码派生", info["missing"], ["cp", "λ", "μ"])
+    gaps = prop_gaps.gaps_from_side("hot", info)
+    check_eq(
+        "三条 block 缺口", [g["code"] for g in gaps], ["CP_MISSING", "K_MISSING", "MU_MISSING"]
+    )
+    check_eq("缺口带侧别", {g["side"] for g in gaps}, {"hot"})
+    check("缺口带补法", all(g["fix"] for g in gaps), str(gaps[0]))
+
+    # 2) 码表是唯一事实来源:9 个码、级别只有三档
+    check_eq("九个缺口码", len(prop_gaps.GAP_TEXT), 9)
+    check_eq(
+        "级别枚举",
+        sorted({v["level"] for v in prop_gaps.GAP_TEXT.values()}),
+        ["block", "info", "warn"],
+    )
+
+    # 3) 单位缺口把 CP_MISSING / K_MISSING 细化为可执行的补法
+    units = ["cp:cal/mol-K", "k:无单位"]
+    refined = prop_gaps.gaps_from_side("hot", info, units)
+    codes = [g["code"] for g in refined]
+    check_eq("单位缺口细化两个码", codes, ["CP_MOLAR_NO_MW", "K_UNIT_GAP", "MU_MISSING"])
+    kmx = next(g for g in refined if g["code"] == "K_UNIT_GAP")
+    check("λ 单位写进文案", "无单位" in kmx["text"], kmx["text"])
+    check("单位缺口指向单位制", "单位制" in kmx["fix"], kmx["fix"])
+    k_missing = next(g for g in gaps if g["code"] == "K_MISSING")
+    check(
+        "KMX 与 THK 说明同句",
+        "KMX" in k_missing["fix"] and "THK" in k_missing["fix"],
+        k_missing["fix"],
+    )
+
+    # 4) derived 只 warn,不阻断;且不进 missing_codes
+    derived = params.side_props(
+        side, {"cp_jkgk": None, "k_wmk": 0.6, "mu_cp": 0.8, "source": "aspen"}, 500.0
+    )
+    check_eq("反推 cp 后不再算缺 cp", "cp" in derived["missing"], False)
+    check_eq("反推 cp 记 derived_keys", derived["derived_keys"], ["cp"])
+    dg = prop_gaps.gaps_from_side("cold", derived)
+    check_eq("derived 只出一条", [g["code"] for g in dg], ["CP_DERIVED_ONLY"])
+    check_eq("derived 级别是 warn", dg[0]["level"], "warn")
+    check_eq("warn 不计入拦截", prop_gaps.gap_summary(dg)["blocking"], 0)
+    check_eq("warn 计入提示", prop_gaps.gap_summary(dg)["warnings"], 1)
+
+    # 5) 汇总:按 (side, code) 去重,拦截在前
+    payload = {
+        "sides": {
+            "hot": {"stream": "S1", "missing_codes": ["CP_MISSING"]},
+            "cold": {"stream": "S2", "missing_codes": ["CP_MISSING", "K_MISSING"]},
+        }
+    }
+    merged = prop_gaps.gaps_from_props(payload)
+    check_eq("同一码按侧保留", len(merged), 3)
+    check_eq("拦截在前", merged[0]["level"], "block")
+    check_eq("汇总码集合", prop_gaps.gap_summary(merged)["codes"], ["CP_MISSING", "K_MISSING"])
+
+    # 6) 公用工程侧没挂流股:不产假缺口
+    heater = {
+        "sides": {
+            "process": {"stream": "S1", "missing_codes": ["MU_MISSING"]},
+            "utility": {"stream": None, "missing_codes": ["CP_MISSING"]},
+        }
+    }
+    hg = prop_gaps.gaps_from_props(heater)
+    check_eq("无流股侧不出缺口", [g["side"] for g in hg], ["process"])
+
+    # 7) 几何:cp 与 λ 分开报,压降缺项也拆开
+    row = {
+        "tube_od_mm": 25.0,
+        "tube_wall_mm": 2.0,
+        "tube_count": 100,
+        "tube_passes": 1,
+        "tube_length_mm": 3000.0,
+    }
+    flow = {"mass_flow_kgh": 5000.0, "vol_flow_m3h": 6.0}
+    only_lambda = geometry.tube_side_flow(row, flow, {"mu_cp": 0.8, "cp_jkgk": 2100.0}, "hot")
+    check_eq("有 cp 缺 λ 只报 λ", only_lambda["missing"], ["λ"])
+    only_cp = geometry.tube_side_flow(row, flow, {"mu_cp": 0.8, "k_wmk": 0.6}, "hot")
+    check_eq("有 λ 缺 cp 只报 cp", only_cp["missing"], ["cp"])
+    no_flow = geometry.tube_side_flow(
+        row, {"mass_flow_kgh": 5000.0}, {"mu_cp": 0.8, "cp_jkgk": 2100.0, "k_wmk": 0.6}, "hot"
+    )
+    absent = no_flow["missing"]
+    check("缺体积流量单独报", "体积流量" in absent, str(absent))
+    check("缺密度单独报", "密度" in absent, str(absent))
+    check("不再出现合并项", "流量/几何" not in absent and "cp/λ" not in absent, str(absent))
 
 
 def test_hx_l2_api_detail() -> None:

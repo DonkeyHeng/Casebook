@@ -298,6 +298,23 @@ def test_heat_streamless_side_not_missing() -> None:
     check_eq("cp 缺失时走反推", missing_payload["sides"]["process"]["source"]["cp"], "derived")
     check_eq("有流股但读不到值仍要报缺失", missing_payload["missing"], ["λ", "μ"])
 
+    # 单位缺口随缓存一起来:λ 单位认不出要单独成码,不能混成"λ 未取得"
+    gap_cached = {
+        "0108": {
+            "mu_cp": 0.0109,
+            "cp_jkgk": 2198.9,
+            "k_wmk": None,
+            "unit_gaps": '["k:cal/(h·m·K)"]',
+        }
+    }
+    gap_payload = hx_props._payload(block, sides, gap_cached, "case", None)
+    gap_codes = [g["code"] for g in gap_payload["gaps"]]
+    check_eq(
+        "缓存里的单位缺口能读回", gap_payload["sides"]["process"]["unit_gaps"], ["k:cal/(h·m·K)"]
+    )
+    check_eq("λ 单位缺口单独成码", gap_codes, ["K_UNIT_GAP"])
+    check_eq("缺口汇总计一条拦截", gap_payload["gap_summary"]["blocking"], 1)
+
 
 def test_heat_heat_stream_filter() -> None:
     """⑥ HEAT 热流股(如 Q1~Q4)不能当工艺侧:它没有 cp/λ/μ 节点。
@@ -806,10 +823,20 @@ def test_heat_config_and_store() -> None:
         )
         check_eq(
             "heat: 写 hx_props",
-            db.save_hx_props(conn, cid, "S1", {"mu_cp": 1.2, "source": "manual"}),
+            db.save_hx_props(
+                conn,
+                cid,
+                "S1",
+                {"mu_cp": 1.2, "source": "manual", "unit_gaps": ["cp:cal/mol-K"]},
+            ),
             True,
         )
         check_close("heat: 读回 mu_cp", db.read_hx_props(conn, cid)[0]["mu_cp"], 1.2, 1e-9)
+        check_eq(
+            "heat: 读回单位缺口",
+            db.read_hx_props(conn, cid)[0]["unit_gaps"],
+            '["cp:cal/mol-K"]',
+        )
         conn.close()
 
 

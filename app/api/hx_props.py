@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import threading
 
-from app.design.heat import params
+from app.design.heat import params, prop_gaps
 from app.store import db
 
 # 一条一条来:跨进程 COM 调用叠加没有好处,还会同时占两个许可证请求
@@ -71,12 +71,15 @@ def get(conn, case, block: str, force: bool = False) -> dict:
         # 只缓存 Aspen 真读到的三项。**不把反推的 cp 写库**:反推值是"这一侧 + 这个
         # 负荷"的派生量,换工况就变;写进缓存会被下一次读当成实测值(违反 §7)。
         # 缺 cp 的反推统一在 `_payload()` 里按需算,并标 derived。
+        # `unit_gaps` 是"读到了但单位认不出"的证据,与数值一起存:缓存命中时
+        # 也要能说清是"λ 缺"还是"λ 单位认不出",补法不同。
         for name, row in live.items():
             values = {
                 "mu_cp": row.get("mu_cp"),
                 "cp_jkgk": row.get("cp_jkgk"),
                 "k_wmk": row.get("k_wmk"),
                 "source": row.get("source") or "missing",
+                "unit_gaps": row.get("unit_gaps") or [],
             }
             if any(values[k] is not None for k in ("mu_cp", "cp_jkgk", "k_wmk")):
                 db.save_hx_props(conn, case_id, name, values)
@@ -172,14 +175,35 @@ def _has_value(row: dict | None) -> bool:
     return any(row.get(k) is not None for k in ("mu_cp", "cp_jkgk", "k_wmk"))
 
 
-def _payload(block_rec: dict, sides: dict, cached: dict, source: str, note: str | None) -> dict:
+def _units_from_cache(cached: dict) -> dict[str, list[str]]:
+    """把库里存的 `unit_gaps` 读回列表;空/坏值一律当没有。"""
+    out: dict[str, list[str]] = {}
+    for name, row in (cached or {}).items():
+        units = prop_gaps.parse_units(row.get("unit_gaps"))
+        if units:
+            out[name] = units
+    return out
+
+
+def _payload(
+    block_rec: dict,
+    sides: dict,
+    cached: dict,
+    source: str,
+    note: str | None,
+    unit_gaps: dict | None = None,
+) -> dict:
     duty = block_rec.get("duty_kw")
+    units = unit_gaps if unit_gaps is not None else _units_from_cache(cached)
     side_out: dict[str, dict] = {}
     missing: list[str] = []
+    gaps: list[dict] = []
     for key, side in sides.items():
         name = side.get("stream")
         row = cached.get(name) if name else None
         info = params.side_props(side, row, duty)
+        side_units = list(units.get(name) or []) if name else []
+        side_gaps = prop_gaps.gaps_from_side(key, info, side_units)
         side_out[key] = {
             "stream": name,
             "mu_cp": info["mu_cp"],
@@ -187,6 +211,10 @@ def _payload(block_rec: dict, sides: dict, cached: dict, source: str, note: str 
             "k_wmk": info["k_wmk"],
             "source": info["source"],
             "missing": info["missing"],
+            "missing_codes": info["missing_codes"],
+            "derived_keys": info["derived_keys"],
+            "unit_gaps": side_units,
+            "gaps": side_gaps,
             "notes": info["notes"],
         }
         # 只有挂着真实流股的一侧才并入顶层缺失:Heater 的公用工程侧本来就没有
@@ -196,6 +224,7 @@ def _payload(block_rec: dict, sides: dict, cached: dict, source: str, note: str 
         for item in info["missing"]:
             if item not in missing:
                 missing.append(item)
+        gaps.extend(side_gaps)
 
     streams_out = {}
     for name, row in cached.items():
@@ -207,6 +236,7 @@ def _payload(block_rec: dict, sides: dict, cached: dict, source: str, note: str 
             "updated_at": row.get("updated_at"),
         }
 
+    gaps = prop_gaps.merge_gaps(gaps)
     return {
         "block": block_rec.get("name"),
         "source": source,  # case = 库里缓存;live = 刚从 Aspen 读并已写库;unavailable = 读不到
@@ -215,4 +245,9 @@ def _payload(block_rec: dict, sides: dict, cached: dict, source: str, note: str 
         "streams": streams_out,
         "missing": missing,
         "complete": not missing,
+        # 单位缺口与数值一起入库(见 `save_hx_props`),缓存命中时照样能读回来;
+        # 拿不到时 `K_UNIT_GAP` 会退成 `K_MISSING`,补法指向同一处物性组。
+        "unit_gaps": {name: list(v) for name, v in units.items()},
+        "gaps": gaps,
+        "gap_summary": prop_gaps.gap_summary(gaps),
     }

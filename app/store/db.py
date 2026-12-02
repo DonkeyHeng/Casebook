@@ -343,6 +343,7 @@ CREATE TABLE IF NOT EXISTS hx_props (
     cp_jkgk     REAL,
     k_wmk       REAL,
     source      TEXT,
+    unit_gaps   TEXT,
     updated_at  TEXT,
     PRIMARY KEY (case_id, stream)
 );
@@ -455,6 +456,10 @@ _PUMP_DESIGN_ADDED_COLUMNS = (
     ("discharge_stream", "TEXT"),
 )
 
+# hx_props 表后加的列:单位缺口(JSON 数组,如 ["cp:cal/mol-K"])。
+# 存它才能让缓存命中时也说清"λ 单位认不出",不必等下一次现读。
+_HX_PROPS_ADDED_COLUMNS = (("unit_gaps", "TEXT"),)
+
 
 def _migrate(conn: sqlite3.Connection) -> None:
     have = {row["name"] for row in conn.execute("PRAGMA table_info(cases)")}
@@ -477,6 +482,10 @@ def _migrate(conn: sqlite3.Connection) -> None:
     for name, ddl in _PUMP_DESIGN_ADDED_COLUMNS:
         if name not in have_pump_design:
             conn.execute(f"ALTER TABLE pump_design ADD COLUMN {name} {ddl}")
+    have_hx_props = {row["name"] for row in conn.execute("PRAGMA table_info(hx_props)")}
+    for name, ddl in _HX_PROPS_ADDED_COLUMNS:
+        if name not in have_hx_props:
+            conn.execute(f"ALTER TABLE hx_props ADD COLUMN {name} {ddl}")
 
 
 # ---------------------------------------------------------------- 写入
@@ -1719,8 +1728,10 @@ def read_hx_selection(conn: sqlite3.Connection, model_key: str) -> list[sqlite3.
 
 
 def save_hx_props(conn: sqlite3.Connection, case_id: int, stream: str, values: dict) -> bool:
-    """写一条物性缓存(Phase 2 用)。"""
+    """写一条物性缓存(Phase 2 用)。`unit_gaps` 传列表,入库存 JSON。"""
     clean = {k: values[k] for k in ("mu_cp", "cp_jkgk", "k_wmk", "source") if k in values}
+    if "unit_gaps" in values:
+        clean["unit_gaps"] = json.dumps(list(values["unit_gaps"] or []), ensure_ascii=False)
     if not case_id or not stream or not clean:
         return False
     clean["updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")

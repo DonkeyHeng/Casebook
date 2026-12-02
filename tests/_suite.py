@@ -129,7 +129,8 @@ CASES: list[tuple[str, object]] = [
     ("L2 面积基准与管壁热阻", test_hx_l2.test_hx_l2_u_basis),
     ("L2 多管程 F_T 与 cp 门槛", test_hx_l2.test_hx_l2_ft_and_cp_gate),
     ("L2 Heater 相变公用工程", test_hx_l2.test_hx_l2_heater_utility_phase_change),
-    ("L2 缺表降级与三页签导出", test_hx_l2.test_hx_l2_degrade_and_export),
+    ("L2 缺表降级与四页签导出", test_hx_l2.test_hx_l2_degrade_and_export),
+    ("L2 物性缺口码", test_hx_l2.test_hx_prop_gaps),
     ("L2 换热器详情接口", test_hx_l2.test_hx_l2_api_detail),
     (
         "计算说明书常量与引用一致",

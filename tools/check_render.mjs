@@ -1180,8 +1180,84 @@ vm.runInContext(`
 `, ctx);
 has("⑰ 无工况时提示先读取工况", byId("pipeEmpty").innerHTML, "无工况");
 
-console.log(`\n新增覆盖:${passed - basePassed} 条断言(⑥ 流股表 / ⑦ 首页 / ⑧ 家族页签 / ⑨ 常驻区块 / ⑩ λ 口径 / ⑪ 对比页 / ⑫ 报告勾选 / ⑬ 缺字段兜底 / ⑭ 详细参数折叠 / ⑮ 泵面板结构 / ⑯ 换热说明书入口 / ⑰ 管道页)`);
-console.log(`本轮新增:${passed - roundBasePipe} 条断言(⑰ 管道页)`);
+/* ⑱ 组:换热 L2 物性缺口(views/heat.js 的 renderL2)。
+   此前换热页只有 ⑯ 的一条入口断言,renderL2 是零覆盖 —— 这里灌一份带缺口码的
+   payload,跑真实模板:分组、补法、总账、复制清单、无缺口收口。 */
+console.log("\n[新增组 ⑱] 换热 L2 物性缺口 —— 码分组 / 补法 / 复制清单 / 无缺口收口");
+const roundBaseGap = passed;
+vm.runInContext(`
+  state.current = { id: 1 };
+  currentRow = { block: "E-101" };
+  globalThis.__detail = {
+    row: { case: { sides: { hot: { stream: "S1" }, cold: { stream: "S2" } } } },
+    std_state: { state: "ok", label: "内置标准表", rows: 211 },
+    l2: { verdict_text: "缺数据:两侧物性不全", candidates: [] },
+    manual: null,
+    props: {
+      source: "live",
+      note: null,
+      missing: ["cp", "λ", "μ"],
+      gap_summary: { blocking: 3, warnings: 1, codes: ["CP_MISSING", "K_MISSING", "MU_MISSING"] },
+      gaps: [
+        { code: "CP_MISSING", side: "hot", level: "block", text: "cp 未取得",
+          fix: "物性组加 CPMX(摩尔基)或 CPMASS(质量基)" },
+        { code: "K_MISSING", side: "hot", level: "block", text: "λ 未取得",
+          fix: "物性组加 KMX;THK 是物性方法名,不是 Output 结果节点,模型里没有它" },
+        { code: "MU_MISSING", side: "cold", level: "block", text: "μ 未取得",
+          fix: "物性组加 MUMX / VISCMX" },
+        { code: "CP_DERIVED_ONLY", side: "cold", level: "warn", text: "cp 由 Q/(m·ΔT) 反推,仅作校核值",
+          fix: "要进 EDR 正式输入,请在物性组补 CPMX / CPMASS" },
+        { code: "PROP_NOT_READ", side: "hot", level: "info", text: "本期未读取(不是模型里没有)",
+          fix: "需要时在 EDR 输入里人工补;本工具不猜" },
+      ],
+    },
+  };
+  globalThis.__clip = "";
+  navigator.clipboard = { writeText: function (t) { globalThis.__clip = t; return Promise.resolve(); } };
+`, ctx);
+vm.runInContext("renderL2(__detail)", ctx);
+const gapHtml = byId("heatL2").innerHTML;
+has("⑱ 缺口条渲染出来", gapHtml, 'id="heatGapBanner"');
+has("⑱ 总账写出条数与拦截数", gapHtml, "物性缺口 5 条(拦截 3 · 提示 1)");
+has("⑱ 缺 cp 写清补 CPMX/CPMASS", gapHtml, "cp 未取得 —— 物性组加 CPMX");
+has("⑱ 缺 λ 同时说明 KMX 与 THK", gapHtml, "KMX;THK 是物性方法名");
+has("⑱ 缺 μ 指向 MUMX/VISCMX", gapHtml, "MUMX / VISCMX");
+has("⑱ 三级分组都在", gapHtml, "算不出膜系数");
+has("⑱ 反推 cp 落在提示组", gapHtml, "能算但要提示");
+has("⑱ 本期未读标成信息组", gapHtml, "本期未读(不是模型里没有)");
+ok("⑱ 反推项排在本期未读之前",
+  gapHtml.indexOf("反推") > gapHtml.indexOf("能算但要提示")
+  && gapHtml.indexOf("反推") < gapHtml.indexOf("本期未读"));
+has("⑱ 给复制补齐清单按钮", gapHtml, "复制补齐清单");
+ok("⑱ 缺口条不出现 undefined", !gapHtml.includes("undefined"), gapHtml.slice(0, 120));
+ok("⑱ 缺口条不出现 NaN", !gapHtml.includes("NaN"));
+ok("⑱ 复制按钮绑了点击", (byId("heatGapCopy").listeners.click || []).length === 1);
+
+vm.runInContext("document.getElementById('heatGapCopy').listeners.click[0]()", ctx);
+await new Promise((resolve) => setTimeout(resolve, 0));
+has("⑱ 复制内容逐条编号", ctx.__clip, "1. hot:cp 未取得");
+has("⑱ 复制内容带补法", ctx.__clip, "物性组加 KMX");
+has("⑱ 复制后给出反馈", byId("heatL2Msg").textContent, "已复制 5 条");
+
+/* 无缺口:整条收掉,不留上一次的残影 */
+vm.runInContext(`
+  __detail.props = { source: "live", note: null, missing: [], gaps: [],
+                     gap_summary: { blocking: 0, warnings: 0, codes: [] } };
+  renderL2(__detail);
+`, ctx);
+ok("⑱ 无缺口时不渲染缺口条", !byId("heatL2").innerHTML.includes("heatGapBanner"));
+ok("⑱ 无缺口时不留旧补法", !byId("heatL2").innerHTML.includes("物性缺失"));
+
+/* 老响应没有 gaps:退回一行短名,不能空白 */
+vm.runInContext(`
+  __detail.props = { source: "live", note: null, missing: ["cp", "λ"] };
+  renderL2(__detail);
+`, ctx);
+has("⑱ 老响应按短名兜底", byId("heatL2").innerHTML, "物性缺失:cp、λ");
+ok("⑱ 兜底分支同样不出现 undefined", !byId("heatL2").innerHTML.includes("undefined"));
+
+console.log(`\n新增覆盖:${passed - basePassed} 条断言(⑥ 流股表 / ⑦ 首页 / ⑧ 家族页签 / ⑨ 常驻区块 / ⑩ λ 口径 / ⑪ 对比页 / ⑫ 报告勾选 / ⑬ 缺字段兜底 / ⑭ 详细参数折叠 / ⑮ 泵面板结构 / ⑯ 换热说明书入口 / ⑰ 管道页 / ⑱ 换热物性缺口)`);
+console.log(`本轮新增:${passed - roundBasePipe} 条断言(⑰ 管道页 / ⑱ 换热 L2 物性缺口,其中 ⑱ 组 ${passed - roundBaseGap} 条)`);
 console.log(`前端渲染最小回归:${passed} 条通过`);
 if (failures.length) {
   for (const item of failures) console.error(`  ✗ ${item}`);

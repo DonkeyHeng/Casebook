@@ -203,9 +203,15 @@ def tube_side_flow(row: dict, side: dict, props: dict, tube_fluid: str | None) -
             # Dittus-Boelter 只覆盖 Re ≥ 1e4;过渡区 / 层流用别的式子算,结论只能参考
             out["warnings"].append("LOW_RE")
     else:
-        for key, name in (("reynolds", "μ"), ("prandtl", "cp/λ")):
-            if out[key] is None:
-                out["missing"].append(name)
+        # 按"到底缺哪一个"拆开:cp 与 λ 的补法不同(CPMX/CPMASS 与 KMX),
+        # 以前并成 "cp/λ" 时用户不知道该补哪一项。
+        if out["reynolds"] is None:
+            out["missing"].append("μ")
+        if out["prandtl"] is None:
+            if cp is None:
+                out["missing"].append("cp")
+            if k is None:
+                out["missing"].append("λ")
 
     v = out["velocity_ms"]
     if v and v > 0 and not TUBE_VELOCITY_RANGE[0] <= v <= TUBE_VELOCITY_RANGE[1]:
@@ -222,7 +228,16 @@ def tube_side_flow(row: dict, side: dict, props: dict, tube_fluid: str | None) -
             if hf is not None:
                 out["dp_bar"] = round(rho * hydraulics.G * hf / 1e5, 3)
     else:
-        out["missing"].append("流量/几何")
+        # 压降要 Re、密度、流速、管长四样;拆开报,别让人只看到一句"流量/几何"
+        if vol is None:
+            out["missing"].append("体积流量")
+        if rho is None:
+            out["missing"].append("密度")
+        if not length_mm:
+            out["missing"].append("几何")
+        if out["reynolds"] is None:
+            out["missing"].append("μ")
+    out["missing"] = list(dict.fromkeys(out["missing"]))
     return out
 
 
@@ -294,9 +309,15 @@ def shell_side_flow(row: dict, side: dict, props: dict, baffle_mm: float | None)
             # Kern 的 Nu 拟合下限 2e3:低于它只能当量级估计
             out["warnings"].append("LOW_RE")
     else:
-        for key, name in (("reynolds", "μ"), ("prandtl", "cp/λ")):
-            if out[key] is None:
-                out["missing"].append(name)
+        # 按"到底缺哪一个"拆开:cp 与 λ 的补法不同(CPMX/CPMASS 与 KMX),
+        # 以前并成 "cp/λ" 时用户不知道该补哪一项。
+        if out["reynolds"] is None:
+            out["missing"].append("μ")
+        if out["prandtl"] is None:
+            if cp is None:
+                out["missing"].append("cp")
+            if k is None:
+                out["missing"].append("λ")
 
     if out["reynolds"] and rho:
         nb = max(1, int(round(length_mm / baffle_mm)) - 1)
@@ -310,6 +331,7 @@ def shell_side_flow(row: dict, side: dict, props: dict, baffle_mm: float | None)
             out["warnings"].append("LOW_RE")
     else:
         out["missing"].append("密度")
+    out["missing"] = list(dict.fromkeys(out["missing"]))
     return out
 
 

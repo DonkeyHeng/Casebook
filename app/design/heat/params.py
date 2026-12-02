@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import math
 
-from . import channels, data
+from . import channels, data, prop_gaps
 
 # 相变判据:进出口汽化率变化超过这个值就当有相变(体积分数,0~1)
 PHASE_EPS = 1e-4
@@ -278,7 +278,10 @@ def side_props(side: dict | None, stored: dict | None = None, duty_kw: float | N
         duty_kw: 设备热负荷(kW),反推 cp 用
 
     返回:
-        {mu_cp, cp_jkgk, k_wmk, source:{mu,cp,k}, missing:[...], notes:[...]}
+        {mu_cp, cp_jkgk, k_wmk, source:{mu,cp,k},
+         missing:[cp|λ|μ], missing_codes:[CP_MISSING|K_MISSING|MU_MISSING],
+         derived_keys:[cp], notes:[...]}
+        `missing` 是给人看的短名(由码派生),`missing_codes` 是给界面/导出用的稳定码。
     """
     stored = stored or {}
     out = {
@@ -307,9 +310,19 @@ def side_props(side: dict | None, stored: dict | None = None, duty_kw: float | N
                 out["source"]["cp"] = "derived"
                 out["notes"].append("cp 由 Q/(m·ΔT) 反推,仅作校核值")
 
-    for key, name in (("cp_jkgk", "cp"), ("k_wmk", "λ"), ("mu_cp", "μ")):
-        if out[key] is None:
-            out["missing"].append(name)
+    # 缺口用稳定码表达(cp / λ / μ 各自的补法不同),旧 `missing` 由码派生:
+    # 标签口径("cp" / "λ" / "μ")不变,几何、判定与导出的中文文案不用跟着改。
+    out["missing_codes"] = []
+    out["derived_keys"] = []
+    if out["cp_jkgk"] is None:
+        out["missing_codes"].append("CP_MISSING")
+    elif out["source"]["cp"] == "derived":
+        out["derived_keys"].append("cp")
+    if out["k_wmk"] is None:
+        out["missing_codes"].append("K_MISSING")
+    if out["mu_cp"] is None:
+        out["missing_codes"].append("MU_MISSING")
+    out["missing"] = [prop_gaps.GAP_TEXT[code]["label"] for code in out["missing_codes"]]
     return out
 
 

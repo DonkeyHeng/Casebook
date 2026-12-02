@@ -352,6 +352,46 @@ function l2Badge(verdict) {
   return `<span class="badge ${cls}">${text}</span>`;
 }
 
+const GAP_GROUPS = [
+  ["block", "算不出膜系数", "err"],
+  ["warn", "能算但要提示", "warn"],
+  ["info", "本期未读(不是模型里没有)", "muted"],
+];
+
+// 一条缺口的一行文字:补法与后端 prop_gaps 同一份,前端不再自己编补法。
+function gapLine(gap) {
+  return `${gap.side ? `${gap.side}:` : ""}${gap.text} —— ${gap.fix}`;
+}
+
+function renderGapBanner(props) {
+  const gaps = props?.gaps || [];
+  if (!gaps.length) return "";
+  const sum = props.gap_summary || {};
+  const groups = GAP_GROUPS.map(([level, label, cls]) => {
+    const items = gaps.filter((g) => g.level === level);
+    if (!items.length) return "";
+    return `<li class="badge ${cls}">${label} ${items.length}</li>
+      <ul class="heat-assume">${items.map((g) => `<li>${esc(gapLine(g))}</li>`).join("")}</ul>`;
+  }).join("");
+  return `<div class="heat-warn" id="heatGapBanner">
+    <b>物性缺口 ${gaps.length} 条(拦截 ${sum.blocking || 0} · 提示 ${sum.warnings || 0})</b>;
+    逐条补法见下,「复制补齐清单」可直接发给物性组。
+    <ul class="heat-assume">${groups}</ul>
+    <button class="btn small" type="button" id="heatGapCopy">复制补齐清单</button>
+  </div>`;
+}
+
+async function copyGapList(gaps) {
+  const msg = document.getElementById("heatL2Msg");
+  const text = (gaps || []).map((g, i) => `${i + 1}. ${gapLine(g)}`).join("\n");
+  try {
+    await navigator.clipboard.writeText(text);
+    if (msg) msg.textContent = `已复制 ${gaps.length} 条补齐清单`;
+  } catch (err) {
+    if (msg) msg.textContent = `复制失败(浏览器不允许剪贴板):${err.message}`;
+  }
+}
+
 function renderL2(detail) {
   const el = document.getElementById("heatL2");
   const l2 = detail?.l2 || {};
@@ -366,8 +406,11 @@ function renderL2(detail) {
   if (props.source === "unavailable" && props.note) {
     banners.push(`<p class="heat-warn">⚠ 物性不可用:${esc(props.note).replace(/\n/g, "<br>")}</p>`);
   }
-  if (props.missing?.length) {
-    banners.push(`<p class="muted">物性缺失:${esc(props.missing.join("、"))}。<br>
+  if (props.gaps?.length) {
+    banners.push(renderGapBanner(props));
+  } else if (props.missing?.length) {
+    // 老响应没有 gaps(缓存里的旧页面):退回一行短名,不显示半截清单
+    banners.push(`<p class="muted">物性缺失:${esc(props.missing.join("、"))}。
       传热系数需物性齐备,当前仅给几何与面积。<br>
       补法:物性组加 CPMX(摩尔基)或 CPMASS(质量基)与 KMX;步骤见首页「Aspen 物性组」。返回本页点「重新读物性」。</p>`);
   }
@@ -462,6 +505,8 @@ function renderL2(detail) {
   });
   const clear = document.getElementById("heatClearGeom");
   if (clear) clear.addEventListener("click", clearGeometry);
+  const copy = document.getElementById("heatGapCopy");
+  if (copy) copy.addEventListener("click", () => copyGapList(props.gaps));
   document.getElementById("heatPropsRefresh").addEventListener("click", async () => {
     document.getElementById("heatL2Msg").textContent = "正在重新读物性…";
     try {

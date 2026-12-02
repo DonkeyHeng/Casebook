@@ -1,27 +1,30 @@
-"""换热器导出:EDR 输入参数清单(xlsx,三页签)。
+"""换热器导出:EDR 输入参数清单(xlsx,四页签)。
 
 页签结构见 `docs/heat-exchanger-selection-plan.md` §9.3:
 
 * `EDR工艺输入` —— 一台设备两行(管程 / 壳程),给 EDR 的 Process 页;
 * `EDR结构输入` —— 一台一行,给 EDR 的 Geometry 页(标准行或人工覆盖);
-* `结果与提示` —— 需求面积、公称面积、U、压降、判定与缺失项。
+* `结果与提示` —— 需求面积、公称面积、U、压降、判定与缺失项;
+* `EDR物性` —— 一台设备两行(侧别),给 EDR 的物性输入;放最后,前三页列序不动。
 
 只导"已经算出来的"与"已经存下来的人工决定";空值留空并写说明,不补 0、
-不把假设值写成校核值。结构输入优先取人工覆盖的几何,没有覆盖时取推荐标准行
-(与抽屉里看到的是同一次 `rating.evaluate()` 结果)。
+不把假设值写成校核值。缺口码与文案统一取 `prop_gaps`,与页面/判定同源。
+结构输入优先取人工覆盖的几何,没有覆盖时取推荐标准行(与抽屉里看到的是同一次
+`rating.evaluate()` 结果)。
 """
 
 from __future__ import annotations
 
 import io
 
-from app.design.heat import assemble, params, rating, standards
+from app.design.heat import assemble, params, prop_gaps, rating, standards
 from app.design.heat import data as hx_data
 from app.store import db, heat_config
 
 SHEET_PROCESS = "EDR工艺输入"
 SHEET_GEOMETRY = "EDR结构输入"
 SHEET_RESULT = "结果与提示"
+SHEET_PROPS = "EDR物性"
 SHEET_NOTE = "说明"
 
 PROCESS_HEADERS = [
@@ -41,6 +44,25 @@ PROCESS_HEADERS = [
     "设计压力 bar",
     "污垢热阻 m²·K/W",
     "数据来源",
+    # 以下三列追加在末尾,原有列序不动(外部按列索引读的脚本不会错位)
+    "密度 kg/m³",
+    "物性来源",
+    "缺口数",
+]
+
+PROPS_HEADERS = [
+    "位号",
+    "侧别",
+    "流股",
+    "密度 kg/m³",
+    "比热 J/(kg·K)",
+    "黏度 mPa·s",
+    "导热系数 W/(m·K)",
+    "表面张力 mN/m",
+    "汽化潜热 kJ/kg",
+    "来源",
+    "单位缺口",
+    "缺口码",
 ]
 
 GEOMETRY_HEADERS = [
@@ -76,6 +98,7 @@ RESULT_HEADERS = [
     "拦截/告警",
     "缺失项",
     "备注",
+    "缺口数",
 ]
 
 PHASE_TEXT = {
@@ -97,6 +120,7 @@ UTILITY_TEXT = {
     "manual": "公用工程人工",
 }
 GEOM_SOURCE_TEXT = {"standard": "标准系列行", "manual": "人工覆盖"}
+SIDE_TEXT = {"hot": "热", "cold": "冷", "process": "工艺", "utility": "公用"}
 VERDICT_TEXT = {
     "blocked": "已拦截",
     "unknown": "缺数据",
@@ -131,7 +155,11 @@ def _side_props(case: dict, props_rows: list[dict]) -> dict:
         side = (case.get("sides") or {}).get(key)
         if not side:
             continue
-        out[key] = params.side_props(side, by_stream.get(side.get("stream")), case.get("duty_kw"))
+        row = by_stream.get(side.get("stream"))
+        info = params.side_props(side, row, case.get("duty_kw"))
+        # 单位缺口随缓存一起存,这里读回来,导出才分得清"λ 缺"与"λ 单位认不出"
+        info["unit_gaps"] = prop_gaps.parse_units((row or {}).get("unit_gaps"))
+        out[key] = info
     return out
 
 
@@ -190,7 +218,56 @@ def _phase(side: dict, side_key: str) -> str:
     return "gas" if vap_in >= 0.5 else "liquid"
 
 
-def _process_rows(row: dict) -> list[dict]:
+def _side_gaps(side_infos: dict) -> dict[str, list[dict]]:
+    """每条侧的缺口;没挂流股的侧不产缺口(公用工程侧本来就没有物性可言)。"""
+    return {
+        key: prop_gaps.gaps_from_side(key, info, info.get("unit_gaps"))
+        for key, info in side_infos.items()
+        if info.get("stream")
+    }
+
+
+def _rho_kgm3(side: dict) -> float | None:
+    """密度 = 质量流量 / 体积流量(kg/h ÷ m³/h = kg/m³),缺一样就不给。"""
+    mass, vol = side.get("mass_flow_kgh"), side.get("vol_flow_m3h")
+    if mass is None or not vol or vol <= 0:
+        return None
+    return round(float(mass) / float(vol), 3)
+
+
+def _counted(gaps: list[dict]) -> list[dict]:
+    """参与计数的缺口:block + warn。info(本期没读)只标注,不计数。"""
+    return [g for g in gaps if g.get("level") != "info"]
+
+
+def _props_source(info: dict, rho: float | None) -> str:
+    """EDR物性页的来源串:`ρ:aspen cp:derived μ:aspen λ:missing`;全 aspen 压成 `aspen`。"""
+    src = info.get("source") or {}
+    pairs = [("ρ", "aspen" if rho is not None else "missing")]
+    pairs += [
+        ("cp", src.get("cp") or "missing"),
+        ("μ", src.get("mu") or "missing"),
+        ("λ", src.get("k") or "missing"),
+    ]
+    if all(value == "aspen" for _, value in pairs):
+        return "aspen"
+    return " ".join(f"{key}:{value}" for key, value in pairs)
+
+
+def _side_source(side_key: str, info: dict, rho: float | None) -> str:
+    """工艺页的来源串:侧别打头,只列非 aspen 的项(`冷:cp=derived λ=missing`)。"""
+    src = info.get("source") or {}
+    odd = [
+        f"{short}={src.get(key) or 'missing'}"
+        for key, short in (("cp", "cp"), ("mu", "μ"), ("k", "λ"))
+        if (src.get(key) or "missing") != "aspen"
+    ]
+    if rho is None:
+        odd.insert(0, "ρ=missing")
+    return f"{SIDE_TEXT.get(side_key, side_key)}:" + (" ".join(odd) if odd else "aspen")
+
+
+def _process_rows(row: dict, side_infos: dict, side_gaps: dict) -> list[dict]:
     case = row["case"]
     tube_fluid = case.get("tube_fluid")
     out = []
@@ -206,6 +283,8 @@ def _process_rows(row: dict) -> list[dict]:
             if key != "utility"
             else UTILITY_TEXT.get((case.get("utility") or {}).get("source"), "公用工程")
         )
+        info = side_infos.get(key) or {}
+        rho = _rho_kgm3(side)
         out.append(
             {
                 "位号": row.get("block"),
@@ -226,6 +305,9 @@ def _process_rows(row: dict) -> list[dict]:
                 "设计压力 bar": cond.get("p_design_bar"),
                 "污垢热阻 m²·K/W": fouling,
                 "数据来源": source,
+                "密度 kg/m³": rho,
+                "物性来源": _side_source(key, info, rho),
+                "缺口数": len(_counted(side_gaps.get(key) or [])),
             }
         )
     return out
@@ -258,21 +340,54 @@ def _geometry_row(row: dict, l2: dict, selection: dict) -> dict:
     }
 
 
-def _result_row(row: dict, l2: dict) -> dict:
+def _props_rows(row: dict, side_infos: dict, side_gaps: dict) -> list[dict]:
+    """EDR物性页:一台设备两行(侧别),只导已取得的四项;表面张力/潜热本期不读。"""
+    case = row["case"]
+    out = []
+    for key in ("hot", "cold", "process", "utility"):
+        side = (case.get("sides") or {}).get(key)
+        if not side:
+            continue
+        info = side_infos.get(key) or {}
+        rho = _rho_kgm3(side)
+        codes = [g["code"] for g in (side_gaps.get(key) or [])]
+        codes.append("PROP_NOT_READ")  # 表面张力/潜热本期没读,不是模型里没有
+        out.append(
+            {
+                "位号": row.get("block"),
+                "侧别": {"hot": "热侧", "cold": "冷侧", "process": "工艺侧", "utility": "公用工程"}[
+                    key
+                ],
+                "流股": side.get("stream") or "",
+                "密度 kg/m³": rho,
+                "比热 J/(kg·K)": info.get("cp_jkgk"),
+                "黏度 mPa·s": info.get("mu_cp"),
+                "导热系数 W/(m·K)": info.get("k_wmk"),
+                "表面张力 mN/m": None,
+                "汽化潜热 kJ/kg": None,
+                "来源": _props_source(info, rho),
+                "单位缺口": " ".join(str(u) for u in (info.get("unit_gaps") or [])),
+                "缺口码": " ".join(dict.fromkeys(codes)),
+            }
+        )
+    return out
+
+
+def _result_row(row: dict, l2: dict, gaps: list[dict]) -> dict:
     case = row["case"]
     cand = l2.get("manual") or l2.get("recommended") or (l2.get("candidates") or [{}])[0] or {}
     case.get("design") or {}
-    missing = []
+    # 「缺失项」写成 码 + 人话:`hot:CP_MISSING cp 未取得`。旧标签(cp / λ / μ /
+    # 体积流量)已由缺口码表达,这里跳过,免得同一件事写两遍。
+    missing = [f"{g.get('side') or '-'}:{g['code']} {g['text']}" for g in gaps]
     if l2.get("std_skipped"):
         missing.append("标准系列表")
     for item in l2.get("props_missing") or []:
+        label = str(item).partition(":")[2] or str(item)
+        if prop_gaps.LABEL_CODES.get(label):
+            continue
         if item not in missing:
             missing.append(item)
-    for side in (case.get("sides") or {}).values():
-        if side.get("vol_flow_m3h") is None and side.get("stream"):
-            label = f"{side.get('stream')} 体积流量"
-            if label not in missing:
-                missing.append(label)
     notes = []
     if l2.get("std_skipped"):
         est = l2.get("estimate") or {}
@@ -300,6 +415,7 @@ def _result_row(row: dict, l2: dict) -> dict:
         "拦截/告警": ";".join(dict.fromkeys(warn)),
         "缺失项": ";".join(dict.fromkeys(missing)),
         "备注": " ".join(dict.fromkeys(notes)),
+        "缺口数": len(_counted(gaps)),
     }
 
 
@@ -335,7 +451,16 @@ def _note_sheet(wb) -> None:
     lines = [
         ("口径", "压力 bar、温度 ℃、面积 m²、污垢 m²·K/W、U W/(m²·K)、长度 mm"),
         ("空值", "留空 = 未取得,不是 0;不要自行填 0 后当成实测"),
-        ("页签", "工艺输入 = Process 页;结构输入 = Geometry 页;结果与提示 = 判定与缺失项"),
+        (
+            "页签",
+            "工艺输入 = Process 页;结构输入 = Geometry 页;"
+            "结果与提示 = 判定与缺失项;物性 = 物性输入",
+        ),
+        (
+            "物性缺口",
+            "码表见 app/design/heat/prop_gaps.py;"
+            "block = 算不出膜系数,warn = 能算要提示,info = 本期未读",
+        ),
         ("面积来源", "aspen = Aspen 简捷面积(假设 U 推算,非 rating);manual = 人工;edr = EDR 校核"),
         ("结构来源", "标准系列行 = GB/T 28712.2 选行;人工覆盖 = 抽屉里手填的几何"),
         (
@@ -359,7 +484,7 @@ def _note_sheet(wb) -> None:
 
 
 def build_edr_checklist(conn, case_id: int) -> bytes:
-    """EDR 输入参数清单 xlsx:工艺输入 / 结构输入 / 结果与提示 三页签 + 说明。"""
+    """EDR 输入参数清单 xlsx:工艺 / 结构 / 结果 三页 + 物性页(末尾)+ 说明。"""
     import openpyxl
 
     rows = collect(conn, case_id)
@@ -372,20 +497,32 @@ def build_edr_checklist(conn, case_id: int) -> bytes:
     ws1.title = SHEET_PROCESS
     ws2 = wb.create_sheet(SHEET_GEOMETRY)
     ws3 = wb.create_sheet(SHEET_RESULT)
+    # 物性页放最后:前三页的页签名与列序都不动,老用户按页序读不会错位
+    ws4 = wb.create_sheet(SHEET_PROPS)
 
-    process, geometry, result = [], [], []
+    process, geometry, result, props = [], [], [], []
     for row in rows:
-        l2 = _l2(row, props_rows)
-        process.extend(_process_rows(row))
+        side_infos = _side_props(row["case"], props_rows)
+        gaps_by_side = _side_gaps(side_infos)
+        l2 = rating.evaluate(
+            row["case"],
+            side_infos,
+            stored=row.get("design_row") or {},
+            snap=standards.snapshot(),
+        )
+        gaps = prop_gaps.merge_gaps([g for items in gaps_by_side.values() for g in items])
+        process.extend(_process_rows(row, side_infos, gaps_by_side))
         geometry.append(_geometry_row(row, l2, row.get("selection") or {}))
-        result.append(_result_row(row, l2))
+        result.append(_result_row(row, l2, gaps))
+        props.extend(_props_rows(row, side_infos, gaps_by_side))
 
     _write_sheet(
         ws1,
         PROCESS_HEADERS,
         process,
         {"管程/壳程": 9, "流股": 14, "相态": 9, "数据来源": 18, "位号": 12},
-        "单位:mm 不用;流量 kg/h 与 m³/h,温度 ℃,压力 bar,污垢 m²·K/W。空值 = 未取得。",
+        "单位:mm 不用;流量 kg/h 与 m³/h,温度 ℃,压力 bar,污垢 m²·K/W。空值 = 未取得。"
+        "「数据来源」= 这行从哪来;「物性来源」= ρ/cp/μ/λ 各自取自哪里(derived = 反推)。",
     )
     _write_sheet(
         ws2,
@@ -398,8 +535,17 @@ def build_edr_checklist(conn, case_id: int) -> bytes:
         ws3,
         RESULT_HEADERS,
         result,
-        {"位号": 12, "A_req m²": 11, "A_std m²": 11, "拦截/告警": 44, "缺失项": 30, "备注": 40},
-        "A_req 含裕量;U_calc 按 Dittus-Boelter / Kern 算,只在物性齐全时给出;空值 = 未取得。",
+        {"位号": 12, "A_req m²": 11, "A_std m²": 11, "拦截/告警": 44, "缺失项": 40, "备注": 40},
+        "A_req 含裕量;U_calc 按 Dittus-Boelter / Kern 算,只在物性齐全时给出;空值 = 未取得。"
+        "「缺失项」= 侧别:缺口码 + 一句话说明;「缺口数」不含本期未读项(表面张力/潜热)。",
+    )
+    _write_sheet(
+        ws4,
+        PROPS_HEADERS,
+        props,
+        {"位号": 12, "侧别": 10, "流股": 14, "来源": 30, "单位缺口": 18, "缺口码": 34},
+        "空值 = 未取得,不要填 0。表面张力/汽化潜热本期不读取(缺口码 PROP_NOT_READ),"
+        "需要时按介质在 EDR 输入里人工补。「来源」= ρ/cp/μ/λ 各自取自哪里。",
     )
     _note_sheet(wb)
 
