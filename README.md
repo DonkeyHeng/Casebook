@@ -9,7 +9,7 @@
 **简体中文** | [English](README-en.md)
 
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
-[![Version: v1.9.1](https://img.shields.io/badge/version-v1.9.1-0F766E)](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.9.1)
+[![Version: v1.10.0](https://img.shields.io/badge/version-v1.10.0-0F766E)](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.10.0)
 [![安装说明](https://img.shields.io/badge/安装说明-docs%2Finstall.md-4D6BFE)](docs/install.md)
 
 > **免责与隐私声明**
@@ -129,7 +129,7 @@ Casebook 围绕 **「读—存—看—算—报—出—跑—测」** 八个�
   - 管路选型需自行导入 **GB/T 17395-2024** 与 **GB/T 20801.1-2025** 的三个 CSV 数据表；
   - 泵 $\text{NPSH}_a$ 需模型配置 `pv` 物性集输出泡点压力（或人工在页面填入）；
   - 物料衡算报告需先在页面确认工段（界区）边界，且需读取流股组成才能输出各组分质量流量。
-- **管路选型边界**：当前支持最大公称直径至 **DN1000**（超限流股单独标注「需并联或专项设计」）；真空外压失稳（V11）仅为长圆筒弹性屈曲筛查壁厚下限，**不替代正式外压容器/管道应力计算**；管段沿程与局部阻力 $\Sigma h_f$ 目前仅在泵参数悬浮窗的吸入 / 排出两侧管段内计算，暂不对全厂管网做水力压降平衡；两相流采用 `8 m/s` 基准流速并叠加均相动压头限速，结果偏保守，引用时需注明口径。
+- **管路选型边界**：当前支持最大公称直径至 **DN1000**（超限流股单独标注「需并联或专项设计」）；真空外压失稳（V11 / V16）仅作弹性屈曲初筛，**非正式施工图校核**，不替代外压容器 / 管道应力计算，超 300 ℃ 须按 GB/T 150.3 图表法重算；管段沿程与局部阻力 $\Sigma h_f$ 目前仅在泵参数悬浮窗的吸入 / 排出两侧管段内计算，**不涉及全厂管网水力平衡**；试压按 GB 50235-2010 §8.6 只覆盖地上钢 / 有色金属管道，**未覆盖埋地 / 铸铁 / 夹套管**，最低点静压只按单条管段的液柱高度计；两相流采用 `8 m/s` 基准流速并叠加均相动压头限速，结果偏保守，引用时需注明口径。
 - **泵选型边界**：仅计算装置侧有效汽蚀余量 $\text{NPSH}_a$，泵必需汽蚀余量 $\text{NPSH}_r$ 需查阅厂商样本并填入台账对比（默认建议余量 `0.5 m`）；「建议电机」按常用电机功率档位表向上圆整，属于工程估算参考值；反向工况（轴功率 $\le 0$）不匹配电机。
 - **实测覆盖范围**：COM 采集与泵参数已在 Aspen Plus V15（`MET` / `METCBAR` 单位集）下实测验证，`ENG` 单位集按定义推导尚未经过真实模型实测；进口两相泵的拒算逻辑已通过单元测试覆盖。
 
@@ -245,7 +245,9 @@ Casebook/
 
 ## 版本演进
 
-**当前最新版本：[v1.9.1](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.9.1)**（完整发布包与更新日志见 [Releases](https://github.com/DonkeyHeng/Casebook/releases)）
+**当前最新版本：[v1.10.0](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.10.0)**（完整发布包与更新日志见 [Releases](https://github.com/DonkeyHeng/Casebook/releases)）
+
+- **v1.10.0（换热物性缺口深化与管路 GB 50235 试压）**：换热侧把物性缺口收敛为 9 个稳定码（`CP_MISSING`、`CP_MOLAR_NO_MW`、`CP_DERIVED_ONLY`、`K_MISSING`、`K_UNIT_GAP`、`MU_MISSING`、`RHO_MISSING`、`VOL_FLOW_MISSING`、`PROP_NOT_READ`），分 block / warn / info 三档，页面提示、L2 判定与 EDR 导出读同一份码表；单位缺口随物性缓存落 `hx_props.unit_gaps`，「λ 没读到」与「λ 单位认不出」不再混为一句。EDR 输入清单由三页签扩为四页签，新增 `EDR物性` 页（12 列、一台两行），工艺页末尾补密度 / 物性来源 / 缺口数三列，前三页列序不动；「缺口数」只计 block + warn，表面张力与潜热标 `PROP_NOT_READ`、只标注不计数。管路侧按 GB 50235-2010 §8.6 新增试压压力与屈服校核：液压 1.5×P_d 并按 [σ]_T/[σ]_t 修正（比值上限 6.5），气压 1.15×P_d 且 P_d > 0.6 MPa 须设计 / 建设单位确认（未确认 V19 error 且不出值，铸铁严禁气压 V20），真空取 0.2 MPa；薄壁式 σ = P_T(D−t)/(2t) 超 ReL 时钳到 2t·ReL/(D−t)，最低点静压与等级号常温 PN 比较，新增 V18–V22，结论写「校核备注」，埋地 / 铸铁 / 夹套管维持「未覆盖」。实测：`ruff check` / `ruff format` 全过，`pytest` 166 条、`selftest` 1837 条、`check_render` 302 条，`check_public_safe` 无敏感项。
 
 - **v1.9.1（换热真空工况收尾与文档口径对齐）**：真空侧设计外压改为定值 **1.0 bar**（0.1 MPa 设计外压）——原先的 `1.01325 − P_op` 在深度真空下会算出 1.01 bar，与型号编码里表示外压的 `-0.1` 自相矛盾；编码压力段真空侧统一写 `-0.1`，与 0.1 MPa 正压内压明确区分。允许压降只在 `P_g < 0`（低于 1 个大气压）时归零，0–1 bar 表压的低压正压工况照常按比例计算；高真空气相按公式得到的允许压降只作量级兜底，页面建议人工覆盖。管程分配须在抽屉里确认管程侧并保存后才可能判 `pass`，界面同步给出提示。说明书体例：封面版本行改为「适用 Casebook v1.9.x」，不再单列一本说明书的版本号；11.1 删去「允许压降随沿程温度变化」的不准确表述并补大温差气相只取进口物性的偏差边界，沿程摩擦因子符号改 `f_D`、壳程 Re 改为显式单位写法，11.3 删去不可达的 75 mm 管板档说明。文档侧：测试规模改为量级表述以防漂移，`docs/README.md` 补录宣传短片文案，换热方案 §12 中公用工程读取一项按已落地的实现改为「已实现」。实测：`pytest` 110 条、`selftest` 1709 条、`check_render` 216 条、`check_public_safe` 无敏感项全部通过。
 

@@ -24,6 +24,10 @@ from typing import Any
 from . import data as pipe_data
 from .step_design import allowable_stress
 
+# 模块名以 `_test.py` 结尾、主函数又叫 `test_pressure`，裸跑 `pytest` 会把本模块
+# 当成测试模块收走并因缺夹具报错。真正的用例在 `tests/test_pipe_pressure.py`。
+__test__ = False
+
 __all__ = ["evaluate", "test_pressure"]
 
 

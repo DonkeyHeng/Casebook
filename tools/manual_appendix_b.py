@@ -19,6 +19,23 @@ COLUMNS = ("版本", "分册", "说明")
 
 ROWS: tuple[tuple[str, str, str], ...] = (
     (
+        "v1.10.0",
+        "[管路册]",
+        "新增 GB 50235-2010 §8.6 试压：液压 1.5×P_d 并按 [σ]_T/[σ]_t 修正"
+        "（上限 6.5）、气压 1.15×P_d 且 P_d > 0.6 MPa 须设计/建设单位确认、真空取 "
+        "0.2 MPa；薄壁式屈服校核 σ=P_T(D−t)/(2t)，超 ReL 时钳制；最低点静压与常温 "
+        "PN 比较。新增 V18–V22，试压结论写入「校核备注」，埋地 / 铸铁 / 夹套管标未覆盖。",
+    ),
+    (
+        "v1.10.0",
+        "[换热册]",
+        "物性缺口收敛为 9 个稳定码（CP_MISSING、CP_MOLAR_NO_MW、CP_DERIVED_ONLY、"
+        "K_MISSING、K_UNIT_GAP、MU_MISSING、RHO_MISSING、VOL_FLOW_MISSING、"
+        "PROP_NOT_READ），分 block / warn / info 三档，页面、判定与 EDR 导出同源；"
+        "EDR 清单新增第四页签「EDR物性」，工艺页补密度、物性来源、缺口数三列；"
+        "单位缺口随缓存落 hx_props.unit_gaps。",
+    ),
+    (
         "v1.9.1",
         "[换热册]",
         "真空工况收尾：真空设计外压改定值 1.0 bar（深度真空不再随 1.01325 − P_op "
