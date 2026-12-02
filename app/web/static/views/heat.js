@@ -201,6 +201,7 @@ function renderHeatForm(row) {
     <label class="heat-field">管程侧
       <select id="heatTube">${optionList(tubeOptions, c.tube_fluid)}</select>
     </label>
+    <p class="muted heat-note">管程分配默认是规则建议(TUBE_FLUID_RULE),判定封顶「参考」;在此确认管程侧并保存后方可进入 pass。</p>
     <label class="heat-field">管程污垢档
       <select id="heatFoulTube">${foulingOptions(fouling, stored.fouling_tube_key)}</select>
     </label>

@@ -1005,7 +1005,7 @@ GB/T 28712.2 与 GB/T 151 的**数值表**受著作权保护，仓库与安装�
 
 | 风险 | 影响 | 处置 |
 | --- | --- | --- |
-| `UTILITY_ID` / `UTL_IN_TEMP` 已在 V15 实测，但代码尚未实现 | 实现错路径会整块读空 | 按 `tools/probe_hx.py` 的报告落地；读不到留空降级，不猜 |
+| `UTILITY_ID` / `UTL_IN_TEMP` 已在 V15 实测，且代码已落地 | 实现错路径会整块读空 | ✅ 已实现：`read_block` 读块 `Input\UTILITY_ID`（空串归一为 `None`），`read_utilities` 读 `\Data\Utilities\<U>\Output\UTL_IN_TEMP / UTL_OUT_TEMP`；读不到留空，走预设或手填，不猜 |
 | `CP` / `THK` 节点路径未实测 | L2 算不出 h | 探针确认；确认不了就只做「U 假设 → A_req」，并在页面写「物性缺，未做传热计算」 |
 | 实测 `STRM_UPP` 只有 `PL / MUMX / PBUB`，无 `CP/THK` | L2 的 h 计算缺两项物性 | 需要用户加物性集（同 p_v 的做法），或手填；L1 不受影响 |
 | `LS` / `HS` 曾被误判为无温度 | 2 台 Heater 会被误拦 | 实为路径缺 `Output` 一层；复核后 6/7 有温度，仅 `ELE` 真缺 |

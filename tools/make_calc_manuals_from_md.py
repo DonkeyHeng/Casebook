@@ -172,17 +172,27 @@ def _render_table(doc, block: list[str], caption: str) -> None:
 
 
 _VERSION_RE = re.compile(r"^-\s*版本\s*v([0-9.]+)\s*·\s*(\d{4}-\d{2}-\d{2})")
+# 换热册不再维护独立版本号，头部只声明适用的 Casebook 版本段（如 v1.9.x），
+# 免得说明书版本与应用版本各走各的、发版后才发现对不上。
+_APPLIES_RE = re.compile(r"^-\s*适用\s*Casebook\s*v([0-9xX.]+)\s*·\s*(\d{4}-\d{2}-\d{2})")
 
 
 def _cover_texts(lines: list[str]) -> tuple[str, str, str, str]:
     """从 md 头部取版本行、说明行与口径行，封面与页眉不再吃脚本里的旧版本号/旧文案。"""
     version, date = "", ""
+    stamp_head = ""
     tagline = ""
     note = ""
     for line in lines[:15]:
         match = _VERSION_RE.match(line.strip())
         if match and not version:
             version, date = match.group(1), match.group(2)
+            stamp_head = f"版本 v{version}"
+            continue
+        match = _APPLIES_RE.match(line.strip())
+        if match and not version:
+            version, date = match.group(1), match.group(2)
+            stamp_head = f"适用 Casebook v{version}"
             continue
         if not note and line.strip().startswith("- 说明："):
             note = line.strip().split("：", 1)[1].strip()
@@ -193,11 +203,15 @@ def _cover_texts(lines: list[str]) -> tuple[str, str, str, str]:
                 tagline = body
     if not version:
         version = mcm.__version__
+        stamp_head = f"版本 v{version}"
     if not date:
         date = datetime.now().strftime("%Y-%m-%d")
     if not tagline:
         tagline = "面向需要复算与核对的使用者 · 口径以本工具当前版本的实际计算为准"
-    return f"版本 v{version}　·　{date}　·　Casebook", tagline, note, version
+    stamp = f"{stamp_head}　·　{date}"
+    if stamp_head.startswith("版本"):
+        stamp += "　·　Casebook"
+    return stamp, tagline, note, version
 
 
 def render(kind: str, md_path: Path) -> Path:

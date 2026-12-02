@@ -6,6 +6,8 @@
 
 1. **缺任一段不输出完整 code**,只给 `code_partial`(缺项用 `?` 占位)与 `missing[]`;
 2. 压力段按 **MPa** 写入(`bar / 10`),保留 3 位小数并去掉多余 0;
+   真空侧(`tube_vacuum` / `shell_vacuum`)写**负值**:-0.1 表示 0.1 MPa 设计外压,
+   避免与 0.1 MPa 正压内压混淆;
 3. 面积段必须用**公称面积** `area_nominal_m2`,不是需求面积 `A_req`;
 4. 前端/壳体/后端/管程数/级别只认标准枚举,非法值直接报错,不静默纠正。
 
@@ -76,8 +78,13 @@ def build_code(
     tube_od_mm: float | None = None,
     passes: int | None = None,
     bundle_class: str = "I",
+    tube_vacuum: bool = False,
+    shell_vacuum: bool = False,
 ) -> dict:
     """生成型号编码。
+
+    `tube_vacuum` / `shell_vacuum` 标记该侧为真空工况:设计压力是外压,
+    压力段写负值(1.0 bar 外压 → -0.1),与正压内压的 0.1 区分。
 
     返回:
         code        完整编码或 None
@@ -115,8 +122,16 @@ def build_code(
         missing.append("公称直径 DN")
     segments["dn_mm"] = str(dn) if dn else None
 
-    pt = format_mpa(p_tube_bar) if p_tube_bar is not None and p_tube_bar > 0 else None
-    ps = format_mpa(p_shell_bar) if p_shell_bar is not None and p_shell_bar > 0 else None
+    pt = (
+        format_mpa(-p_tube_bar if tube_vacuum else p_tube_bar)
+        if p_tube_bar is not None and p_tube_bar > 0
+        else None
+    )
+    ps = (
+        format_mpa(-p_shell_bar if shell_vacuum else p_shell_bar)
+        if p_shell_bar is not None and p_shell_bar > 0
+        else None
+    )
     if pt is None:
         missing.append("管程设计压力 Pt")
     if ps is None:

@@ -366,6 +366,13 @@ def test_heat_design_conditions() -> None:
     check_close("heat: 真空侧设计压力取 0.1 MPa 外压", params.design_pressure(0.2), 1.0, 1e-9)
     check("heat: 真空侧设计压力 1.0 而非 1.2", params.design_pressure(0.2) != 1.2)
     check_close("heat: 1.01325 bar(abs) 不算真空边界", params.design_pressure(1.01325), 1.0, 1e-9)
+    # 深度真空:外压是定值 1.0 bar,不随 1.01325-P_op 浮到 1.01(与编码 -0.1 冲突)
+    check_eq("heat: 0.005 bar(abs) 判真空", params.is_vacuum(0.005), True)
+    check_close("heat: 深度真空外压仍为定值 1.0", params.design_pressure(0.005), 1.0, 1e-9)
+    check("heat: 深度真空不得算出 1.01", params.design_pressure(0.005) != 1.01)
+    # 低压正压(0~1 bar 表压):按正压公式算,不得被误归零或误判真空
+    check_eq("heat: 1.5 bar(abs) 不判真空", params.is_vacuum(1.5), False)
+    check_close("heat: P_op=1.5 bar(绝) → P_design=1.49", params.design_pressure(1.5), 1.49, 1e-9)
 
     # 同一侧取进出口较大值
     side = {"p_in_bar": 4.0, "p_out_bar": 5.5, "p_bar": 4.0}
@@ -385,6 +392,13 @@ def test_heat_design_conditions() -> None:
     check_close("heat: 低压液相下限 0.2 bar", params.allowable_dp(0.5, "liquid"), 0.2, 1e-9)
     check_close("heat: 常压气相下限 0.05 bar", params.allowable_dp(1.01325, "gas"), 0.05, 1e-9)
     check_close("heat: 6 bar(abs) 气相 ≈0.5 bar", params.allowable_dp(6.0, "gas"), 0.499, 1e-3)
+    # 表压归零只认 P_g < 0:0~1 bar 表压的低压正压照常按比例算,不得误归零
+    check_close("heat: 1.5 bar(abs) 气相走下限 0.05", params.allowable_dp(1.5, "gas"), 0.05, 1e-9)
+    check_close("heat: 1.8 bar(abs) 气相按 10% 表压", params.allowable_dp(1.8, "gas"), 0.079, 1e-9)
+    check_close("heat: 1.5 bar(abs) 液相走下限 0.2", params.allowable_dp(1.5, "liquid"), 0.2, 1e-9)
+    check_close(
+        "heat: 真空侧气相允许压降归零后走下限", params.allowable_dp(0.005, "gas"), 0.05, 1e-9
+    )
 
 
 def test_heat_vacuum_and_max_pressure() -> None:
@@ -417,7 +431,7 @@ def test_heat_vacuum_and_max_pressure() -> None:
     check("真空工况有告警", "VACUUM_SIDE" in case["warnings"], str(case["warnings"]))
     check_eq("真空侧表压为负", shell["p_op_bar_g"] < 0, True)
 
-    # 型号编码的压力段取表压 → MPa:真空侧 1.0 bar → 0.1 MPa
+    # 型号编码的压力段取表压 → MPa:真空侧 1.0 bar 外压 → -0.1(负号区分正压内压)
     from app.design.heat import model_code
 
     code = model_code.build_code(
@@ -431,9 +445,32 @@ def test_heat_vacuum_and_max_pressure() -> None:
         tube_length_m=3.0,
         tube_od_mm=25,
         passes=1,
+        tube_vacuum=bool(tube["vacuum"]),
+        shell_vacuum=bool(shell["vacuum"]),
     )
     check_eq("编码里 Pt 用表压→MPa", code["segments"]["p_tube_mpa"], "0.399")
-    check_eq("编码里 Ps 真空侧 0.1 MPa", code["segments"]["p_shell_mpa"], "0.1")
+    check_eq("编码里 Ps 真空侧写 -0.1", code["segments"]["p_shell_mpa"], "-0.1")
+    check_eq("完整编码真空段带负号", code["code"], "BEM400-0.399/-0.1-30-3/25-1I")
+
+    # 拼行层(assemble)必须把真空标记传给编码器,页面/导出与直调一致
+    from app.design.heat import assemble, data
+
+    stored = {
+        "tube_fluid": "hot",
+        "tube_fluid_source": "user",
+        "geom_shell_id_mm": 400,
+        "geom_tube_length_mm": 3000,
+        "geom_tube_od_mm": 25,
+        "geom_tube_passes": 1,
+        "area_nominal_m2": 30.0,
+    }
+    configs = {
+        "fouling": data.FOULING_DEFAULTS,
+        "u-reference": data.U_REFERENCE_DEFAULTS,
+        "utility-presets": data.UTILITY_PRESET_DEFAULTS,
+    }
+    row = assemble.build_row(block, connections, streams, stored, {}, configs)
+    check_eq("拼行编码真空侧 -0.1", row["model_code"]["segments"]["p_shell_mpa"], "-0.1")
 
 
 def test_heat_heatx_case() -> None:
@@ -610,6 +647,37 @@ def test_heat_model_code() -> None:
     check_eq("heat: 完整编码", full["code"], "BEM800-0.55/0.6-100-6/25-2I")
     check_eq("heat: 完整编码无缺项", full["missing"], [])
     check_eq("heat: 完整编码无错误", full["errors"], [])
+
+    # 真空侧压力段写负值:-0.1 是 0.1 MPa 设计外压,不是 0.1 MPa 正压内压
+    vacuum = model_code.build_code(
+        front="B",
+        shell="E",
+        rear="M",
+        dn_mm=800,
+        p_tube_bar=1.0,
+        p_shell_bar=6.0,
+        area_nominal_m2=100,
+        tube_length_m=6,
+        tube_od_mm=25,
+        passes=2,
+        tube_vacuum=True,
+    )
+    check_eq("heat: 真空管程 Pt 写 -0.1", vacuum["segments"]["p_tube_mpa"], "-0.1")
+    check_eq("heat: 真空编码完整", vacuum["code"], "BEM800--0.1/0.6-100-6/25-2I")
+    # 同样 1.0 bar 但不带真空标记:正压内压仍写 0.1,两种口径不得混淆
+    positive = model_code.build_code(
+        front="B",
+        shell="E",
+        rear="M",
+        dn_mm=800,
+        p_tube_bar=1.0,
+        p_shell_bar=6.0,
+        area_nominal_m2=100,
+        tube_length_m=6,
+        tube_od_mm=25,
+        passes=2,
+    )
+    check_eq("heat: 正压 0.1 MPa 不带负号", positive["segments"]["p_tube_mpa"], "0.1")
 
     missing = model_code.build_code(
         front="B",

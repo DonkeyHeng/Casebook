@@ -9,7 +9,7 @@
 **简体中文** | [English](README-en.md)
 
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
-[![Version: v1.9.0](https://img.shields.io/badge/version-v1.9.0-0F766E)](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.9.0)
+[![Version: v1.9.1](https://img.shields.io/badge/version-v1.9.1-0F766E)](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.9.1)
 [![安装说明](https://img.shields.io/badge/安装说明-docs%2Finstall.md-4D6BFE)](docs/install.md)
 
 > **免责与隐私声明**
@@ -85,7 +85,7 @@ Casebook 围绕 **「读—存—看—算—报—出—跑—测」** 八个�
 | **5. 衡算与报告** | 工段（界区）边界确认、界区+逐设备两层物料衡算、能量汇总、Word 两册独立报告 | 面向课程设计与工程文档，生成可直接排版的物能衡算书 |
 | **6. 导出与外部集成** | 整本 7–8 表 Excel、按设备分类 Excel、AI 分析包（`.zip`）、十列管道一览表、CLI 入口 | 满足设计存档、报表粘贴与大模型辅助选型/分析需求 |
 | **7. 运行环境与安全** | 零构建 HTTP 服务、自带窗口壳（WebView2，不依赖本机浏览器）、本地请求护栏、单点版本与手动检查更新、数据隔离 | 保障本地运行安全、数据不离机、升级不丢历史库 |
-| **8. 工具链与质量保障** | 910 条离线回归自测（含 COM 节点树夹具回放）、无头双主题界面巡检、敏感信息扫描、字段探针、塔异常诊断 | 确保判定与计算口径改动可验证、开源发布不泄密 |
+| **8. 工具链与质量保障** | 1,700+ 项自动化自测（含 COM 节点树夹具回放）、无头双主题界面巡检、敏感信息扫描、字段探针、塔异常诊断 | 确保判定与计算口径改动可验证、开源发布不泄密 |
 
 ### 核心功能详解
 
@@ -225,7 +225,7 @@ Casebook/
 | 命令 | 用途说明 |
 | :--- | :--- |
 | `python -m app.cli --list` / `--read` / `--cases` / `--show N` | 无网页命令行接口：列出打开的模型、读取当前工况、查看已存工况列表与明细（支持 `--composition`） |
-| `python -m tools.selftest [--db data/cases.db]` | 运行 **1245 条**独立离线回归自测（含 `--db` 库一致性校验共 **1252 条**），无需 Aspen 与网络 |
+| `python -m tools.selftest [--db data/cases.db]` | 运行 **1,700+ 项**自动化自测（含 `--db` 库一致性校验），无需 Aspen 与网络 |
 | `python -m pytest tests/ -q` | 同一批用例的 pytest 入口（用例正文在 `tests/`，可按域单独跑、可 `-k` 筛选） |
 | `python -m tools.repair_cases [--apply]` | 判定或计算口径升级后，离线回算历史工况（默认 dry-run 预览，加 `--apply` 写入） |
 | `python -m tools.balance_report --case N` | 命令行批量导出指定工况的 Word《物料衡算报告》与《能量衡算报告》 |
@@ -245,7 +245,9 @@ Casebook/
 
 ## 版本演进
 
-**当前最新版本：[v1.9.0](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.9.0)**（完整发布包与更新日志见 [Releases](https://github.com/DonkeyHeng/Casebook/releases)）
+**当前最新版本：[v1.9.1](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.9.1)**（完整发布包与更新日志见 [Releases](https://github.com/DonkeyHeng/Casebook/releases)）
+
+- **v1.9.1（换热真空工况收尾与文档口径对齐）**：真空侧设计外压改为定值 **1.0 bar**（0.1 MPa 设计外压）——原先的 `1.01325 − P_op` 在深度真空下会算出 1.01 bar，与型号编码里表示外压的 `-0.1` 自相矛盾；编码压力段真空侧统一写 `-0.1`，与 0.1 MPa 正压内压明确区分。允许压降只在 `P_g < 0`（低于 1 个大气压）时归零，0–1 bar 表压的低压正压工况照常按比例计算；高真空气相按公式得到的允许压降只作量级兜底，页面建议人工覆盖。管程分配须在抽屉里确认管程侧并保存后才可能判 `pass`，界面同步给出提示。说明书体例：封面版本行改为「适用 Casebook v1.9.x」，不再单列一本说明书的版本号；11.1 删去「允许压降随沿程温度变化」的不准确表述并补大温差气相只取进口物性的偏差边界，沿程摩擦因子符号改 `f_D`、壳程 Re 改为显式单位写法，11.3 删去不可达的 75 mm 管板档说明。文档侧：测试规模改为量级表述以防漂移，`docs/README.md` 补录宣传短片文案，换热方案 §12 中公用工程读取一项按已落地的实现改为「已实现」。实测：`pytest` 110 条、`selftest` 1709 条、`check_render` 216 条、`check_public_safe` 无敏感项全部通过。
 
 - **v1.9.0（管路强度口径补全：焊接管、外压温度、液柱静压与手动设计压力）**：焊接管不再固定按 100% 检测取 φ=1.0——DN > 600 或页面选「全部按焊接管」时默认 φ=0.85，负偏差改按 GB/T 709 钢板表随名义壁厚取 0.3–0.8 mm，无缝管维持 φ=1.0 与 12.5%。真空外压的弹性模量改为按材质与设计温度插值（碳钢 20/300 ℃ 取 200/175 GPa，奥氏体不锈钢取 193/172 GPa），超过 300 ℃ 标不适用并新增 V16，提示改按 GB/T 150.3 图表法。计算压力新增液柱静压项：液相 ρgh 达到 5%·Pd 才叠加，不足则免计并注明；设计压力支持手动指定，计算书标注来源。新增 V17 提示确认焊接管检测比例，计算说明书同步到 V1–V17。实测：`pytest` 110 条、`selftest` 1716 条、`check_render` 216 条全部通过。
 

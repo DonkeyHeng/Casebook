@@ -111,7 +111,9 @@ _PITCH_RATIO = (1.20, 1.70)
 _ALLOWED_PASSES = (1, 2, 4, 6)
 _ARRANGEMENTS = ("triangular", "rotated_triangular", "square", "rotated_square")
 #: 标准 §5.7 的面积口径参数:管板厚 δ、换热管伸出管板长度 L1
-_TUBE_SHEET_MM = {True: 50.0, False: 75.0}  # DN<=2400 → 50;DN>2400 → 75
+# DN<=2400 → 50;DN>2400 → 75。当前导入校验限 DN 150~2000,75 mm 分支不可达,
+# 保留是为将来放宽 DN 上限时直接兼容 GB/T 28712.2 大 DN 行
+_TUBE_SHEET_MM = {True: 50.0, False: 75.0}
 _TUBE_EXTEND_MM = 3.0
 _AREA_TOL = 0.03
 _DELIMITERS = (",", ";", "\t")

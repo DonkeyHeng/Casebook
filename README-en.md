@@ -9,7 +9,7 @@ With an active Aspen Plus simulation open, click **"Read Current Case"** to insp
 [简体中文](README.md) | **English**
 
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
-[![Version: v1.9.0](https://img.shields.io/badge/version-v1.9.0-0F766E)](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.9.0)
+[![Version: v1.9.1](https://img.shields.io/badge/version-v1.9.1-0F766E)](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.9.1)
 [![Install Guide](https://img.shields.io/badge/Install%20Guide-docs%2Finstall.md-4D6BFE)](docs/install.md)
 
 > **Disclaimer & Privacy Notice**
@@ -85,7 +85,7 @@ Casebook spans an end-to-end **Read → Store → View → Compute → Report �
 | **5. Balances & Reports** | Process section (battery-limit) confirmation, two-tier mass balance checks, energy summary, dual-volume Word reports | Produces print-ready Material & Energy Balance reports aligned with engineering documentation standards |
 | **6. Exports & Integration** | 7/8-sheet Excel workbook, family-specific Excel export, AI analysis pack (`.zip`), 10-column pipe schedule Word, CLI interface | Supports archival deliverables, spreadsheet workflows, and LLM-assisted pump selection/analysis |
 | **7. Runtime & Security** | Zero-build HTTP server, localhost request guards, single-source versioning & manual update check, path isolation, browser single-file and desktop onedir packaging | Ensures safe local execution, zero cloud leakage, and lossless upgrades |
-| **8. Tooling & Quality Assurance** | 1245 offline regression self-tests (including COM node-tree fixture replay), headless dual-theme UI sweep, pre-release secret scanner, Aspen COM probes, column diagnostics | Verifies calculation/judgment changes offline and prevents accidental data leaks before release |
+| **8. Tooling & Quality Assurance** | 1,700+ automated self-tests (including COM node-tree fixture replay), headless dual-theme UI sweep, pre-release secret scanner, Aspen COM probes, column diagnostics | Verifies calculation/judgment changes offline and prevents accidental data leaks before release |
 
 ### Key Capabilities in Detail
 
@@ -225,7 +225,7 @@ Casebook/
 | Command | Description |
 | :--- | :--- |
 | `python -m app.cli --list` / `--read` / `--cases` / `--show N` | Headless CLI to list open Aspen models, capture the active case, or inspect saved cases (supports `--composition`) |
-| `python -m tools.selftest [--db data/cases.db]` | Runs **1245** standalone offline regression tests (**1252** with `--db` database consistency checks), no Aspen or internet required |
+| `python -m tools.selftest [--db data/cases.db]` | Runs **1,700+** automated self-tests (including `--db` database consistency checks), no Aspen or internet required |
 | `python -m pytest tests/ -q` | The same suite under pytest (cases live in `tests/`: run one domain at a time, filter with `-k`) |
 | `python -m tools.repair_cases [--apply]` | Recomputes verdicts, enthalpy checks, and derived parameters offline after rule updates (dry-run by default) |
 | `python -m tools.balance_report --case N` | Batch-generates Material & Energy Balance Word reports for case `N` from the command line |
@@ -245,7 +245,9 @@ Casebook/
 
 ## Release History
 
-**Latest Release: [v1.9.0](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.9.0)** (See [Releases](https://github.com/DonkeyHeng/Casebook/releases) for binaries and full changelogs)
+**Latest Release: [v1.9.1](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.9.1)** (See [Releases](https://github.com/DonkeyHeng/Casebook/releases) for binaries and full changelogs)
+
+- **v1.9.1 (Vacuum Service Wrap-Up & Documentation Alignment)**: The vacuum-side design external pressure is now a fixed **1.0 bar** (0.1 MPa). The previous `1.01325 − P_op` formula reached 1.01 bar under deep vacuum, contradicting the `-0.1` pressure segment used in the model code to denote external pressure; the code now writes `-0.1` consistently, clearly distinct from a 0.1 MPa internal pressure. Allowable pressure drop is zeroed only when `P_g < 0` (below one atmosphere); low positive-pressure cases between 0 and 1 bar(g) are still scaled normally, and for high-vacuum gas the formula result is flagged as a magnitude-only fallback with a manual-override recommendation. Tube-side assignment must be confirmed and saved in the drawer before a `pass` verdict is possible, with the same hint shown in the UI. Manual style: the cover no longer carries a standalone manual version and instead states "applicable to Casebook v1.9.x"; section 11.1 drops the inaccurate claim that allowable pressure drop varies along the path and adds the deviation bound for large-ΔT gas inlet properties, the friction factor symbol becomes `f_D`, the shell-side Re formula is written with explicit units, and 11.3 drops the unreachable 75 mm tubesheet entry. Documentation: test-scale wording in the READMEs is now order-of-magnitude to prevent drift, `docs/README.md` lists the promo-video brief, and the utility-reading item in heat-selection plan §12 now reads "implemented". Measured: `pytest` 110, `selftest` 1709, `check_render` 216, and `check_public_safe` with no findings all pass.
 
 - **v1.9.0 (Piping Strength Basis: Welded Pipe, Temperature-Dependent External Pressure, Static Head, Manual Design Pressure)**: Welded pipe is no longer fixed at φ=1.0 under a 100% inspection assumption. For DN > 600 or when "treat all as welded" is selected, φ defaults to 0.85 and the negative deviation follows the GB/T 709 steel-plate table by nominal wall thickness (0.3–0.8 mm); seamless pipe keeps φ=1.0 and 12.5%. The vacuum external-pressure modulus now interpolates by material and design temperature (carbon steel 200/175 GPa at 20/300 °C, austenitic stainless 193/172 GPa); above 300 °C the result is flagged inapplicable with new check V16, pointing to the GB/T 150.3 chart method. Calculated pressure now includes a liquid static-head term: ρgh is added only when it reaches 5% of Pd, otherwise it is waived with a note. Design pressure can be entered manually, with the source marked in the calculation report. New V17 prompts confirmation of the inspection ratio for welded pipe, and the piping calculation manual is synchronised to V1–V17. Measured: `pytest` 110, `selftest` 1716, and `check_render` 216 checks pass.
 

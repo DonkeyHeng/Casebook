@@ -63,6 +63,8 @@ def build_row(block: dict, conns, streams, stored: dict, selection: dict, config
         tube_od_mm=stored.get("geom_tube_od_mm"),
         passes=stored.get("geom_tube_passes"),
         bundle_class=stored.get("bundle_grade") or "I",
+        tube_vacuum=bool(result["design"]["tube"].get("vacuum")),
+        shell_vacuum=bool(result["design"]["shell"].get("vacuum")),
     )
 
     return {

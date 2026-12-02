@@ -184,12 +184,11 @@ FORMULAS: dict[str, list[tuple[str, str]]] = {
             "表压口径；每侧 P_op 取进出口较大值",
         ),
     ],
-    "P_op < 1.01325 bar(绝) → P_design = max(1.0 bar, 1.01325 − P_op)": [
+    "P_op < 1.01325 bar(绝) → P_design = 1.0 bar (0.1 MPa 设计外压)": [
         (
             r"P_{\text{op}}<1.01325\ \text{bar}\left(\text{绝}\right)"
-            r"\ \Rightarrow\ P_{\text{design}}=\max\left(1.0\ \text{bar},\ "
-            r"1.01325-P_{\text{op}}\right)",
-            "真空侧按设计外压取值",
+            r"\ \Rightarrow\ P_{\text{design}}=1.0\ \text{bar}",
+            "0.1 MPa 设计外压，定值，不随真空度变化",
         )
     ],
     "T_design = T_max + ΔT_offset": [
@@ -274,8 +273,11 @@ FORMULAS: dict[str, list[tuple[str, str]]] = {
             "正方形排列",
         )
     ],
-    "Re = d_e · G / μ": [
-        (r"\mathrm{Re}=\frac{d_e G}{\mu}", "壳程雷诺数"),
+    "Re = (d_e/1000) · G / (μ/1000)": [
+        (
+            r"\mathrm{Re}=\frac{\left(d_e/1000\right)G}{\mu/1000}",
+            "壳程雷诺数；d_e 为 mm，/1000 换 m；μ 为 cP，/1000 换 Pa·s",
+        )
     ],
     "Nu = 0.36 · Re^0.55 · Pr^(1/3)": [
         (r"\mathrm{Nu}=0.36\,\mathrm{Re}^{0.55}\Pr^{1/3}", ""),

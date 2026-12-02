@@ -32,7 +32,8 @@ P_ATM_BAR = 1.01325
 # 设计压力:取表压 ×1.1 与 表压 +1 bar 的较大者(方案 §5.4)
 DESIGN_P_FACTOR = 1.1
 DESIGN_P_MARGIN_BAR = 1.0
-# 真空容器按 GB/T 151 取 0.1 MPa 设计外压,不拿 P_op+1 bar 当内压
+# 真空容器按 GB/T 151 取 0.1 MPa 设计外压,**定值**,不拿 P_op+1 bar 当内压,
+# 也不按 1.01325-P_op 随真空度浮动(深度真空会算出 1.01 bar,与型号编码 -0.1 冲突)
 DESIGN_VACUUM_BAR = 1.0
 # 允许压降默认:气体 0.1×表压,液体 0.2×表压;各带上限,避免高压侧放出几 bar 的预算
 DP_ALLOW_GAS_RATIO = 0.10
@@ -68,7 +69,7 @@ WARNING_TEXT = {
     "U_AUTO": "总传热系数按两侧相态组合查经验表(未做 EDR);面积需求仅供参考",
     "AREA_ASSUMED": "面积:取自 Aspen 简捷假设,非 rating 结果",
     "F_UNCOVERED": "F 修正系数未取得:按纯逆流(F=1)计算;单壳程多管程实际约 0.85–0.9,校核时按此折算",
-    "TUBE_FLUID_RULE": "管 / 壳程分配为规则建议,未经用户确认",
+    "TUBE_FLUID_RULE": "管 / 壳程分配为规则建议,未经用户确认;在抽屉确认管程侧后方可进入 pass",
     "DTLM_FROM_ASPEN": "平均温差直接取 Aspen HX_DTLM,未独立复算",
     "VACUUM_SIDE": "该侧操作压力低于大气压:按真空外压 0.1 MPa 设计,另需做外压失稳校核",
 }
@@ -123,13 +124,15 @@ def design_pressure(p_op_bar: float | None) -> float | None:
     """设计压力(bar,**表压**);入参是 Aspen 的操作压力 bar(绝)。缺失返回 None。
 
     正压:`max(1.1×P_g, P_g+1 bar)`;真空(`P_op < 1 个大气压`):按 GB/T 151 取
-    0.1 MPa 设计外压,不能用 `P_op+1 bar` 算成正压内压。
+    0.1 MPa 设计外压,**定值** `DESIGN_VACUUM_BAR`,不随真空度变化 ——
+    深度真空下 `1.01325-P_op` 会算出 1.01 bar(0.101 MPa),与编码 -0.1 口径冲突;
+    也不能用 `P_op+1 bar` 算成正压内压。
     """
     p = _num(p_op_bar)
     if p is None:
         return None
     if is_vacuum(p):
-        return round(max(DESIGN_VACUUM_BAR, P_ATM_BAR - p), 2)
+        return DESIGN_VACUUM_BAR
     pg = p - P_ATM_BAR
     return round(max(pg * DESIGN_P_FACTOR, pg + DESIGN_P_MARGIN_BAR), 2)
 
@@ -157,6 +160,8 @@ def allowable_dp(p_op_bar: float | None, phase: str | None) -> float | None:
     p = _num(p_op_bar)
     if p is None:
         return None
+    # 只有 P_g < 0(操作压力低于 1 个大气压)才归零;0~1 bar 表压的低压正压
+    # 工况照常按比例算,不能按 P_g < 1.01325 误归零
     pg = max(p - P_ATM_BAR, 0.0)
     if phase == "gas":
         value = min(max(pg * DP_ALLOW_GAS_RATIO, DP_ALLOW_GAS_FLOOR_BAR), DP_ALLOW_GAS_CAP_BAR)

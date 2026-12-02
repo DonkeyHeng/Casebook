@@ -38,6 +38,8 @@ VERDICT_RANK = {"pass": 0, "reference": 1, "fail": 2, "unknown": 3, "blocked": 4
 #: 只收 L2 仍然在用的假设:L2 的 U 由两侧膜系数算出、F_T 由候选自己的程数算出、
 #: 面积用标准表的 A_std,所以 `U_ASSUMED` / `U_AUTO` / `F_UNCOVERED` / `AREA_ASSUMED`
 #: 不进来 —— 否则带 Aspen 面积的设备在 L2 永远到不了 pass(方案 §7.3 修订)。
+#: `TUBE_FLUID_RULE` 保留在清单里:管/壳程分配决定哪侧物性与流量进管程/壳程公式,
+#: 规则建议未经确认时结论封顶 reference,在抽屉确认管程侧后方可进入 pass。
 ASSUMPTION_WARNINGS = {
     "UTILITY_PRESET",
     "UTILITY_MANUAL",

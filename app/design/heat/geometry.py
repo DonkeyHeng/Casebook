@@ -212,6 +212,7 @@ def tube_side_flow(row: dict, side: dict, props: dict, tube_fluid: str | None) -
         out["warnings"].append("TUBE_VELOCITY")
 
     if out["reynolds"] and rho and out["velocity_ms"] and length_mm:
+        # Darcy 摩擦因子(说明书 11.5 符号 f_D,区别于导热系数 λ)
         lam = hydraulics.friction_factor(out["reynolds"], TUBE_ROUGHNESS_MM, di)
         out["friction_factor"] = round(lam, 5) if lam else None
         if lam:
