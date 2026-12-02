@@ -232,8 +232,12 @@ CREATE TABLE IF NOT EXISTS blocks (
     hx_u_design_wm2k  REAL,  -- HX_UAVD,设计假设 U。实测恒 850,不得当 rating 结果
     util_id           TEXT,  -- Heater 的 Input 侧 UTILITY_ID(如 MS / LWAT)
     util_type         TEXT,  -- steam / water / electricity / fuel / air / unknown
+    util_medium       TEXT,  -- Aspen 原始类型码(STEAM / WATER / ELECTRICITY / GENERAL / FUEL)
     util_t_in_c       REAL,  -- 公用工程进口温度;读不到 NULL(实测 LS / HS)
     util_t_out_c      REAL,  -- 公用工程出口温度
+    util_enth_in_kjkg REAL,  -- UTL_ENTH_IN,单位质量焓 kJ/kg(显热反推 cp、冷凝取潜热)
+    util_enth_out_kjkg REAL, -- UTL_ENTH_OUT
+    util_mass_flow_kgh REAL, -- UTL_TRATE,kg/h(公用工程侧质量流量)
     util_isothermal   INTEGER, -- 1 等温相变 / 0 显热 / NULL 温度不全或非流体
     util_source       TEXT,  -- aspen(节点读到) / missing(引用但无温度) / undefined(无引用)
     raw_json      TEXT,
@@ -437,8 +441,12 @@ _BLOCK_ADDED_COLUMNS = (
     ("hx_u_design_wm2k", "REAL"),
     ("util_id", "TEXT"),
     ("util_type", "TEXT"),
+    ("util_medium", "TEXT"),
     ("util_t_in_c", "REAL"),
     ("util_t_out_c", "REAL"),
+    ("util_enth_in_kjkg", "REAL"),
+    ("util_enth_out_kjkg", "REAL"),
+    ("util_mass_flow_kgh", "REAL"),
     ("util_isothermal", "INTEGER"),
     ("util_source", "TEXT"),
 )
@@ -640,10 +648,11 @@ def save_case(conn: sqlite3.Connection, case: dict) -> int:
                             dh_kw, ref_kw, ref_kind, balance_state, balance_note, raw_json,
                             power_source,
                             ua_wk, hx_dtlm_c, hx_f_factor, hx_u_design_wm2k,
-                            util_id, util_type, util_t_in_c, util_t_out_c,
+                            util_id, util_type, util_medium, util_t_in_c, util_t_out_c,
+                            util_enth_in_kjkg, util_enth_out_kjkg, util_mass_flow_kgh,
                             util_isothermal, util_source)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,
-                ?,?,?,?,?,?,?,?,?,?)
+                ?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         """,
         [
             (
@@ -690,8 +699,12 @@ def save_case(conn: sqlite3.Connection, case: dict) -> int:
                 b.get("hx_u_design_wm2k"),
                 b.get("util_id"),
                 b.get("util_type"),
+                b.get("util_medium"),
                 b.get("util_t_in_c"),
                 b.get("util_t_out_c"),
+                b.get("util_enth_in_kjkg"),
+                b.get("util_enth_out_kjkg"),
+                b.get("util_mass_flow_kgh"),
                 b.get("util_isothermal"),
                 b.get("util_source"),
             )

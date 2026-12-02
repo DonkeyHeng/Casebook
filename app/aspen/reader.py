@@ -763,6 +763,10 @@ UTILITY_FIELDS = (
     ("t_out_c", "UTL_OUT_TEMP", "temperature"),
     ("t_bubble_c", "UTL_B_TEMP", "temperature"),
     ("mass_flow_kgh", "UTL_TRATE", "mass_flow"),
+    # 单位质量焓(实测 V15 给 cal/gm = kcal/kg)。有它才能反推显热 cp、
+    # 取冷凝潜热 —— 公用工程没有物料流股,这三项是唯一的物性线索。
+    ("enth_in_kjkg", "UTL_ENTH_IN", "enthalpy"),
+    ("enth_out_kjkg", "UTL_ENTH_OUT", "enthalpy"),
 )
 # 公用工程类型代码的候选位置(不同版本落点不一致)
 UTILITY_TYPE_PATHS = (
@@ -780,6 +784,7 @@ def read_utilities(session) -> dict:
     只读,不推算:没有温度的(实测 LS / HS)就留 None,由预设或手填补足并标来源。
     记录字段:
         name / type / t_in_c / t_out_c / t_bubble_c / mass_flow_kgh
+        enth_in_kjkg / enth_out_kjkg(单位质量焓,公用工程侧唯一的物性线索)
         isothermal(两侧温度都读到且差 <= 1 ℃)
         fluid(steam / water / electricity / fuel / air / unknown)
     """
@@ -838,10 +843,14 @@ def enrich_heat_utilities(blocks: list[dict], utilities: dict) -> None:
     """
     for block in blocks:
         block.setdefault("util_type", None)
+        block.setdefault("util_medium", None)
         block.setdefault("util_t_in_c", None)
         block.setdefault("util_t_out_c", None)
         block.setdefault("util_isothermal", None)
         block.setdefault("util_source", None)
+        block.setdefault("util_enth_in_kjkg", None)
+        block.setdefault("util_enth_out_kjkg", None)
+        block.setdefault("util_mass_flow_kgh", None)
         if block.get("type") not in UTILITY_BLOCK_TYPES:
             continue
         uid = block.get("util_id")
@@ -853,8 +862,12 @@ def enrich_heat_utilities(blocks: list[dict], utilities: dict) -> None:
             block["util_source"] = "missing"
             continue
         block["util_type"] = util.get("fluid")
+        block["util_medium"] = util.get("type")  # Aspen 原始类型码:STEAM / WATER / ...
         block["util_t_in_c"] = util.get("t_in_c")
         block["util_t_out_c"] = util.get("t_out_c")
+        block["util_enth_in_kjkg"] = util.get("enth_in_kjkg")
+        block["util_enth_out_kjkg"] = util.get("enth_out_kjkg")
+        block["util_mass_flow_kgh"] = util.get("mass_flow_kgh")
         block["util_isothermal"] = (
             bool(util.get("isothermal")) if util.get("t_in_c") is not None else None
         )

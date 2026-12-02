@@ -216,6 +216,11 @@ def _payload(
             "unit_gaps": side_units,
             "gaps": side_gaps,
             "notes": info["notes"],
+            # 公用工程侧:是否按冷凝处理、潜热与密度(页面与判定都要用)
+            "condensing": info.get("condensing"),
+            "hfg_kjkg": info.get("hfg_kjkg"),
+            "rho_kgm3": info.get("rho_kgm3"),
+            "mass_flow_kgh": info.get("mass_flow_kgh"),
         }
         # 只有挂着真实流股的一侧才并入顶层缺失:Heater 的公用工程侧本来就没有
         # 流股,它的 missing 不能算"缺物性"。

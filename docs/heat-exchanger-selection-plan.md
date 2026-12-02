@@ -287,10 +287,16 @@ ALTER TABLE blocks ADD COLUMN hx_u_design_wm2k REAL; -- Aspen HX_UAVD 换算
 ALTER TABLE blocks ADD COLUMN ua_wk      REAL;   -- Aspen HX_UA，W/K
 ALTER TABLE blocks ADD COLUMN util_isothermal INTEGER; -- 1 等温相变 / 0 显热 / NULL 温度不全
 ALTER TABLE blocks ADD COLUMN util_source TEXT;  -- aspen / missing / undefined
+-- 2026-12-02：公用工程侧物性（单位质量焓与管网流量）
+ALTER TABLE blocks ADD COLUMN util_medium          TEXT;  -- UTILITY_TYPE 原始码
+ALTER TABLE blocks ADD COLUMN util_enth_in_kjkg    REAL;  -- UTL_ENTH_IN
+ALTER TABLE blocks ADD COLUMN util_enth_out_kjkg   REAL;  -- UTL_ENTH_OUT
+ALTER TABLE blocks ADD COLUMN util_mass_flow_kgh   REAL;  -- UTL_TRATE（管网总量，不当设备流量）
 ```
 
-> 2026-11-23 定稿：实际迁移 10 列（上表全部）。`util_isothermal` 用 INTEGER 存 0/1/NULL，
+> 2026-11-23 定稿：实际迁移 10 列（上表前 10 行）。`util_isothermal` 用 INTEGER 存 0/1/NULL，
 > `util_source` 区分「节点读到 / 引用但无温度 / 没有引用」，是 μ 与预设降级的判据。
+> 2026-12-02 追加 4 列（`util_medium` 与三项公用工程焓/流量），旧库补列后为 NULL，重读工况才有值。
 
 - 旧工况这些列为 NULL，页面显示「公用工程温度缺，需重读或手填」；**不静默补默认值**。
 - `tools.repair_cases` 不负责补这些列（没有 Aspen 就没有数据），只在文档与提示条说明「需重新读取工况」。
@@ -1093,3 +1099,4 @@ samples/hx-standards-template/*.csv （入库，仅表头 + 2 行不可用示例
 | 日期 | 变更 | 说明 |
 | --- | --- | --- |
 | 2026-11-23 | 初稿 | 按评审意见确定 L1+L2 两期、外置标准表、溯源标签、边界拦截、EDR 清单交付物 |
+| 2026-12-02 | 公用工程侧物性 | 读 `UTL_ENTH_IN/OUT` 与 `UTILITY_TYPE`；显热侧 cp 由 Δh/ΔT 反推、λ/μ/ρ 取内置饱和水表；等温蒸汽按 Nusselt 冷凝估膜系数（壁温取工艺侧平均温度），结论封顶 reference；设备流量按 `|Q|/|Δh|` 折算，不用管网 `UTL_TRATE` |

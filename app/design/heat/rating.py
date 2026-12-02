@@ -98,6 +98,18 @@ def assumptions_for(
             label = f"{key} 侧 cp 由 Q/(m·ΔT) 反推"
             if label not in out:
                 out.append(label)
+        if sources.get("cp") == "utility_dh":
+            label = "公用工程 cp 由实测 Δh/ΔT 反推"
+            if label not in out:
+                out.append(label)
+        if sources.get("cp") == "builtin" or sources.get("k") == "builtin":
+            label = "公用工程 λ/μ 取自内置水物性表(按温度插值)"
+            if label not in out:
+                out.append(label)
+    if any((info or {}).get("condensing") for info in (side_props or {}).values()):
+        label = "蒸汽侧膜系数按 Nusselt 冷凝估算(壁温取工艺侧平均温度)"
+        if label not in out:
+            out.append(label)
     if std_state in ("partial", "missing", "invalid"):
         out.append("标准表不是完整 ok 状态")
     if geom_source == "manual":

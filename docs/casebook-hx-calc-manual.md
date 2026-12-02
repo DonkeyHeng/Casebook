@@ -207,7 +207,7 @@ Aspen `HX_DTLM` 只作对照列，不参与自算；两者差异大时要检查�
 | 判定 | 含义 | 典型触发 | 界面徽标 |
 | --- | --- | --- | --- |
 | `blocked` | 边界外，不给 LMTD / 面积结论 | 工艺侧相变、温度交叉（端差 ≤ 1 ℃）、工艺侧近等温（≤ 5 ℃）、多股换热、电加热公用工程、公用工程无温度 | 已拦截 |
-| `unknown` | 缺关键输入，暂时算不出 | 热负荷缺、工艺侧温度不全、面积缺且需求面积也算不出、L2 缺物性、L2 公用工程侧等温相变 | 缺数据 |
+| `unknown` | 缺关键输入，暂时算不出 | 热负荷缺、工艺侧温度不全、面积缺且需求面积也算不出、L2 缺物性、公用工程等温相变但无焓差 | 缺数据 |
 | `reference` | 有完整输入，但含假设，只能参考 | Aspen 简捷面积、经验 U、预设/手填公用工程、ΔTm 直接取 Aspen、cp 反推、标准表非 ok、人工几何、Re 掉出关联式适用区 | 参考 |
 | `pass` | L2 简捷校核通过 | 两侧压降不超允许、`A_std ≥ A_need`、多管程 `F_T ≥ 0.75`、无任何假设输入 | 简捷通过 |
 | `fail` | L2 简捷校核不通过 | 管程或壳程压降超允许、`A_need > A_std`、多管程 `F_T` 无解或 < 0.75 | 不合格 |
@@ -233,7 +233,7 @@ TUBE_FLUID_ILLEGAL      管程侧分配与设备类型不符
 
 **相变只拦工艺侧。** Heater 用饱和蒸汽、制冷剂等**等温相变公用工程**不拦截 L1：按等温端差处理并标 `UTILITY_ISOTHERMAL`；只有工艺侧自身发生相变才转 EDR。
 
-但 L1 放行不等于 L2 能算：等温相变的公用工程侧没有单相膜系数，`Dittus-Boelter` / `Kern` 都不适用，L2 对这类设备判 `unknown` 并提示转 EDR，见 11.8。
+但 L1 放行不等于无限可算：等温相变的公用工程侧没有单相膜系数，`Dittus-Boelter` / `Kern` 都不适用。重读工况后若拿到 `UTL_ENTH` 焓差，L2 按 Nusselt 冷凝式估该侧膜系数并封顶 `reference`；没有焓差（旧快照）仍判 `unknown`。见 11.8。
 
 **管程分配 7 条规则**（`data.py::TUBE_FLUID_RULES`）按顺序命中，规则值只作建议并标 `TUBE_FLUID_RULE`；用户在抽屉里改过后 `tube_fluid_source = user`，不再被规则覆盖。HeatX 只允许 hot/cold，Heater 只允许 process/utility，越界直接 400。
 
@@ -585,7 +585,7 @@ tube_passes, tube_count, area_m2, arrangement
 
 1. L1 已 `blocked` → 直接 `blocked`，不重算；
 2. 缺 Q / ΔTm → `unknown`；
-3. **公用工程侧为等温相变**（`UTILITY_ISOTHERMAL`）→ `unknown` + 「转 EDR」提示（见下）；
+3. **公用工程侧为等温相变**（`UTILITY_ISOTHERMAL`）且没有焓差可算 → `unknown` + 「转 EDR」提示（见下）；有焓差则按冷凝式算，走第 4 步；
 4. 缺任一侧 `h` / `U` → `unknown`，并列出缺项；
 5. 多管程 `F_T` 无解或 < 0.75 → `fail`；
 6. 压降超允许（管程或壳程任一）→ `fail`；
@@ -595,11 +595,14 @@ tube_passes, tube_count, area_m2, arrangement
 
 `A_req` 的定位变了：它是按 L1 的 `U_ref`（可能是 Aspen 设计 U 或经验档）估的，**只作对照列**。`A_std < A_req` 只写一句对照说明，不再判 `fail` —— 拿经验 U 的估算去否决按物性算出的 L2 结果，是把两套口径混在一起。`A_std / A_req > 1.30` 仍提示「面积偏大、可考虑更短管长」，不算失败；几何算出的 `U` 与 L1 反算 `U` 相差 > 30% 只告警 `U_MISMATCH`。
 
-**公用工程侧相变**（Heater / HeaterX）：Aspen 的公用工程侧没有流股物性（只有温度节点），饱和蒸汽 / 制冷剂在 L2 里既没有流量也没有 μ / λ，更没有单相膜系数的物理基础。代码的处理是：
+**公用工程侧相变**（Heater / HeaterX）：Aspen 的公用工程侧不是物料流股，`\Data\Utilities\<U>` 只有温度、`UTL_ENTH_IN/OUT`（cal/gm）与 `UTL_TRATE`（kg/h），没有 cp / λ / μ。处理分两种情况：
 
-- 该侧 `h` 直接置空并标 `l2_limit = UTILITY_ISOTHERMAL`，**不套 Dittus–Boelter / Kern**（哪怕人工填了公用工程流量也一样不套）；
-- 判定给 `unknown`，提示「该侧膜系数需按冷凝 / 沸腾关联式由 EDR 计算」，不冒充 `pass` / `fail`；
-- 工艺侧照常算，`A_need` 留给 EDR 对比。
+- **有焓差**（重读工况后 `util_enth_in/out_kjkg` 有值）：蒸汽按 Nusselt 冷凝式估膜系数 —— 竖管 `h=0.943[ρ²gλ³h_ig/(μLΔT)]^0.25`，水平管束 `h=0.729[ρ²gλ³h_ig/(μNd_oΔT)]^0.25`；潜热优先取实测 Δh，冷凝液物性取膜温下的内置饱和水表；壁温近似取工艺侧平均温度。这仍属假设，结论封顶 `reference`，不给 `pass`；
+- **无焓差**（旧快照 / 未读到）：该侧 `h` 置空并标 `l2_limit = UTILITY_ISOTHERMAL`，判定 `unknown`，不套 Dittus–Boelter / Kern。
+
+公用工程侧的设备流量按 `m = |Q| / |Δh|` 折算，**不直接用 `UTL_TRATE`**：后者是管网总循环量（实测 MS 8623 kg/h，而 E0101 只冷凝约 1175 kg/h），直接代进流速会把 h 与压降放大数倍。
+
+显热公用工程（冷却水 / 低温水）的 cp 由实测 `Δh/ΔT` 反推（来源 `utility_dh`），λ / μ / ρ 取内置饱和水物性表（来源 `builtin`，0–360 ℃ 线性插值，超界留空不猜）。两者都不是 Aspen 三项实测，同样封顶 `reference`。
 
 **假设清单**（任一条即封顶 reference）：
 
@@ -607,6 +610,8 @@ tube_passes, tube_count, area_m2, arrangement
 - 管程分配按规则建议（`TUBE_FLUID_RULE`）：管/壳程分配决定哪侧物性与流量进管程/壳程公式，**在抽屉确认管程侧并保存后方可进入 pass**，抽屉管程侧选择器旁有同样提示；
 - ΔTm 直接取 Aspen `HX_DTLM`（`DTLM_FROM_ASPEN`）；
 - cp 为 `Q/(m·ΔT)` 反推值；
+- 公用工程 cp 取 `Δh/ΔT` 反推、λ / μ 取内置水物性表（`utility_dh` / `builtin`）；
+- 蒸汽侧膜系数按 Nusselt 冷凝估算（壁温取工艺侧平均温度）；
 - 标准表不是 `ok`（`partial` / `missing` / `invalid`）；
 - 几何为人工覆盖（`geom_source = manual`）；
 - `Re` 掉出关联式适用区（`LOW_RE`）或 U 未做基准折算（`U_BASIS`）。

@@ -805,6 +805,145 @@ def test_hx_l2_heater_utility_phase_change() -> None:
     check_eq("非等温公用工程 isothermal=False", case2["utility"]["isothermal"], False)
 
 
+def test_hx_l2_utility_props() -> None:
+    """⑬ 公用工程侧:焓差折算 cp / 潜热与设备流量,蒸汽按冷凝式给膜系数。"""
+    from app.design.heat import geometry, params, rating, standards
+
+    # 冷却水 32→40 ℃:Δh = 33.19 kJ/kg → cp≈4149 J/(kg·K)
+    water = params.side_props(
+        {
+            "stream": None,
+            "utility_id": "WAT",
+            "medium": "WATER",
+            "fluid": "water",
+            "t_in_c": 32.0,
+            "t_out_c": 40.0,
+            "isothermal": False,
+            "header_flow_kgh": 896765.7,
+            "enth_in_kjkg": -15836.178,
+            "enth_out_kjkg": -15802.987,
+        },
+        None,
+        566.0,
+    )
+    check_close("公用工程 cp 由 Δh/ΔT 反推", water["cp_jkgk"], 4148.9, 30.0)
+    check_eq("cp 来源 utility_dh", water["source"]["cp"], "utility_dh")
+    check_eq("λ/μ 来源 builtin", water["source"]["k"], "builtin")
+    check_eq("水侧三项齐备", water["missing_codes"], [])
+    # 设备流量按 |Q|/|Δh| 折算,不用管网总流量 896 t/h
+    check_close("公用工程流量按 Q/Δh 折算", water["mass_flow_kgh"], 61396.0, 200.0)
+
+    # 饱和蒸汽 247→246 ℃:Δh = 1734.6 kJ/kg 当潜热
+    steam = params.side_props(
+        {
+            "stream": None,
+            "utility_id": "MS",
+            "medium": "STEAM",
+            "fluid": "steam",
+            "t_in_c": 247.0,
+            "t_out_c": 246.0,
+            "isothermal": True,
+            "header_flow_kgh": 8623.7,
+            "enth_in_kjkg": -13170.686,
+            "enth_out_kjkg": -14905.275,
+        },
+        None,
+        566.0,
+    )
+    check_eq("识别为冷凝侧", steam.get("condensing"), True)
+    check_close("潜热取实测 Δh", steam["hfg_kjkg"], 1734.6, 2.0)
+    check_close("蒸汽流量按 Q/潜热 折算", steam["mass_flow_kgh"], 1174.8, 5.0)
+
+    # 空气公用工程(GENERAL)没有水物性可用,不拿水表顶替
+    air = params.side_props(
+        {
+            "stream": None,
+            "utility_id": "AIR",
+            "medium": "GENERAL",
+            "fluid": "air",
+            "t_in_c": 35.0,
+            "t_out_c": 40.0,
+            "isothermal": False,
+        },
+        None,
+        10.0,
+    )
+    check_eq(
+        "空气公用工程仍缺物性", air["missing_codes"], ["CP_MISSING", "K_MISSING", "MU_MISSING"]
+    )
+
+    # 走完几何 + 判定:蒸汽侧给出冷凝膜系数,结论封顶 reference
+    block = {
+        "name": "E0101",
+        "type": "Heater",
+        "duty_kw": 566.0,
+        "inlet_temp_c": 20.0,
+        "outlet_temp_c": 100.0,
+        "util_id": "MS",
+        "util_type": "steam",
+        "util_medium": "STEAM",
+        "util_t_in_c": 247.0,
+        "util_t_out_c": 246.0,
+        "util_enth_in_kjkg": -13170.686,
+        "util_enth_out_kjkg": -14905.275,
+        "util_mass_flow_kgh": 8623.7,
+    }
+    conns = [
+        {"block": "E0101", "side": "", "direction": "in", "stream": "F1"},
+        {"block": "E0101", "side": "", "direction": "out", "stream": "F2"},
+    ]
+    streams = [
+        {
+            "name": "F1",
+            "temperature_c": 20.0,
+            "pressure_bar": 3.0,
+            "mass_flow_kgh": 20000.0,
+            "vap_frac": 0.0,
+            "stream_type": "MATERIAL",
+        },
+        {
+            "name": "F2",
+            "temperature_c": 100.0,
+            "pressure_bar": 2.8,
+            "mass_flow_kgh": 20000.0,
+            "vap_frac": 0.0,
+            "stream_type": "MATERIAL",
+        },
+    ]
+    case = params.build_design(block, conns, streams, tube_fluid="process")
+    props = {
+        "process": {
+            "mu_cp": 0.9,
+            "cp_jkgk": 2100.0,
+            "k_wmk": 0.15,
+            "rho_kgm3": 995.0,
+            "source": {"cp": "aspen", "k": "aspen", "mu": "aspen"},
+        },
+        "utility": steam,
+    }
+    snap = standards.Snapshot(
+        rows=(_make_row(400, 25, 32, 1, 3000, 57, 12.0),), passes=(), state="ok"
+    )
+    cands = geometry.candidates(case, props, snap)["candidates"]
+    check("有标准行可算", bool(cands), str(cands))
+    cand = cands[0]
+    check_eq("不再落 L2 边界", cand.get("l2_limit"), None)
+    check(
+        "蒸汽侧给出冷凝膜系数",
+        (cand["shell"].get("h_wm2k") or 0) > 1000,
+        str(cand["shell"].get("h_wm2k")),
+    )
+    check_eq("冷凝侧压降不硬算", cand["shell"].get("dp_bar"), None)
+    assumptions = rating.assumptions_for(case, props, "ok")
+    verdict = rating.judge(case, cand, assumptions)
+    check_eq("含假设 → reference,不冒充 pass", verdict["verdict"], "reference")
+    check(
+        "假设里写明冷凝估算",
+        any("Nusselt" in a for a in assumptions),
+        str(assumptions),
+    )
+
+
 def test_hx_l2_degrade_and_export() -> None:
     """⑧ 缺表降级 + 三页签 EDR 导出(样本库,不接 Aspen)。"""
     from app.design.heat import geometry, standards

@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import math
 
-from . import channels, data, prop_gaps
+from . import channels, data, prop_gaps, utility_props
 
 # 相变判据:进出口汽化率变化超过这个值就当有相变(体积分数,0~1)
 PHASE_EPS = 1e-4
@@ -233,6 +233,8 @@ CP_DERIVE_MIN_DRY_VAP = 0.98
 PROP_TEXT = {
     "aspen": "Aspen 实测",
     "derived": "由 Q/(m·ΔT) 反推",
+    "utility_dh": "由公用工程 Δh/ΔT 反推",
+    "builtin": "内置水物性表",
     "manual": "人工录入",
     "missing": "未取得",
 }
@@ -297,7 +299,9 @@ def side_props(side: dict | None, stored: dict | None = None, duty_kw: float | N
         "notes": [],
     }
 
-    if out["cp_jkgk"] is None and side:
+    # 公用工程侧不走 Q/(m·ΔT):它没有物料流股,Q 是设备总负荷,折出来的 cp 不是
+    # 公用工程的 cp。它的 cp 只能由自身焓差 Δh/ΔT 得到(见下方 utility_props)。
+    if out["cp_jkgk"] is None and side and not side.get("utility_id"):
         vap_in = _num(side.get("vap_in"))
         vap_out = _num(side.get("vap_out"))
         dt = None
@@ -309,6 +313,19 @@ def side_props(side: dict | None, stored: dict | None = None, duty_kw: float | N
                 out["cp_jkgk"] = derived
                 out["source"]["cp"] = "derived"
                 out["notes"].append("cp 由 Q/(m·ΔT) 反推,仅作校核值")
+
+    # 公用工程侧没有物料流股:cp 由实测 Δh/ΔT 反推、λ/μ/ρ 取内置水物性表。
+    # 只在 Aspen 没给到值的位置填,读到的值永远优先;来源逐项标出,判定据此封顶。
+    if side and side.get("utility_id"):
+        util = utility_props.utility_side_props(side, duty_kw)
+        for prop_key, source_key in (("mu_cp", "mu"), ("cp_jkgk", "cp"), ("k_wmk", "k")):
+            if out[prop_key] is None and util.get(prop_key) is not None:
+                out[prop_key] = util[prop_key]
+                out["source"][source_key] = util["source"][source_key]
+        for key in ("rho_kgm3", "hfg_kjkg", "condensing", "mass_flow_kgh", "vol_flow_m3h"):
+            if util.get(key) is not None:
+                out[key] = util[key]
+        out["notes"].extend(util["notes"])
 
     # 缺口用稳定码表达(cp / λ / μ 各自的补法不同),旧 `missing` 由码派生:
     # 标签口径("cp" / "λ" / "μ")不变,几何、判定与导出的中文文案不用跟着改。
@@ -457,8 +474,15 @@ def build_sides(block, connections, streams) -> dict:
             "t_in_c": _num(_get(block, "util_t_in_c")),
             "t_out_c": _num(_get(block, "util_t_out_c")),
             "p_bar": None,
+            # UTL_TRATE 是管网总循环量,不能当设备消耗量(会把流速/压降放大数倍);
+            # 设备流量由 utility_props 按 |Q|/|Δh| 折算。这里只保留管网值备查。
             "mass_flow_kgh": None,
+            "header_flow_kgh": _num(_get(block, "util_mass_flow_kgh")),
             "vol_flow_m3h": None,
+            # 公用工程的焓差是"模型自己的数":显热侧反推 cp、冷凝侧取潜热都要它。
+            "enth_in_kjkg": _num(_get(block, "util_enth_in_kjkg")),
+            "enth_out_kjkg": _num(_get(block, "util_enth_out_kjkg")),
+            "medium": _get(block, "util_medium"),
             "vap_in": None,
             "vap_out": None,
             "corrosive": False,

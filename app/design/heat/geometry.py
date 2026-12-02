@@ -18,7 +18,7 @@ import math
 
 from app.design import hydraulics
 
-from . import params, standards
+from . import params, standards, utility_props
 
 # ---------------------------------------------------------------- 口径常量
 
@@ -56,6 +56,8 @@ WARN_TEXT = {
     "LOW_RE": "Re 低于关联式适用下限(管程 <1e4 / 壳程 <2e3):膜系数为简捷估计,结论只作参考",
     "U_BASIS": "缺管内径 / 壁厚:U 未按 d_o/d_i 折算",
     "UTILITY_ISOTHERMAL": "公用工程侧等温相变:单相膜系数不适用",
+    "CONDENSING_SHORTCUT": "蒸汽侧按 Nusselt 冷凝估算:壁温取工艺侧平均温度,压降未核算",
+    "CONDENSING_DT_INVALID": "冷凝侧温差 ≤1 K:Nusselt 式失效",
 }
 
 BLOCK_HINT = {
@@ -170,9 +172,13 @@ def tube_side_flow(row: dict, side: dict, props: dict, tube_fluid: str | None) -
     area = n / np_ * math.pi * (di / 1000.0) ** 2 / 4.0
     out["flow_area_m2"] = round(area, 5)
 
-    mass = _num(side.get("mass_flow_kgh"))
-    vol = _num(side.get("vol_flow_m3h"))
-    rho = (mass / vol) if (mass and vol and vol > 0) else None
+    mass = _num(side.get("mass_flow_kgh")) or _num(props.get("mass_flow_kgh"))
+    vol = _num(side.get("vol_flow_m3h")) or _num(props.get("vol_flow_m3h"))
+    # 公用工程侧没有物料流股,体积流量由物性表密度折算(m = ρV);
+    # 有实测体积流量时仍以实测为准。
+    rho = (mass / vol) if (mass and vol and vol > 0) else _num(props.get("rho_kgm3"))
+    if rho and mass and not vol:
+        vol = mass / rho
     out["density_kgm3"] = round(rho, 3) if rho else None
     if vol and area > 0:
         out["velocity_ms"] = round((vol / 3600.0) / area, 3)
@@ -282,7 +288,7 @@ def shell_side_flow(row: dict, side: dict, props: dict, baffle_mm: float | None)
     area = (ds / 1000.0) * (clearance / 1000.0) * (baffle_mm / 1000.0) / (pitch / 1000.0)
     out["cross_area_m2"] = round(area, 5)
 
-    mass = _num(side.get("mass_flow_kgh"))
+    mass = _num(side.get("mass_flow_kgh")) or _num(props.get("mass_flow_kgh"))
     if not mass or mass <= 0 or area <= 0:
         out["missing"].append("壳程流量")
         return out
@@ -292,8 +298,8 @@ def shell_side_flow(row: dict, side: dict, props: dict, baffle_mm: float | None)
     mu = _num(props.get("mu_cp"))
     cp = _num(props.get("cp_jkgk"))
     k = _num(props.get("k_wmk"))
-    vol = _num(side.get("vol_flow_m3h"))
-    rho = (mass / vol) if (mass and vol and vol > 0) else None
+    vol = _num(side.get("vol_flow_m3h")) or _num(props.get("vol_flow_m3h"))
+    rho = (mass / vol) if (mass and vol and vol > 0) else _num(props.get("rho_kgm3"))
     if mu and mu > 0:
         out["reynolds"] = round((de / 1000.0) * g / (mu / 1000.0), 1)
     if mu and cp and k:
@@ -401,6 +407,9 @@ def nozzle_size(vol_m3h: float | None, phase: str = "liquid") -> dict | None:
 
 
 def _side_phase(side: dict) -> str:
+    # 公用工程侧没有 vap 读数:饱和蒸汽冷凝按气相接管口径估,别按液体缩成小口
+    if side.get("utility_id") and (side.get("medium") or "").upper() == "STEAM":
+        return "gas"
     vap = _num(side.get("vap_in"))
     if vap is not None and vap >= 0.5:
         return "gas"
@@ -674,16 +683,37 @@ def _build_candidate(
     t = tube_side_flow(geom, tube_side or {}, side_props.get(tube_fluid or "", {}), tube_fluid)
     s = shell_side_flow(geom, shell_side or {}, side_props.get(shell_key or "", {}), b)
 
-    # 公用工程侧是等温相变(饱和蒸汽 / 制冷剂)时,单相 Dittus-Boelter / Kern 一律不适用:
-    # 该侧膜系数置空并标出 L2 边界,由判定层给"转 EDR"的结论,不硬套单相式。
+    # 公用工程侧是等温相变(饱和蒸汽)时,单相 Dittus-Boelter / Kern 不适用:
+    # 改用 Nusselt 冷凝式(壁温近似取工艺侧平均温度)。焓差/几何不齐时仍退回
+    # 「不给膜系数 + L2 边界」,由判定层给"转 EDR"的结论。
     limit = None
-    if (case.get("utility") or {}).get("isothermal"):
+    util = case.get("utility") or {}
+    if util.get("isothermal"):
+        util_props = side_props.get("utility") or {}
+        process_side = (case.get("sides") or {}).get("process") or {}
+        t_process = None
+        if process_side.get("t_in_c") is not None and process_side.get("t_out_c") is not None:
+            t_process = (float(process_side["t_in_c"]) + float(process_side["t_out_c"])) / 2.0
         for key, side_out in ((tube_fluid, t), (shell_key, s)):
-            if key == "utility":
-                side_out["h_wm2k"] = None
-                side_out["nusselt"] = None
+            if key != "utility":
+                continue
+            if util_props.get("condensing"):
+                rec = utility_props.condensing_record(
+                    geom,
+                    util_props,
+                    util.get("t_in_c"),
+                    t_process,
+                    inside_tubes=(tube_fluid == "utility"),
+                )
+                if rec.get("h_wm2k"):
+                    side_out.update(rec)
+                    continue
+            side_out["h_wm2k"] = None
+            side_out["nusselt"] = None
+            side_out["dp_bar"] = None
+            if "公用工程等温相变" not in side_out["missing"]:
                 side_out["missing"].append("公用工程等温相变")
-                limit = "UTILITY_ISOTHERMAL"
+            limit = "UTILITY_ISOTHERMAL"
 
     u = u_from_h(
         t["h_wm2k"],
@@ -717,10 +747,14 @@ def _build_candidate(
         **u,
         "nozzle": {
             "tube_in": nozzle_size(
-                (tube_side or {}).get("vol_flow_m3h"), _side_phase(tube_side or {})
+                (tube_side or {}).get("vol_flow_m3h")
+                or (side_props.get(tube_fluid or "") or {}).get("vol_flow_m3h"),
+                _side_phase(tube_side or {}),
             ),
             "shell_in": nozzle_size(
-                (shell_side or {}).get("vol_flow_m3h"), _side_phase(shell_side or {})
+                (shell_side or {}).get("vol_flow_m3h")
+                or (side_props.get(shell_key or "") or {}).get("vol_flow_m3h"),
+                _side_phase(shell_side or {}),
             ),
         },
         "baffle_mm": b,

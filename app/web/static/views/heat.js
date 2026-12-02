@@ -113,6 +113,10 @@ function renderHeatTable(row) {
   // 公用工程非物料流股:Aspen 仅在 \Data\Utilities\<U> 提供温度。
   // 判据:工艺侧有流股名;公用工程侧 stream 为空且带 utility_id。
   const utilLabel = util.utility_id ? `(${esc(util.utility_id)})` : "";
+  // 公用工程焓差:显热侧反推 cp、冷凝侧取潜热;旧快照没有这两列 → null
+  const dh = (util.enth_in_kjkg != null && util.enth_out_kjkg != null)
+    ? Math.abs(util.enth_in_kjkg - util.enth_out_kjkg)
+    : null;
   const utilSource = util.source === "aspen"
     ? `Aspen 公用工程${util.utility_id ? ` ${esc(util.utility_id)}` : ""}`
     : util.source === "preset" ? "预设档"
@@ -135,6 +139,12 @@ function renderHeatTable(row) {
       kv(`公用工程侧温度 ℃${utilLabel}`,
         `${fmt(util.t_in_c, 1)} → ${fmt(util.t_out_c, 1)}`, utilSource,
         "公用工程侧非物料流股:Aspen 仅提供 Utilities 下进出口温度"),
+      kv("公用工程介质",
+        `${util.utility_id || "—"} · ${util.medium || util.fluid || "—"}`,
+        "Aspen UTILITY_TYPE",
+        "STEAM / WATER / ELECTRICITY / GENERAL,由公用工程节点给出"),
+      kv("公用工程焓差 kJ/kg", dh == null ? "—" : `${fmt(dh, 1)}${util.isothermal ? " · 冷凝潜热" : ""}`,
+        "Aspen UTL_ENTH", "显热侧用 Δh/ΔT 反推 cp;等温蒸汽用 Δh 作潜热"),
     );
   }
   rows.push(kv("ΔTm(自算) ℃", fmt(lmtd.self_c, 2), srcTag(lmtd.source), "逆流;未做 F 修正时按 F=1"));
@@ -415,12 +425,23 @@ function renderL2(detail) {
       补法:物性组加 CPMX(摩尔基)或 CPMASS(质量基)与 KMX;步骤见首页「Aspen 物性组」。返回本页点「重新读物性」。</p>`);
   }
   const utilSide = detail?.row?.case?.sides?.utility;
+  const utilProps = props.sides?.utility;
+  const utilHasProps = !!(utilProps && utilProps.cp_jkgk && utilProps.k_wmk && utilProps.mu_cp);
   if (utilSide && !utilSide.stream) {
-    banners.push(utilSide.utility_id
-      ? `<p class="muted">公用工程侧(${esc(utilSide.utility_id)})非物料流股:Aspen 仅在 Utilities 记录进出口温度,无 cp、λ、μ。<br>
-        传热系数需两侧物性,当前仅算工艺侧,判定止于「缺数据」。</p>`
-      : `<p class="muted"><b>未关联公用工程</b>(公用工程 ID 为空):缺冷/热侧温度,LMTD 与需求面积无法计算。<br>
+    if (!utilSide.utility_id) {
+      banners.push(`<p class="muted"><b>未关联公用工程</b>(公用工程 ID 为空):缺冷/热侧温度,LMTD 与需求面积无法计算。<br>
         补法:在 Aspen 配置公用工程,或在右侧「公用工程」面板选择预设。</p>`);
+    } else if (utilHasProps) {
+      const srcText = utilProps.source?.cp === "utility_dh"
+        ? "cp 由 Δh/ΔT 反推,λ/μ 取内置水物性表"
+        : "λ/μ/cp 取内置水物性表(按温度插值)";
+      banners.push(`<p class="muted">公用工程侧(${esc(utilSide.utility_id)})不是物料流股:${srcText}。<br>
+        物性来自模型焓差或内置表,不是 Aspen 三项实测,结论封顶「参考」;等温饱和蒸汽按冷凝式估膜系数。</p>`);
+    } else {
+      banners.push(`<p class="muted">公用工程侧(${esc(utilSide.utility_id)})非物料流股:Aspen 只在 Utilities 下给进出口温度与焓差。<br>
+        当前缺物性(介质不是水/蒸汽,或缺进出口温度),算不出膜系数,判定止于「缺数据」。<br>
+        水/蒸汽公用工程请重读一次工况(读取 UTL_ENTH_IN/OUT);旧快照没有这几列。</p>`);
+    }
   }
   const assumptions = l2.assumptions || [];
   if (assumptions.length) {
