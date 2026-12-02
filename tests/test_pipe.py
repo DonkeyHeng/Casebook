@@ -2225,6 +2225,10 @@ def test_grade_groups_and_csv_bom() -> None:
     from app.design.pipe import data as pipe_data
 
     groups = pipe_data.grade_groups()
+    if not groups:
+        # 表 B.1 原文不随仓库分发,干净克隆上没有「母材类别」可分组 —— 跳过并留痕
+        skip("管材下拉按母材类别分组", "缺许用应力表(T3 未录入)")
+        return
     labels = [g["label"] for g in groups]
     assert labels[-1] == "铸铁/非钢管", labels
     assert labels[:3] == ["Fe-1", "Fe-3", "Fe-4"], labels  # 自然序,Fe-11A 不许排到前面

@@ -6,13 +6,18 @@
 
 from __future__ import annotations
 
-from tests._harness import REPO_ROOT, check, check_close, check_eq
+from tests._harness import REPO_ROOT, SYNTH_TABLES, check, check_close, check_eq
 
 #: 只用于温度修正的合成许用应力表(真实表按 GB/T 20801.1 表 B.1 导入)
 STRESS = {
     "20#": {20.0: 137.0, 100.0: 130.0, 150.0: 124.0},
     "S30408": {20.0: 137.0, 100.0: 130.0, 150.0: 124.0},
 }
+
+#: 只用于屈服校核的合成力学性能表(20# 取表 B.1 的 ReL = 245 MPa)。
+#: 标准表原文不随仓库分发,干净克隆上没有 B.1 —— 不注入的话 rel 恒 None,
+#: 钳制分支在 CI 上永远跑不到。铸铁(HT200)故意不录,和真实表一样按"未校核"走。
+RELY = {"20#": 245.0}
 
 BASE = {
     "stream": "S1",
@@ -110,22 +115,26 @@ def test_pipe_test_pressure_yield() -> None:
     """屈服钳制、钳前值、ReL 缺失(铸铁)、薄壁式复算。"""
     from app.design.pipe import step_test
 
-    heavy = step_test.test_pressure(_row(design_pressure_mpa=15.0), stress_table=STRESS)
+    heavy = step_test.test_pressure(
+        _row(design_pressure_mpa=15.0), stress_table=STRESS, yield_table=RELY
+    )
     check_close("屈服: 钳前 22.5 MPa", heavy["p_test_unclamped_mpa"], 22.5)
     check_close("屈服: 降到 2t·ReL/(D−t)", heavy["p_test_mpa"], 2 * 4 * 245 / 104.0)
     check_eq("屈服: 钳制标记", heavy["clamped_by_yield"], True)
     check_close("屈服: 钳后应力回到 ReL", heavy["sigma_test_mpa"], 245.0, tol=1e-6)
 
-    light = step_test.test_pressure(_row(), stress_table=STRESS)
+    light = step_test.test_pressure(_row(), stress_table=STRESS, yield_table=RELY)
     check_eq("屈服: 低压不钳制", light["clamped_by_yield"], False)
     check_close("屈服: 薄壁式 σ=P(D−t)/(2t)", light["sigma_test_mpa"], 1.5 * 104 / 8.0)
 
-    cast = step_test.test_pressure(_row(material="HT200"), stress_table=STRESS)
+    cast = step_test.test_pressure(_row(material="HT200"), stress_table=STRESS, yield_table=RELY)
     check("屈服: 铸铁无 ReL 不钳制", cast["p_test_mpa"] == 1.5 and cast["rel_mpa"] is None)
     check_eq("屈服: 铸铁记未校核码", "TEST_REL_UNKNOWN" in cast["codes"], True)
     check("屈服: 铸铁备注写须人工确认", "须人工确认" in cast["note"])
 
-    thick = step_test.test_pressure(_row(od_mm=60.0, wall_mm=12.0), stress_table=STRESS)
+    thick = step_test.test_pressure(
+        _row(od_mm=60.0, wall_mm=12.0), stress_table=STRESS, yield_table=RELY
+    )
     check_eq("屈服: 厚壁记码", "TEST_THICK_WALL" in thick["codes"], True)
     check("屈服: 厚壁提示 GB/T 150.3", "GB/T 150.3" in thick["note"])
 
@@ -189,7 +198,7 @@ def test_pipe_test_pressure_static_and_validate() -> None:
 
     def row_of(**patch) -> dict:
         base = _row(**patch)
-        r = step_test.test_pressure(base, stress_table=STRESS)
+        r = step_test.test_pressure(base, stress_table=STRESS, yield_table=RELY)
         base.update(
             {
                 "test_medium": r["medium"],
@@ -242,6 +251,34 @@ def test_pipe_test_pressure_static_and_validate() -> None:
     check_eq("校验: V19 落在试压列", f19["field"], "test_pressure_mpa")
 
 
+def _synth_csvs() -> dict[str, str]:
+    """`SYNTH_TABLES` → 表 1 / 表 4 / 表 B.1 三份最小 CSV(只为接口链路能跑)。"""
+    pairs = [
+        f"{od:g},{wall:g}" for od, walls in SYNTH_TABLES["od_to_walls"].items() for wall in walls
+    ]
+    tube = "\n".join(["D_mm,S_mm", *pairs])
+    b1 = "\n".join(
+        [
+            "标准,牌号,母材类别,许用应力_20,Rm(MPa),ReL/Rp0.2(MPa)",
+            "GB/T 8163,20,Fe-1,137,410,245",
+            "GB/T 14976,06Cr19Ni10(304),Fe-8,137,520,205",
+        ]
+    )
+    return {
+        "t1-17395-table1.csv": tube,
+        "t4-17395-table4.csv": tube,
+        "t3-20801-tableB1.csv": b1,
+    }
+
+
+def _install_synth_standards(pipe_data, target) -> bool:
+    """把合成表装进临时目录并立即生效;返回是否装上。"""
+    ok, _errors, _status = pipe_data.import_standards(
+        {"files": _synth_csvs()}, target_dir=target, reload=True
+    )
+    return bool(ok)
+
+
 def test_pipe_test_pressure_http() -> None:
     """/pipes 回测试字段、越界 400、pipe-settings 往返保留新键。"""
     import json
@@ -254,10 +291,17 @@ def test_pipe_test_pressure_http() -> None:
     from pathlib import Path
 
     from app.api import server as srv
+    from app.design.pipe import data as pipe_data
 
     tmp = tempfile.TemporaryDirectory(prefix="casebook-pipe-test-")
     db_copy = Path(tmp.name) / "case.db"
     shutil.copy(REPO_ROOT / "samples" / "case-23-error.db", db_copy)
+
+    # 标准表原文不随仓库分发,干净克隆上 /pipes 会按设计回 409(缺表)。
+    # 这里把 SYNTH_TABLES 拼成三份 CSV 临时装上,让接口链路本身在 CI 里也能跑到;
+    # 跑完在 finally 里 reload 回本机目录,不把合成表留在进程里。
+    installed = _install_synth_standards(pipe_data, Path(tmp.name) / "std")
+    check("HTTP: 合成标准表可用", installed, "三份 CSV 没装上,/pipes 必然 409")
     handler_cls = type("PipePressureHandler", (srv.Handler,), {"db_path": str(db_copy)})
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler_cls)
     base = f"http://127.0.0.1:{httpd.server_address[1]}"
@@ -315,4 +359,5 @@ def test_pipe_test_pressure_http() -> None:
     finally:
         httpd.shutdown()
         httpd.server_close()
+        pipe_data.reload_standards()  # 退回本机目录(干净克隆上就是空表)
         tmp.cleanup()

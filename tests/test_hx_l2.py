@@ -12,7 +12,7 @@ import math
 import tempfile
 from pathlib import Path
 
-from tests._harness import check, check_close, check_eq
+from tests._harness import SYNTH_TABLES, check, check_close, check_eq, skip
 
 # ---------------------------------------------------------------- 假 Session
 
@@ -398,6 +398,7 @@ def test_hx_l2_geometry() -> None:
     """⑥ 几何:当量直径、折流板、帮系数、压降与接管圆整。"""
     from app.design import hydraulics
     from app.design.heat import geometry
+    from app.design.pipe import data as pipe_data
 
     check_close(
         "当量直径 φ19@25 正三角",
@@ -477,14 +478,19 @@ def test_hx_l2_geometry() -> None:
     lam = hydraulics.friction_factor(t1["reynolds"], geometry.TUBE_ROUGHNESS_MM, 15.0)
     check_close("λ 复用 hydraulics", t1["friction_factor"], lam, 1e-5)
 
-    # 接管:Qv=36 m³/h、1.5 m/s → d=92 mm → 圆整到 DN100
-    nz = geometry.nozzle_size(36.0, "liquid")
-    check("接管圆整出标准外径", nz and nz["dn_mm"], str(nz))
-    check(
-        "圆整后内径 ≥ 需求",
-        (nz or {}).get("id_mm", 0) >= (nz or {}).get("required_id_mm", 0),
-        str(nz),
-    )
+    # 接管:Qv=36 m³/h、1.5 m/s → d=92.1 mm → 取 Φ108×4(内径 100)。
+    # 用合成钢管表走圆整分支:标准表原文不随仓库分发,干净克隆上 OD_TO_WALLS 是空的,
+    # 只调 nozzle_size() 只会拿到 None,这段分支在 CI 里等于没测。
+    nz = geometry.round_nozzle(92.1, SYNTH_TABLES["od_to_walls"])
+    check("接管圆整出标准外径", nz and nz["dn_mm"] == 108.0, str(nz))
+    check("圆整后内径 ≥ 需求", nz and nz["id_mm"] >= nz["required_id_mm"], str(nz))
+
+    # 本机装了真表时,端到端再走一遍;缺表就跳过并留痕
+    real = geometry.nozzle_size(36.0, "liquid")
+    if pipe_data.OD_TO_WALLS:
+        check("接管端到端能圆整", real and real["dn_mm"], str(real))
+    else:
+        skip("接管端到端能圆整", "缺标准壁厚序列(T2 未录入)")
 
     check_eq("无流量不给接管", geometry.nozzle_size(None), None)
 

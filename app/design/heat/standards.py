@@ -578,9 +578,9 @@ def reload(dir_: Path | str | None = None) -> Snapshot:
     return snap
 
 
-def standard_state() -> dict:
+def standard_state(snap: Snapshot | None = None) -> dict:
     """下发给页面的状态块(§4.3 的 `std_state`)。"""
-    snap = snapshot()
+    snap = snap if snap is not None else snapshot()
     return {
         "state": snap.state,
         "reason": snap.reason or STATE_TEXT.get(snap.state, ""),
@@ -624,11 +624,13 @@ def standards_status(dir_: Path | str | None = None) -> dict:
                 }
             )
         files.append(item)
-    snap = snapshot()
+    # 指定目录时必须读那个目录的快照:导入到临时目录后要回的是"这张表现在什么样",
+    # 读全局快照会一直报 missing(自测就是踩在这里)。
+    snap = load(base) if dir_ is not None else snapshot()
     return {
         "dir": _dir_label(base),
         "files": files,
-        "state": standard_state(),
+        "state": standard_state(snap),
         "loaded_rows": len(snap.rows),
         "version": snap.version,
     }

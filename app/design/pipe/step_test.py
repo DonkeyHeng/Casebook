@@ -88,6 +88,7 @@ def test_pressure(
     options: Mapping[str, Any] | None = None,
     material_code: str | None = None,
     stress_table: Mapping[str, Mapping[float, float]] | None = None,
+    yield_table: Mapping[str, float | None] | None = None,
 ) -> dict[str, Any]:
     """单条流股的试压结论(GB 50235-2010 §8.6)。
 
@@ -101,6 +102,8 @@ def test_pressure(
         `test_pressure_override_mpa`
     material_code : 材质类别代号;缺省按牌号现查(铸铁 A 禁气压)
     stress_table : 许用应力表;缺省取当前快照(与选型同一份)
+    yield_table : 牌号 → 常温 ReL(MPa);缺省查表 B.1 的力学性能列。
+        仓库不带标准表原文,自测用合成表注入,不然干净克隆上屈服钳制永远跑不到。
     """
     opts = options or {}
     stress = stress_table if stress_table is not None else pipe_data.tables_snapshot().stress
@@ -113,7 +116,10 @@ def test_pressure(
     codes.append("TEST_LEAK_MEDIUM_UNKNOWN")  # 8.6.6-1:介质危害等级未知,恒提示
 
     grade = str(row.get("material") or "").strip()
-    out["rel_mpa"] = pipe_data.yield_strength(grade)
+    if yield_table is not None:
+        out["rel_mpa"] = yield_table.get(grade)
+    else:
+        out["rel_mpa"] = pipe_data.yield_strength(grade)
     mcode = material_code
     if mcode is None and grade:
         mcode = pipe_data.material_code_for(grade)[0]
