@@ -125,6 +125,21 @@ class PipeRoutes:
             weld_factor = _optional("weld_joint_factor", 0.5, 1.0)
             design_pressure = _optional("design_pressure", 0.01, 100.0)
             static_head = _f("static_head", float(base.get("static_head_m") or 0.0), 0.0, 200.0)
+            test_medium = str(_q("test_medium") or base.get("test_medium") or "auto")
+            test_medium = test_medium.strip().lower()
+            if test_medium not in pipe_data.TEST_MEDIA:
+                raise BadQuery(
+                    f"参数 test_medium 只能是 auto / hydraulic / pneumatic,收到 {test_medium!r}"
+                )
+            test_pressure = _optional("test_pressure", 0.01, 100.0)
+
+            def _flag(key: str) -> bool:
+                """缺省沿用已存参数;`1/true/yes/on` 为真,其余为假。"""
+                raw = _q(key)
+                if raw is None or str(raw).strip() == "":
+                    return bool(base.get(key))
+                return str(raw).strip().lower() in ("1", "true", "yes", "on")
+
             options = {
                 "velocity": {
                     "liquid": _f("liquid", base["velocity"]["liquid"], 0.01, 100.0),
@@ -142,6 +157,14 @@ class PipeRoutes:
                 "weld_joint_factor": weld_factor,
                 "static_head_m": static_head,
                 "design_pressure_override_mpa": design_pressure,
+                # GB 50235-2010 §8.6 试压
+                "test_medium": test_medium,
+                "test_temp_c": _f(
+                    "test_temp", float(base.get("test_temp_c") or pipe_data.TEST_TEMP_C), 0.0, 600.0
+                ),
+                "pneumatic_ok": _flag("pneumatic_ok"),
+                "pneumatic_temp_correction": _flag("pneumatic_corr"),
+                "test_pressure_override_mpa": test_pressure,
             }
             explicit = any(
                 k in query
@@ -158,6 +181,11 @@ class PipeRoutes:
                     "weld_joint_factor",
                     "static_head",
                     "design_pressure",
+                    "test_medium",
+                    "test_temp",
+                    "pneumatic_ok",
+                    "pneumatic_corr",
+                    "test_pressure",
                 )
             )
             options_source = "query" if explicit else ("saved" if stored else "default")

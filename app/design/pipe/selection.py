@@ -27,6 +27,7 @@ from .step_design import (
 from .step_dn import inner_diameter, select_dn, usable_dn_series
 from .step_grade import grade_code, pn_code_for
 from .step_phase import medium_code, phase_of, velocity_for
+from .step_test import evaluate as evaluate_test_pressure
 from .step_wall import calc_wall_thickness, design_wall_for_od, near_boiling_liquid
 from .validate import actual_velocity
 
@@ -780,7 +781,7 @@ def _select_stream(
 
     if phase == "two":
         warnings.append("气液共存:按两相流速选型,需专项核算")
-    return {
+    row: dict[str, Any] = {
         "stream": name,
         "phase": phase,
         "medium_code": medium,
@@ -839,8 +840,28 @@ def _select_stream(
         "wall_floored": bool(wall.get("floored")),
         "grade_code": gc["code"],
         "insulation": gc.get("insulation", ""),
+        "material_code": mcode,
         "warnings": warnings,
-    }, None
+    }
+    # 试压是纯派生结论(不参与选型、不参与壁厚),按 GB 50235 §8.6 现算:
+    # 设计压力 / 壁厚 / 等级号都已定下来,这里只多写 12 个 test_* 字段。
+    test = evaluate_test_pressure(row, opts, stress_table=ctx.stress)
+    row.update(
+        {
+            "test_medium": test["medium"],
+            "test_pressure_mpa": test["p_test_mpa"],
+            "test_pressure_raw_mpa": test["p_test_unclamped_mpa"],
+            "test_pressure_ratio": test["ratio"],
+            "test_sigma_mpa": test["sigma_test_mpa"],
+            "test_rel_mpa": test["rel_mpa"],
+            "test_low_point_mpa": test["p_low_point_mpa"],
+            "test_leak_mpa": test["leak_test_mpa"],
+            "test_pressure_source": test["source"],
+            "test_codes": list(test["codes"]),
+            "test_note": test["note"],
+        }
+    )
+    return row, None
 
 
 def build(

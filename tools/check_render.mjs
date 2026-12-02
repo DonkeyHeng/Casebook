@@ -1071,6 +1071,9 @@ vm.runInContext(`
       { stream: "P-101", phase: "liquid", vol_flow_m3h: 12.5, dn: 100,
         od_mm: 114.3, wall_mm: 4.0, material: "S30408", pipe_type: "无缝",
         grade_code: "L1B-A1A", design_pressure_mpa: 1.0, gauge_pressure_mpa: 0.5,
+        test_medium: "hydraulic", test_pressure_mpa: 1.5, test_pressure_raw_mpa: 1.5,
+        test_pressure_ratio: 1.0, test_rel_mpa: 205.0, test_low_point_mpa: 1.5,
+        test_note: "试压 1.50 MPa 液压（1.5×）",
         warnings: ["壁厚按最小标准壁厚托底"] },
       { stream: "P-102", phase: "gas", vol_flow_m3h: 320.5, dn: 250,
         od_mm: 273.0, wall_mm: 6.5, material: "S30408", pipe_type: "焊接",
@@ -1137,6 +1140,64 @@ has("⑰ 泵段列给可编辑管长输入", byId("__pipe-tbody").innerHTML, 'da
 vm.runInContext('pipeState.view.unit = "kpa"; pipeState.view.showCalc = false; renderPipes();', ctx);
 has("⑰ 切 kPa 后表头跟着换单位", byId("__pipe-thead").innerHTML, "压力 kPa");
 vm.runInContext('pipeState.view.unit = "mpa"; renderPipes();', ctx);
+
+/* 试压(GB 50235-2010 §8.6):参数条控件 / 读值 / 下发 / 试验压力列 / V21 落点。
+   控件查询走 index.html 源码:桩 DOM 对任何 id 都自动建节点,只在桩上断言会假绿。 */
+const pipeJsSrc = fs.readFileSync(path.join(ROOT, "app", "web", "static", "views", "pipe.js"), "utf8");
+for (const id of ["ppTestMedium", "ppTestTemp", "ppPneumaticOk", "ppPneumaticCorr", "ppTestPressure"]) {
+  has(`⑰ 参数条有试压控件 ${id}`, indexHtml, `id="${id}"`);
+  has(`⑰ 试压控件 ${id} 在 pipe.js 里读了`, pipeJsSrc, id);
+}
+has("⑰ 试压数值控件进 PIPE_PARAM_FIELDS", pipeJsSrc, 'id: "ppTestTemp"');
+vm.runInContext(`
+  document.getElementById("ppTestMedium").value = "pneumatic";
+  document.getElementById("ppTestTemp").value = "40";
+  document.getElementById("ppPneumaticOk").checked = true;
+  document.getElementById("ppPneumaticCorr").checked = true;
+  document.getElementById("ppTestPressure").value = "2.5";
+  pipeState.params = { ...PIPE_DEFAULT_PARAMS };
+  globalThis.__tpBad = readPipeParamsFromDom().length;
+  globalThis.__tpQs = pipeQuery(pipeState.params);
+  globalThis.__tpParams = JSON.stringify(pipeState.params);
+`, ctx);
+const tpParams = JSON.parse(vm.runInContext("__tpParams", ctx));
+const tpQs = vm.runInContext("__tpQs", ctx);
+const eq = (label, got, want) => ok(label, got === want, `期望 ${JSON.stringify(want)},实际 ${JSON.stringify(got)}`);
+ok("⑰ 试压参数读取无错项", vm.runInContext("__tpBad", ctx) === 0);
+eq("⑰ 读到试验介质", tpParams.test_medium, "pneumatic");
+eq("⑰ 读到试验温度", tpParams.test_temp, 40);
+eq("⑰ 读到气压确认位", tpParams.pneumatic_ok, true);
+eq("⑰ 读到气压修正位", tpParams.pneumatic_corr, true);
+eq("⑰ 读到人工试压值", tpParams.test_pressure, 2.5);
+ok("⑰ 下发介质", tpQs.includes("test_medium=pneumatic"));
+ok("⑰ 下发试验温度", tpQs.includes("test_temp=40"));
+ok("⑰ 下发气压确认位", tpQs.includes("pneumatic_ok=1"));
+ok("⑰ 下发气压修正位", tpQs.includes("pneumatic_corr=1"));
+ok("⑰ 下发人工试压值", tpQs.includes("test_pressure=2.5"));
+
+vm.runInContext('pipeState.view.showCalc = true; renderPipes();', ctx);
+has("⑰ 勾计算过程后表头出现试验压力列", byId("__pipe-thead").innerHTML, "试验压力 MPa");
+has("⑰ 计算过程列含温度修正比", byId("__pipe-thead").innerHTML, "温度修正比");
+vm.runInContext('pipeState.view.unit = "kpa"; renderPipes();', ctx);
+has("⑰ 切 kPa 后试验压力表头跟着换", byId("__pipe-thead").innerHTML, "试验压力 kPa");
+vm.runInContext(`
+  pipeState.view.unit = "mpa";
+  globalThis.__tpHtml = pipeCellHtml(pipeState.data.rows[0],
+    PIPE_COLUMNS.find((c) => c.key === "test_pressure_mpa"),
+    { streams: new Map(), hits: new Map([["P-101", [{ code: "V21", level: "warn",
+      message: "试压压力 22.50 MPa 超 ReL 205 MPa", field: "test_pressure_mpa" }]]]) });
+`, ctx);
+const tpHtml = vm.runInContext("__tpHtml", ctx);
+has("⑰ V21 让试压单元格标黄", tpHtml, "hit-warn");
+has("⑰ 试压单元格 tooltip 带 V21 文案", tpHtml, "V21");
+has("⑰ 试压单元格写结论而不是空白", tpHtml, "1.5");
+vm.runInContext(`
+  pipeState.data.validation.findings.push({ stream: "P-102", code: "V19", level: "error",
+    message: "气压试验仅适用于 P_d ≤ 0.6 MPa", field: "test_pressure_mpa" });
+  pipeState.view.showCalc = false;
+  renderPipes();
+`, ctx);
+has("⑰ 气压未确认的 V19 chip 有中文名", byId("pipeFindingsBody").innerHTML, "气压超");
 
 /* 空结果:两张卡片要收起,不能留上一次的残留 */
 vm.runInContext(`

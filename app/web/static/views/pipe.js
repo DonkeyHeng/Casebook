@@ -27,6 +27,9 @@ const PIPE_DEFAULT_PARAMS = {
   liquid: 1.5, gas: 15, two: 8, pump_inlet: 0.8,
   factor: 1.15, floor: 1.0, max_dn: 1000, material: "S30408",
   pipe_type: "auto", weld_joint_factor: null, static_head: 0, design_pressure: null,
+  /* GB 50235-2010 8.6 试压:默认液压、20 ℃、气压未确认、气压不乘温度修正 */
+  test_medium: "auto", test_temp: 20, pneumatic_ok: false, pneumatic_corr: false,
+  test_pressure: null,
 };
 
 /* 推荐流速区间:与 pipe.py 的 VELOCITY_RANGE 同步,只用于 title 提示,不参与计算 */
@@ -52,7 +55,9 @@ const PIPE_CODE_TEXT = {
   V7: "超出材料使用温度", V8: "泵出口按泵入口流速", V9: "高温未加保温代号",
   V10: "非标准流水号", V11: "真空 DN≥150 外压失稳需复核", V12: "大口径两相分层流风险",
   V13: "高压不锈钢升 R1E", V15: "缺/非法操作压力", V16: "外压计算温度超 300 ℃",
-  V17: "焊接管焊缝系数待确认",
+  V17: "焊接管焊缝系数待确认", V18: "无许用应力,试压未修正",
+  V19: "气压超 P_d 0.6 MPa 未确认", V20: "脆性材料严禁气压",
+  V21: "试压超屈服,已降压", V22: "试压最低点超常温 PN",
 };
 
 /* 列定义:group=calc 的列勾选「显示计算过程」才显示 —— 那一组就是每个数字怎么来的 */
@@ -83,6 +88,8 @@ const PIPE_COLUMNS = [
   { key: "t_calc_mm", label: "计算厚度 mm", num: true, digits: 2, group: "calc" },
   { key: "t_required_mm", label: "加裕量后 mm", num: true, digits: 2, group: "calc" },
   { key: "min_wall_mm", label: "最小壁厚下限 mm", num: true, digits: 1, group: "calc" },
+  { key: "test_pressure_mpa", label: "试验压力", num: true, group: "calc" },
+  { key: "test_pressure_ratio", label: "温度修正比", num: true, digits: 2, group: "calc" },
 ];
 
 const PIPE_DEBOUNCE_MS = 350;
@@ -126,6 +133,16 @@ function pipeQuery(params) {
   if (Number.isFinite(params.design_pressure)) {
     q.set("design_pressure", String(params.design_pressure));
   }
+  if (params.test_medium && params.test_medium !== "auto") {
+    q.set("test_medium", params.test_medium);
+  }
+  if (Number.isFinite(params.test_temp)) q.set("test_temp", String(params.test_temp));
+  // 两个开关必须显式下发 0/1:不带参数时服务端会沿用已存值,取消勾选就取消不掉
+  q.set("pneumatic_ok", params.pneumatic_ok ? "1" : "0");
+  q.set("pneumatic_corr", params.pneumatic_corr ? "1" : "0");
+  if (Number.isFinite(params.test_pressure)) {
+    q.set("test_pressure", String(params.test_pressure));
+  }
   return q.toString();
 }
 
@@ -148,6 +165,8 @@ const PIPE_PARAM_FIELDS = [
   { id: "ppFloor", key: "floor", min: 0 },
   { id: "ppStaticHead", key: "static_head", min: 0, optional: true },
   { id: "ppDesignPressure", key: "design_pressure", min: 0.01, optional: true },
+  { id: "ppTestTemp", key: "test_temp", min: 0 },
+  { id: "ppTestPressure", key: "test_pressure", min: 0.01, optional: true },
 ];
 
 /* 从面板读参数:留空 → 当场写回默认值(可选项留空 = 不启用);填错 → 标红并返回出错的 key。
@@ -187,6 +206,15 @@ function readPipeParamsFromDom() {
     const raw = wf.value.trim();
     params.weld_joint_factor = raw === "" ? null : Number(raw);
   }
+  const tm = document.getElementById("ppTestMedium");
+  if (tm) {
+    const v = tm.value;
+    params.test_medium = v === "pneumatic" || v === "hydraulic" ? v : "auto";
+  }
+  const ok = document.getElementById("ppPneumaticOk");
+  if (ok) params.pneumatic_ok = Boolean(ok.checked);
+  const corr = document.getElementById("ppPneumaticCorr");
+  if (corr) params.pneumatic_corr = Boolean(corr.checked);
   return bad;
 }
 
@@ -207,6 +235,12 @@ function applyPipeParamsToDom() {
     const v = pipeState.params.weld_joint_factor;
     wf.value = v === null || v === undefined ? "" : String(v);
   }
+  const tm = document.getElementById("ppTestMedium");
+  if (tm) tm.value = pipeState.params.test_medium || "auto";
+  const ok = document.getElementById("ppPneumaticOk");
+  if (ok) ok.checked = Boolean(pipeState.params.pneumatic_ok);
+  const corr = document.getElementById("ppPneumaticCorr");
+  if (corr) corr.checked = Boolean(pipeState.params.pneumatic_corr);
   const unit = document.getElementById("ppUnit");
   if (unit) unit.value = pipeState.view.unit;
 }
@@ -632,6 +666,13 @@ async function loadPipeSettings(caseId) {
       static_head: Number.isFinite(opt.static_head_m) ? opt.static_head_m : 0,
       design_pressure: Number.isFinite(opt.design_pressure_override_mpa)
         ? opt.design_pressure_override_mpa : null,
+      test_medium: ["hydraulic", "pneumatic"].includes(opt.test_medium)
+        ? opt.test_medium : "auto",
+      test_temp: Number.isFinite(opt.test_temp_c) ? opt.test_temp_c : PIPE_DEFAULT_PARAMS.test_temp,
+      pneumatic_ok: opt.pneumatic_ok === true,
+      pneumatic_corr: opt.pneumatic_temp_correction === true,
+      test_pressure: Number.isFinite(opt.test_pressure_override_mpa)
+        ? opt.test_pressure_override_mpa : null,
     };
     pipeState.savedParams = { ...pipeState.params };
   } catch (err) {
@@ -756,7 +797,8 @@ function pipeUnitLabel() {
 }
 
 function pipeColLabel(col) {
-  if (col.key === "pressure" || col.key === "design_pressure_mpa") {
+  if (col.key === "pressure" || col.key === "design_pressure_mpa"
+      || col.key === "test_pressure_mpa") {
     return `${col.label} ${pipeUnitLabel()}`;
   }
   return col.label;
@@ -775,6 +817,7 @@ function pipePressureTitle(row) {
       bits.push(`已钳制至下限 ${fmt(pipeState.params.floor, 2)} MPa`);
     }
   }
+  if (row.test_note) bits.push(row.test_note);
   return bits.join(";");
 }
 
@@ -870,6 +913,8 @@ function pipeCellValue(row, col, ctx) {
     }
     case "design_pressure_mpa": return pipePressure(row.design_pressure_mpa);
     case "calc_pressure_mpa": return pipePressure(row.calc_pressure_mpa);
+    case "test_pressure_mpa": return pipePressure(row.test_pressure_mpa);
+    case "test_pressure_ratio": return fmt(row.test_pressure_ratio, 2);
     default:
       return col.num ? fmt(row[col.key], col.digits ?? 2) : esc(row[col.key] ?? "—");
   }
@@ -887,6 +932,7 @@ function pipeCellHtml(row, col, ctx) {
     const t = pipePressureTitle(row);
     if (t) titles.push(t);
   }
+  if (col.key === "test_pressure_mpa" && row.test_note) titles.push(row.test_note);
   const cls = [col.cls || "", col.num ? "num" : "", col.mono ? "mono" : "", hit]
     .filter(Boolean).join(" ");
   const title = titles.length ? ` title="${esc(titles.join("\n"))}"` : "";

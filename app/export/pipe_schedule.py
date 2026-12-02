@@ -124,6 +124,29 @@ def _check_remark(row: dict) -> str:
         marks.append("低温/深冷工况:复核焊缝低温韧性及低温螺栓选型")
     if row.get("high_temp"):
         marks.append("高温管线:需做热膨胀柔性应力分析(热膨胀补偿)")
+    # GB 50235-2010 §8.6 试压:结论只进这一列,不新增第 11 列(列宽已刚好 16 cm)
+    t_codes = set(row.get("test_codes") or [])
+    p_test = row.get("test_pressure_mpa")
+    if p_test is not None:
+        med = "液压" if row.get("test_medium") == "hydraulic" else "气压"
+        raw = row.get("test_pressure_raw_mpa")
+        rel = row.get("test_rel_mpa")
+        if isinstance(raw, (int, float)) and isinstance(rel, (int, float)) and raw > p_test + 1e-9:
+            marks.append(f"试压降至 {p_test:.2f} MPa(屈服 {rel:g}MPa 控制)")
+        elif row.get("test_pressure_source") == "manual":
+            marks.append(f"试压 {p_test:.2f} MPa {med}(人工指定)")
+        elif row.get("test_pressure_source") == "vacuum":
+            marks.append(f"试压 {p_test:.2f} MPa {med}(真空段)")
+        else:
+            factor = 1.5 if med == "液压" else 1.15
+            ratio = row.get("test_pressure_ratio")
+            changed = isinstance(ratio, (int, float)) and abs(ratio - 1) > 1e-9
+            tail = f",修正{ratio:.2f}" if changed else ""
+            marks.append(f"试压 {p_test:.2f} MPa {med}({factor:g}×{tail})")
+    elif "TEST_PNEUMATIC_UNCONFIRMED" in t_codes:
+        marks.append("气压待设计确认")
+    elif "TEST_BRITTLE_PNEUMATIC" in t_codes:
+        marks.append("脆性材料禁止气压")
     for note in ("人工DN", "自定义规格"):
         if note in (row.get("warnings") or []):
             marks.append(note)
@@ -164,12 +187,18 @@ def _notes(res: dict) -> list[str]:
         "(热量流 Q1–Q4 / 功流),它们不进主表也不进表末未选型清单,故流股序号存在跳号;"
         "非四位数字的编号保留原名并在备注标注,待人工确认。"
         "操作 ≤ −20 ℃ 复核焊缝低温韧性及低温螺栓选型;操作 ≥ 300 ℃ 做热膨胀柔性应力分析。",
+        "注 5:试压压力按 GB 50235-2010 8.6 给:液压 1.5×P_d、气压 1.15×P_d,温度修正 "
+        "[σ]T/[σ]t 且比值大于 6.5 取 6.5;气压 P_d ≤ 0.6 MPa 且须设计/建设单位确认,"
+        "脆性材料严禁气压。屈服校核按薄壁式 σ = P(D−t)/(2t),超过 ReL 时降到 2t·ReL/(D−t);"
+        "厚壁管(t/D_o > 1/6)须按 GB/T 150.3 专项校核。埋地管、铸铁管、夹套管按 8.6.4-7、"
+        "8.6.4-10 另有条款,本工具未覆盖。气压温度修正默认关闭(8.6.5-1 未规定),"
+        "开启后属项目保守选择,非标准强制要求。",
     ]
     if res["flagged"]:
         names = "、".join(str(m["stream"]) for m in res["flagged"])
-        note.append(f"注 5:{names} 为零流量 / 备用或放空管线,管径需人工确认,不计入上述选型。")
+        note.append(f"注 6:{names} 为零流量 / 备用或放空管线,管径需人工确认,不计入上述选型。")
     if res["missing"] and not res["flagged"]:
-        note.append(f"注 5:另有 {len(res['missing'])} 条流股未选型,见表后清单。")
+        note.append(f"注 6:另有 {len(res['missing'])} 条流股未选型,见表后清单。")
     return note
 
 

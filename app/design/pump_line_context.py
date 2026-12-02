@@ -34,6 +34,12 @@ def default_pipe_options() -> dict:
         "weld_joint_factor": None,
         "static_head_m": 0.0,
         "design_pressure_override_mpa": None,
+        # GB 50235-2010 §8.6 试压参数:默认液压、20 ℃、气压未确认、不乘温度修正
+        "test_medium": "auto",
+        "test_temp_c": pipe_calc.data.TEST_TEMP_C,
+        "pneumatic_ok": False,
+        "pneumatic_temp_correction": False,
+        "test_pressure_override_mpa": None,
     }
 
 

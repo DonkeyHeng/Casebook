@@ -8,7 +8,8 @@
 * `step_design.py` —— 5–7 设计压力 / 温度 / 许用应力
 * `step_wall.py` —— 8–9 壁厚
 * `step_grade.py` —— 10 等级号
-* `validate.py` —— 结果校验 V1–V15(V14 预留)
+* `step_test.py` —— GB 50235-2010 §8.6 试压压力
+* `validate.py` —— 结果校验 V1–V22(V14 预留)
 * `selection.py` —— 批量编排
 
 保留本文件是为了让既有 `from app.design.pipe.calc import X`（以及
@@ -43,6 +44,7 @@ from .step_design import (
 from .step_dn import inner_diameter, pick_dn, select_dn, usable_dn_series
 from .step_grade import grade_code, pn_code_for
 from .step_phase import medium_code, phase_of, velocity_for
+from .step_test import test_pressure
 from .step_wall import (
     calc_wall_thickness,
     design_wall_for_od,
@@ -89,6 +91,7 @@ __all__ = [
     "grade_code",
     "actual_velocity",
     "VELOCITY_RANGE",
+    "test_pressure",
     "validate",
     "build",
 ]

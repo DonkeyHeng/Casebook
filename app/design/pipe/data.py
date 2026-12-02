@@ -23,7 +23,7 @@ import re
 import shutil
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from app import paths
@@ -55,6 +55,19 @@ PN_CODES = {
     "T": 20.0,
     "U": 22.0,
 }
+
+#: GB 50235-2010 §8.6 试压口径(条款号见 `docs/v1-10-implementation-plan.md` §3)
+TEST_FACTOR = {"hydraulic": 1.5, "pneumatic": 1.15}
+TEST_RATIO_CAP = 6.5  # 8.6.4-5-2:温度修正比大于 6.5 时取 6.5
+TEST_TEMP_C = 20.0  # 试验温度默认值(表 B.1 首列为 40 ℃,更低按 40 ℃ 取)
+TEST_PNEUMATIC_MAX_PD_MPA = 0.6  # 8.6.1-1
+TEST_PNEUMATIC_TEMP_CORRECTION = False  # 8.6.5-1 未规定温度修正,默认不乘
+TEST_VACUUM_MPA = 0.2  # 8.6.4-9 / 8.6.5-1
+TEST_BURIED_MIN_MPA = 0.4  # 8.6.4-4
+TEST_WATER_DENSITY = 1000.0  # kg/m³,静压用(8.6.4-8)
+TEST_BRITTLE_MATERIAL_CODES = ("A",)  # 铸铁:材质代号 A,严禁气体试压(8.6.1-2)
+TEST_THICK_WALL_RATIO = 1.0 / 6.0  # t/D_o 超过 1/6 不再按薄壁式
+TEST_MEDIA = ("auto", "hydraulic", "pneumatic")
 
 #: 材质类别代号 → 名称(HG/T 20519.6)
 MATERIAL_CODES = {
@@ -683,6 +696,8 @@ class StandardsSnapshot:
     od_to_walls_sst: dict[float, tuple[float, ...]]
     stress: dict[str, dict[float, float]]
     source: str = ""
+    #: 表 B.1 的常温力学性能(试压屈服校核用);空表示这份快照没带
+    mech: dict[str, dict[str, float]] = field(default_factory=dict)
 
 
 def _read_pointer() -> str:
@@ -752,6 +767,10 @@ _STRESS_PICK = {
 
 #: 录进来的表 B.1 每行原始数据(留着给"计算书"标注来源)
 STRESS_ROWS: list[dict] = []
+
+#: 表 B.1 每个本项目牌号的常温力学性能:`{牌号: {"rm": Rm, "rel": ReL/Rp0.2}}`(MPa)。
+#: 只用于 GB 50235 试压屈服校核(8.6.4-5-3),不参与壁厚计算。
+MECHANICAL_PROPS: dict[str, dict[str, float]] = {}
 
 
 # --------------------------------------------------------------------------
@@ -939,6 +958,73 @@ def looks_like_grade(text: str) -> bool:
     return bool(value) and len(value) <= 24 and bool(_GRADE_SHAPE.search(value))
 
 
+def _row_number(raw) -> float | None:
+    """表里的数值单元格 → float;空、``—``、非数字一律 None(不兜 0)。"""
+    text = str(raw or "").strip()
+    if not text or text in {"—", "-", "–"}:
+        return None
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+def _mech_from_rows(rows: list[dict]) -> dict[str, dict[str, float]]:
+    """表 B.1 的 `Rm(MPa)` / `ReL/Rp0.2(MPa)` → {本项目牌号: {"rm", "rel"}}(不碰模块状态)。
+
+    取行规则与 `_stress_from_rows` 完全一致(`_STRESS_PICK` 预置牌号优先,其余
+    牌号先 `project_grade()` 归一),同一牌号多行时取各值的最小值(保守)。
+    铸铁 5 行(HT200/HT250/HT300/HT350/KTH300-06)的 ReL 列是 ``—``:
+    只收 `rm`,不给 `rel` —— 调用方按"未校核"处理,不替它猜屈服强度。
+    """
+    out: dict[str, dict[str, float]] = {}
+
+    def collect(name: str, matched: list[dict]) -> None:
+        rms = [v for r in matched if (v := _row_number(r.get("Rm(MPa)"))) is not None and v > 0]
+        rels = [
+            v for r in matched if (v := _row_number(r.get("ReL/Rp0.2(MPa)"))) is not None and v > 0
+        ]
+        entry = out.setdefault(name, {})
+        if rms:
+            entry["rm"] = min(rms)
+        if rels:
+            entry["rel"] = min(rels)
+
+    for grade, (std, mark) in _STRESS_PICK.items():
+        target = mark.replace(" ", "")
+        matched = [
+            r
+            for r in rows
+            if (r.get("标准") or "").strip() == std
+            and (mark in ("", "*") or str(r.get("牌号", "")).replace(" ", "").startswith(target))
+        ]
+        if matched:
+            collect(grade, matched)
+
+    grouped: dict[str, list[dict]] = {}
+    for r in rows:
+        raw_grade = str(r.get("牌号") or "").strip()
+        if not raw_grade or not looks_like_grade(raw_grade):
+            continue
+        name = project_grade(raw_grade)
+        if name in out:
+            continue
+        grouped.setdefault(name, []).append(r)
+    for name, matched in grouped.items():
+        collect(name, matched)
+    return {k: v for k, v in out.items() if v}
+
+
+def mechanical_of(grade: str) -> dict[str, float]:
+    """牌号 → 常温力学性能 `{"rm", "rel"}`(缺项就是缺项,不补值)。"""
+    return dict(MECHANICAL_PROPS.get(str(grade or "").strip()) or {})
+
+
+def yield_strength(grade: str) -> float | None:
+    """牌号 → 常温屈服强度 `ReL/Rp0.2` MPa;表里没录(`—`)返回 None。"""
+    return mechanical_of(grade).get("rel")
+
+
 def _stress_from_rows(rows: list[dict]) -> dict[str, dict[float, float]]:
     """表 B.1 的行 → {本项目牌号: {温度: 许用应力 MPa}}(不碰模块状态)。
 
@@ -1017,11 +1103,12 @@ CAST_IRON_CATEGORY = "—"
 
 
 def _load_stress(dir_: Path | None = None) -> dict[str, dict[float, float]]:
-    """表 B.1 → {本项目牌号: {温度: 许用应力 MPa}}。"""
-    global STRESS_ROWS
+    """表 B.1 → {本项目牌号: {温度: 许用应力 MPa}};同时刷新力学性能表。"""
+    global STRESS_ROWS, MECHANICAL_PROPS
     base = Path(dir_) if dir_ else _CURATED_DIR
     rows = _read_csv(base / "t3-20801-tableB1.csv")
     STRESS_ROWS = rows
+    MECHANICAL_PROPS = _mech_from_rows(rows)
     _refresh_grade_category(rows)
     return _stress_from_rows(rows)
 
@@ -1094,7 +1181,7 @@ OD_TO_WALLS, OD_TO_WALLS_SST = _load_od_to_walls()
 ALLOWABLE_STRESS: dict[str, dict[float, float]] = _load_stress()
 
 _CURRENT_SNAPSHOT = StandardsSnapshot(
-    OD_TO_WALLS, OD_TO_WALLS_SST, ALLOWABLE_STRESS, str(_CURATED_DIR)
+    OD_TO_WALLS, OD_TO_WALLS_SST, ALLOWABLE_STRESS, str(_CURATED_DIR), MECHANICAL_PROPS
 )
 
 
@@ -1105,11 +1192,12 @@ def tables_snapshot() -> StandardsSnapshot:
 
 
 def _apply_snapshot(snap: StandardsSnapshot) -> None:
-    """一次性替换三张表与快照。调用方必须持 _STANDARDS_LOCK。"""
-    global OD_TO_WALLS, OD_TO_WALLS_SST, ALLOWABLE_STRESS, _CURRENT_SNAPSHOT
+    """一次性替换三张表、力学性能表与快照。调用方必须持 _STANDARDS_LOCK。"""
+    global OD_TO_WALLS, OD_TO_WALLS_SST, ALLOWABLE_STRESS, MECHANICAL_PROPS, _CURRENT_SNAPSHOT
     OD_TO_WALLS = snap.od_to_walls
     OD_TO_WALLS_SST = snap.od_to_walls_sst
     ALLOWABLE_STRESS = snap.stress
+    MECHANICAL_PROPS = snap.mech
     _CURRENT_SNAPSHOT = snap
 
 
@@ -1404,7 +1492,7 @@ def reload_standards(dir_: Path | None = None) -> dict:
         with _STANDARDS_LOCK:  # 读坏了保留旧的,别把页面打空
             _apply_snapshot(old)
         raise
-    snap = StandardsSnapshot(od, sst, stress, str(base))
+    snap = StandardsSnapshot(od, sst, stress, str(base), MECHANICAL_PROPS)
     with _STANDARDS_LOCK:
         _apply_snapshot(snap)
     return {

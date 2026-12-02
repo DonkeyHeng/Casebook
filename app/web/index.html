@@ -289,6 +289,22 @@
           <label title="最高液柱高度:只对液相生效;ρgh ≥5%·Pd 时计入计算压力,否则免计并在计算书注明">液柱高 m<input id="ppStaticHead" type="number" step="0.5" min="0" placeholder="0"></label>
         </fieldset>
         <fieldset class="pipe-group">
+          <legend title="GB 50235-2010 8.6:只覆盖地上钢/有色金属管道;埋地、铸铁、夹套管另有条款(8.6.4-7、8.6.4-10),本工具未覆盖">试压(未含埋地/铸铁/夹套管)</legend>
+          <label title="试验介质:自动 = 按液压;气压试验仅适用于 P_d ≤ 0.6 MPa,超限须设计/建设单位确认">介质<select id="ppTestMedium">
+            <option value="auto">自动(液压)</option>
+            <option value="hydraulic">液压</option>
+            <option value="pneumatic">气压</option>
+          </select></label>
+          <label title="试验温度 ℃:查 [σ]T 用,默认 20 ℃;表 B.1 首列为 40 ℃,更低按 40 ℃ 取">试温 ℃<input id="ppTestTemp" type="number" step="5" min="0"></label>
+          <label class="pipe-toggle" title="气压已获确认:P_d > 0.6 MPa 时须设计/建设单位认为液压不切实际,未勾选不出试压值(8.6.1-1、8.6.2-2)">
+            <input id="ppPneumaticOk" type="checkbox"> 气压已确认
+          </label>
+          <label class="pipe-toggle" title="气压温度修正:GB 50235 8.6.5 未规定,默认不乘;开启后按 [σ]T/[σ]t 保守放大,属项目选择">
+            <input id="ppPneumaticCorr" type="checkbox"> 气压温度修正
+          </label>
+          <label title="人工指定试压压力 MPa:留空按倍率自动;填写后仍走屈服钳制与最低点校核">试压 MPa<input id="ppTestPressure" type="number" step="0.1" min="0" placeholder="自动"></label>
+        </fieldset>
+        <fieldset class="pipe-group">
           <legend>其他</legend>
           <label title="默认管材:未配置等级表时适用">默认管材<select id="ppMaterial"></select></label>
           <label class="pipe-toggle" title="显示全部牌号:含铸铁/非钢管牌号(HT200、QT400-18);表 B.1 按母材类别分组">

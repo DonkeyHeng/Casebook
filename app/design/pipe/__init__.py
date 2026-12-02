@@ -8,7 +8,8 @@
 * `step_design` —— 第 5–7 步:设计压力 / 设计温度 / 许用应力;
 * `step_wall` —— 第 8–9 步:壁厚计算与圆整;
 * `step_grade` —— 第 10 步:管道等级号;
-* `validate` —— 选型结果校验 V1–V15(V14 预留,只读结果,不参与计算);
+* `step_test` —— GB 50235-2010 §8.6 试压压力(纯派生,不参与选型与壁厚);
+* `validate` —— 选型结果校验 V1–V22(V14 预留,只读结果,不参与计算);
 * `selection` —— 批量编排:一组流股逐条走完十步,产出主表与计算书行;
 * `calc` —— 兼容门面,re-export 全部公开名字,既有 import 路径不变;
 * `data` —— 标准数据表(壁厚偏差、Y 值、PN/材质代号、DN→外径)、三张国标 CSV 的
@@ -59,6 +60,7 @@ from .calc import (
     press_to_abs_kpa,
     round_up_wall,
     select_dn,
+    test_pressure,
     usable_dn_series,
     vacuum_buckling_e_mpa,
     validate,
@@ -101,6 +103,7 @@ __all__ = [
     "grade_code",
     "actual_velocity",
     "VELOCITY_RANGE",
+    "test_pressure",
     "validate",
     "build",
     "apply_pipe_run_overrides",

@@ -923,6 +923,50 @@ def test_pipe_checks() -> None:
         ["V6"],
     )
 
+    # GB 50235-2010 §8.6 试压:V18–V22 只由 test_codes / 行内数值触发,V1–V17 的计数不变
+    check_eq(
+        "checks: 试压缺许用应力 → 只加 V18",
+        codes({"test_codes": ["TEST_NO_STRESS"]}),
+        ["V18"],
+    )
+    f18 = [
+        f
+        for f in pipe_calc.validate([dict(base, test_codes=["TEST_NO_STRESS"])])["findings"]
+        if f["code"] == "V18"
+    ][0]
+    check_eq("checks: V18 的 field 定位到试压列", f18["field"], "test_pressure_mpa")
+    v19 = pipe_calc.validate([dict(base, test_codes=["TEST_PNEUMATIC_UNCONFIRMED"])])["findings"]
+    check_eq(
+        "checks: 气压未确认 → V19 error",
+        [(f["code"], f["level"]) for f in v19],
+        [("V19", "error")],
+    )
+    check_eq(
+        "checks: 脆性材料气压 → 只加 V20",
+        codes({"test_codes": ["TEST_BRITTLE_PNEUMATIC"]}),
+        ["V20"],
+    )
+    v21 = pipe_calc.validate(
+        [
+            dict(
+                base,
+                test_codes=["TEST_YIELD_CLAMPED"],
+                test_pressure_raw_mpa=22.5,
+                test_pressure_mpa=2.5,
+                test_rel_mpa=245.0,
+            )
+        ]
+    )["findings"]
+    check_eq(
+        "checks: 屈服钳制 → V21 warn",
+        [(f["code"], f["level"]) for f in v21],
+        [("V21", "warn")],
+    )
+    check(
+        "checks: V21 报钳前压力与 ReL",
+        "22.50 MPa" in v21[0]["message"] and "245" in v21[0]["message"],
+    )
+
     # 端到端:build 出来的行直接喂给 validate,字段要能对上
     streams = [
         {

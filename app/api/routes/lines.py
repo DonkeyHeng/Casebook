@@ -324,6 +324,20 @@ class LineRoutes:
                 raise ValueError(f"{key} 超出合理范围({lo}~{hi})")
             return val
 
+        def flag(key: str) -> bool:
+            """JSON 布尔或 "1/true/yes/on";旧存档缺键时沿用默认值。"""
+            v = raw.get(key, base.get(key))
+            if isinstance(v, bool):
+                return v
+            if v in (None, ""):
+                return bool(base.get(key))
+            return str(v).strip().lower() in ("1", "true", "yes", "on")
+
+        test_medium = str(raw.get("test_medium") or base.get("test_medium") or "auto").strip()
+        test_medium = test_medium.lower()
+        if test_medium not in ("auto", "hydraulic", "pneumatic"):
+            raise ValueError("test_medium 只能是 auto / hydraulic / pneumatic")
+
         return {
             "velocity": velocity,
             "pressure_factor": num("pressure_factor", 1.0, 10.0),
@@ -337,6 +351,11 @@ class LineRoutes:
             "design_pressure_override_mpa": optional_num(
                 "design_pressure_override_mpa", 0.01, 100.0
             ),
+            "test_medium": test_medium,
+            "test_temp_c": num("test_temp_c", 0.0, 600.0),
+            "pneumatic_ok": flag("pneumatic_ok"),
+            "pneumatic_temp_correction": flag("pneumatic_temp_correction"),
+            "test_pressure_override_mpa": optional_num("test_pressure_override_mpa", 0.01, 100.0),
         }
 
     def _save_pipe_settings(self, conn, case_id: int):

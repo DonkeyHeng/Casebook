@@ -1,8 +1,9 @@
-"""选型结果校验 V1–V17（V1 为历史校验、无产出方；V14 未实现）与实际流速反算。
+"""选型结果校验 V1–V22（V1 为历史校验、无产出方；V14 未实现）与实际流速反算。
 
 `validate()` 只读一张已生成的表，不做任何选型计算，也不改行；
 每条 finding 带 `field`，前端据此只标单元格而不是整行。
-口径来源：`docs/pipe-selection-plan.md` §6。"""
+口径来源：`docs/pipe-selection-plan.md` §6；V18–V22 见
+`docs/v1-10-implementation-plan.md` §3.3（GB 50235-2010 §8.6）。"""
 
 from __future__ import annotations
 
@@ -36,6 +37,7 @@ def validate(
     (前端按内径反算),所以标 `velocity` 不会落空。
     """
     opts = options or {}
+    rows = list(rows)
     low_c = float(opts.get("material_low_c", -20.0))
     high_c = float(opts.get("material_high_c", 450.0))
     hot_c = float(opts.get("hot_insulation_c", 80.0))
@@ -264,10 +266,74 @@ def validate(
                 "wall_mm",
             )
 
+        # V18–V22 试压(GB 50235-2010 §8.6):校验只看 step_test 给出的码与行内数值,
+        # 不重算压力;V15(缺设计压力)已报 error,这边只由 test_note 承接,不重复报。
+        t_codes = set(r.get("test_codes") or [])
+        t_field = "test_pressure_mpa"
+        if "TEST_NO_STRESS" in t_codes:
+            add(
+                name,
+                "V18",
+                "warn",
+                "无许用应力，试压压力按倍率未修正，须人工复核（8.6.4-5）",
+                t_field,
+            )
+        if "TEST_PNEUMATIC_UNCONFIRMED" in t_codes:
+            add(
+                name,
+                "V19",
+                "error",
+                "气压试验仅适用于 P_d ≤ 0.6 MPa；超过需设计/建设单位认为液压不切实际"
+                "（8.6.1-1、8.6.2-2），未确认前不出施工值",
+                t_field,
+            )
+        if "TEST_BRITTLE_PNEUMATIC" in t_codes:
+            add(
+                name,
+                "V20",
+                "error",
+                "脆性材料严禁气体试压（8.6.1-2）",
+                t_field,
+            )
+        if "TEST_YIELD_CLAMPED" in t_codes:
+            raw = float(r.get("test_pressure_raw_mpa") or 0.0)
+            od = r.get("od_mm")
+            wall = r.get("wall_mm")
+            sigma_raw = (
+                raw * (float(od) - float(wall)) / (2.0 * float(wall))
+                if od and wall and float(od) > float(wall)
+                else 0.0
+            )
+            add(
+                name,
+                "V21",
+                "warn",
+                f"试压压力 {raw:.2f} MPa 在试验温度下"
+                f"产生 {sigma_raw:.0f} MPa 应力，超 ReL "
+                f"{float(r.get('test_rel_mpa') or 0.0):g} MPa，已降至 "
+                f"{float(r.get('test_pressure_mpa') or 0.0):.2f} MPa（8.6.4-5-3）",
+                t_field,
+            )
+        if "TEST_LOW_POINT_OVER_PN" in t_codes:
+            pn = pipe_data.PN_CODES.get(str(r.get("grade_code") or "")[:1])
+            p_low = float(r.get("test_low_point_mpa") or 0.0)
+            p_high = float(r.get("test_pressure_mpa") or 0.0)
+            add(
+                name,
+                "V22",
+                "warn",
+                f"最高点 {p_high:.2f} MPa + 静压 {p_low - p_high:.2f} MPa = {p_low:.2f} MPa，"
+                f"超等级号 {r.get('grade_code')} 常温 PN{pn:g}，"
+                "须复核法兰/管件或分段试压（8.6.4-8）",
+                t_field,
+            )
+
     return {
         "findings": findings,
         "summary": {
             "error": sum(1 for f in findings if f["level"] == "error"),
             "warn": sum(1 for f in findings if f["level"] == "warn"),
+            # 试压结论出数的行数(硬拦截/缺设计压力的行不计)
+            "test_pressure": sum(1 for r in rows if r.get("test_pressure_mpa") is not None),
         },
     }
