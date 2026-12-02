@@ -9,7 +9,7 @@ With an active Aspen Plus simulation open, click **"Read Current Case"** to insp
 [简体中文](README.md) | **English**
 
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
-[![Version: v1.10.0](https://img.shields.io/badge/version-v1.10.0-0F766E)](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.10.0)
+[![Version: v1.10.1](https://img.shields.io/badge/version-v1.10.1-0F766E)](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.10.1)
 [![Install Guide](https://img.shields.io/badge/Install%20Guide-docs%2Finstall.md-4D6BFE)](docs/install.md)
 
 > **Disclaimer & Privacy Notice**
@@ -180,7 +180,9 @@ Casebook/
 
 ## Recent Releases
 
-**Latest: [v1.10.0](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.10.0)** (Full history and binaries on [Releases](https://github.com/DonkeyHeng/Casebook/releases))
+**Latest: [v1.10.1](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.10.1)** (Full history and binaries on [Releases](https://github.com/DonkeyHeng/Casebook/releases))
+
+- **v1.10.1**: Utility-side heat exchange no longer stops at missing data. The reader now keeps `UTILITY_TYPE` and utility inlet/outlet enthalpies; sensible-heat cp is back-calculated from the measured Δh/ΔT, λ/μ/ρ come from a built-in saturated-water table, and isothermal steam uses a Nusselt condensation film coefficient (result capped at reference). Utility duty flow is derived from $|Q|/|\Delta h|$ instead of the header circulation rate; older snapshots without enthalpy keep the previous fallback. Verified: `pytest` 167, `selftest` 1854, `check_render` 302.
 
 - **v1.10.0**: Unified 9 heat-exchanger property-gap codes (block / warn / info) with cached `unit_gaps` and 4-sheet EDR export (`EDR物性`); added GB 50235-2010 §8.6 piping pressure testing, thin-wall yield checks, and `V18–V22`. Verified: `pytest` 166, `selftest` 1837, `check_render` 302.
 - **v1.9.1**: Fixed vacuum design external pressure at 1.0 bar aligned with `-0.1` model codes; unified manual versioning and documentation.

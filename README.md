@@ -9,7 +9,7 @@
 **简体中文** | [English](README-en.md)
 
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
-[![Version: v1.10.0](https://img.shields.io/badge/version-v1.10.0-0F766E)](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.10.0)
+[![Version: v1.10.1](https://img.shields.io/badge/version-v1.10.1-0F766E)](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.10.1)
 [![安装说明](https://img.shields.io/badge/安装说明-docs%2Finstall.md-4D6BFE)](docs/install.md)
 
 > **免责与隐私声明**
@@ -180,8 +180,9 @@ Casebook/
 
 ## 近期版本演进
 
-**当前最新版本：[v1.10.0](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.10.0)**（完整历史变更与安装包见 [Releases](https://github.com/DonkeyHeng/Casebook/releases)）
+**当前最新版本：[v1.10.1](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.10.1)**（完整历史变更与安装包见 [Releases](https://github.com/DonkeyHeng/Casebook/releases)）
 
+- **v1.10.1**：换热器公用工程侧不再一律停在缺数据——读取 `UTILITY_TYPE` 与公用工程进出口焓，显热侧 cp 由实测焓差/温差反推、λ/μ/ρ 取内置饱和水表，等温蒸汽按 Nusselt 冷凝式估膜系数（结论封顶为参考）；设备耗量按 $|Q|/|\Delta h|$ 折算，不受管网总循环量影响。旧快照无焓差时保留原缺数据兜底。实测 `pytest` 167、`selftest` 1854、`check_render` 302 全过。
 - **v1.10.0**：换热器物性缺口收敛为 9 个统一码（block / warn / info）并打通 `unit_gaps` 落库，EDR 导出扩为四页签（新增 `EDR物性` 页）；管路新增 GB 50235-2010 §8.6 试压压力计算、薄壁屈服校核与 V18–V22 校验码。实测 `pytest` 166、`selftest` 1837、`check_render` 302 全过。
 - **v1.9.1**：修正换热器真空侧设计外压为定值 1.0 bar 与 `-0.1` 型号编码一致性，统一说明书版本体例与文档口径。
 - **v1.9.0**：补全管路强度口径——焊接管默认 $\varphi=0.85$ 与 GB/T 709 负偏差、外压弹性模量按材质与温度插值（V16）、液柱静压项、手动设计压力与焊接检测提示（V17）。
