@@ -14,7 +14,7 @@ import { renderFlow } from "./flow.js";
 import { closeDataDrawers } from "./pump.js";
 import { fillCompareSelects, renderTable, resetTableScroll, setTab } from "./table.js";
 import { api, apiDelete, apiPost, esc, writeInit } from "../lib/core.js";
-import { renderPipes } from "../pipe.js";
+import { renderPipes } from "./pipe.js";
 import { state } from "../lib/store.js";
 import { SEVERITY, badge, clearNotice, renderBanner, showNotice, withBusy } from "../lib/ui.js";
 import { renderReport } from "./report.js";

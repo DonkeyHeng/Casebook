@@ -79,7 +79,6 @@ app/
     window.py     窗口几何记忆(ctypes)
   web/     零构建前端(原生 ES Module):index.html + static/
     app.js       入口:事件绑定与 init;页面实现在 views/
-    pipe.js      管道页(单独一个模块:进页才拉数据)
     download.js  导出的落盘端:浏览器交给下载栏,桌面壳改由主进程写 data/exports/
     lib/core.js  请求封装与数字格式化(全部页面共用)
     lib/store.js 共享页面状态(state 是唯一数据源,字段归属表见文件头)
@@ -94,6 +93,7 @@ app/
     views/read.js        读取进度:启动、轮询、完成与错误
     views/flow.js        流程图:布局、缩放、聚焦、导出
     views/shell.js       应用外壳:工况载入、页面路由、首页、更新检查
+    views/pipe.js        管道页:参数条、管表与等级表弹窗(进页才拉数据)
     style.css    样式
 ```
 

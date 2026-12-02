@@ -1818,7 +1818,7 @@ def build_pipe(doc):
         "生效行替换 `dn` / `od_mm` / `wall_mm`；"
         "页面、Excel、Word 报告与 AI 包读同一份生效行。"
         "管道页的「等级号」列在 `grade_code` 为空时显示「待确认」徽标"
-        "（`app/web/static/pipe.js` 的 `grade_code` 单元格渲染分支），"
+        "（`app/web/static/views/pipe.js` 的 `grade_code` 单元格渲染分支），"
         "与 Word 报告编号里 `-待确认` 的占位同义，不是空白也不是 `-None`；"
         "该徽标只是页面提示，不影响选型结果本身。"
         "Excel/CSV 只有独立的「等级号」列、没有同名「管路编号」字段；"

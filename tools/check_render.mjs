@@ -10,11 +10,12 @@
    后拼成一段,装进 vm 用 DOM 桩跑一遍纯渲染函数与保存逻辑,把这类空白挡在提交前。
 
    前端现在是 ES Module:入口 `app.js` 只做事件绑定与 init,页面实现在
-   `views/`(table / pump / composition / read / flow / shell / column / report / standards / props),
-   共享状态在 `lib/store.js`。vm 不支持 import,所以这里按模块顺序拼接并去掉
-   模块语法 —— 跑的还是同一份源码,只是换了装载方式;模块间的 import 可达性
-   由上面的静态检查兜住。`pipe.js` 不进这轮覆盖(它要真浏览器,归
-   tools/ui_sweep.py),两个入口给空实现。
+   `views/`(table / pump / heat / pipe / composition / read / flow / shell / column /
+   report / standards / props),共享状态在 `lib/store.js`。vm 不支持 import,所以这里
+   按模块顺序拼接并去掉模块语法 —— 跑的还是同一份源码,只是换了装载方式;
+   模块间的 import 可达性由上面的静态检查兜住。管道页(views/pipe.js)进页才拉数据,
+   这里不触发请求,直接用桩 payload 灌进 `pipeState.data` 后调 `renderPipes()`,
+   覆盖管表、参数条状态、未选型 / 校验发现两张卡片与缺表拦截卡片。
 
    覆盖分组:
      ①~⑤ 原有:renderPumpDesign / savePumpDesign / pumpDesignNum
@@ -52,6 +53,7 @@ const MODULES = [
   path.join(STATIC, "views", "props.js"),
   path.join(STATIC, "views", "read.js"),
   path.join(STATIC, "views", "flow.js"),
+  path.join(STATIC, "views", "pipe.js"),
   path.join(STATIC, "views", "shell.js"),
   path.join(STATIC, "download.js"),
   path.join(STATIC, "app.js"),
@@ -87,7 +89,7 @@ function topDefs(src) {
 }
 
 function checkModuleDeps() {
-  const files = [...MODULES, path.join(STATIC, "pipe.js")];
+  const files = [...MODULES];
   const sources = new Map(files.map((f) => [path.basename(f), fs.readFileSync(f, "utf8")]));
   const defsByFile = new Map([...sources].map(([f, s]) => [f, topDefs(s)]));
   const allDefs = new Set([...defsByFile.values()].flatMap((d) => [...d]));
@@ -138,9 +140,6 @@ function checkModuleDeps() {
 checkModuleDeps();
 
 const headless = [
-  "/* pipe.js 的两个入口:本轮不覆盖管道页,给空实现 */",
-  "function initPipePanel() {}",
-  "function renderPipes() {}",
   ...MODULES.slice(0, -1).map((file) => stripModuleSyntax(fs.readFileSync(file, "utf8")).trim()),
   stripModuleSyntax(appHeadless).trim(),
 ].join("\n\n");
@@ -170,8 +169,21 @@ class El {
     this.textContent = "";
     this.title = "";
     this.scrollTop = 0;
+    // classList 与 className 同步维护:管道页靠 classList 控制卡片显隐,
+    // contains("hidden") 必须读得出真实状态,否则"该淡出有没有淡出"断言是假绿
+    this.className = "";
+    const classSet = () => new Set(String(this.className).split(/\s+/).filter(Boolean));
+    const writeClasses = (set) => { this.className = [...set].join(" "); };
     this.classList = {
-      add() {}, remove() {}, toggle() {}, contains() { return false; },
+      add: (c) => { const s = classSet(); s.add(c); writeClasses(s); },
+      remove: (c) => { const s = classSet(); s.delete(c); writeClasses(s); },
+      toggle: (c, on) => {
+        const has = classSet().has(c);
+        const want = on === undefined ? !has : Boolean(on);
+        if (want) this.classList.add(c); else this.classList.remove(c);
+        return want;
+      },
+      contains: (c) => classSet().has(c),
     };
   }
   set innerHTML(v) { this._innerHTML = String(v); this.children = []; }  // 重写 innerHTML 清空子节点(与真实 DOM 一致)
@@ -230,6 +242,9 @@ const documentStub = {
     // 外部才能读回 innerHTML 做断言
     if (selector === "#table thead") return byId("__table-thead");
     if (selector === "#table tbody") return byId("__table-tbody");
+    // 管道页表体同一套口径:管表不在 #table 下,另开两个稳定桩
+    if (selector === "#pipeTable thead") return byId("__pipe-thead");
+    if (selector === "#pipeTable tbody") return byId("__pipe-tbody");
     return null;
   },
   querySelectorAll() { return []; },
@@ -633,8 +648,6 @@ ok("⑨ 台账借自旧版本时标来源", selSrcHtml.includes("台账来自同
 has("⑨ 台账来源带时间", selSrcHtml, "2026-11-19 10:30");
 ok("⑨ 台账来源提示也写明保存写回", selSrcHtml.includes("保存后写入当前工况"));
 
-const roundBase = passed;   // 本轮新增(⑩/⑪)前的基线
-
 // ⑩ 两侧管段小表:DN / L / Σζ / ΔZ / Σhf,保存走 /lines/{stream}
 console.log("[新增组 ⑩] 泵两侧管段 —— 两行小表 / 管件与管径 / 保存请求");
 vm.runInContext(`
@@ -1030,8 +1043,145 @@ const tableJsSrc = fs.readFileSync(
   path.join(ROOT, "app", "web", "static", "views", "table.js"), "utf8");
 has("⑯ 参数条跟随换热家族显隐", tableJsSrc, 'getElementById("heatBar")');
 
-console.log(`\n新增覆盖:${passed - basePassed} 条断言(⑥ 流股表 / ⑦ 首页 / ⑧ 家族页签 / ⑨ 常驻区块 / ⑩ λ 口径 / ⑪ 对比页 / ⑫ 报告勾选 / ⑬ 缺字段兜底 / ⑭ 详细参数折叠 / ⑮ 泵面板结构 / ⑯ 换热说明书入口)`);
-console.log(`本轮新增:${passed - roundBase} 条断言(⑩ / ⑪ / ⑫ / ⑬ / ⑭ / ⑮ / ⑯)`);
+/* ⑰ 组:管道页(views/pipe.js)。payload 全是渲染桩值(非实测读数),只为触发模板分支。
+   进页才拉数据是它的设计,所以这里不触发请求:直接把 settingsCaseId 对齐当前工况、
+   status 置 ok,再灌 pipeState.data,跑的就是真实 drawPipeTable / 两张卡片 / 拦截页。 */
+console.log("\n[新增组 ⑰] 管道页 —— 管表 / 参数条状态 / 未选型与校验发现 / 缺表拦截");
+const roundBasePipe = passed;   // 本组新增前的基线
+vm.runInContext(`
+  state.current = { id: 1 };
+  state.streams = [
+    { name: "P-101", temperature_c: 45.5, pressure_bar: 6.0, vol_flow_m3h: 12.5 },
+    { name: "P-102", temperature_c: 120.0, pressure_bar: 3.0 },
+  ];
+  pipeState.caseId = 1;
+  pipeState.settingsCaseId = 1;
+  pipeState.status = "ok";
+  pipeState.error = "";
+  pipeState.drift = null;
+  pipeState.view = { unit: "mpa", showCalc: false, onlyBad: false, filter: "" };
+  pipeState.tables = {
+    dn_to_od: { loaded: true, count: 3 },
+    od_to_walls: { loaded: true, count: 2 },
+    stress: { loaded: true, count: 4, grades: ["S30408"] },
+    piping_class: { configured: true, rule_count: 2 },
+  };
+  pipeState.data = {
+    rows: [
+      { stream: "P-101", phase: "liquid", vol_flow_m3h: 12.5, dn: 100,
+        od_mm: 114.3, wall_mm: 4.0, material: "S30408", pipe_type: "无缝",
+        grade_code: "L1B-A1A", design_pressure_mpa: 1.0, gauge_pressure_mpa: 0.5,
+        warnings: ["壁厚按最小标准壁厚托底"] },
+      { stream: "P-102", phase: "gas", vol_flow_m3h: 320.5, dn: 250,
+        od_mm: 273.0, wall_mm: 6.5, material: "S30408", pipe_type: "焊接",
+        weld_joint_factor: 0.85, grade_code: "", design_pressure_mpa: 1.15,
+        vacuum: false, warnings: [] },
+    ],
+    missing: [ { stream: "P-102", reason: "缺推荐流速区间" } ],
+    summary: { missing: 1 },
+    validation: {
+      summary: { error: 1, warn: 1 },
+      findings: [
+        { stream: "P-101", code: "V11", level: "error", message: "真空 DN≥150 外压失稳需复核", field: "pressure" },
+        { stream: "P-102", code: "V10", level: "warn", message: "非标准流水号", field: "dn" },
+      ],
+    },
+    pump_lines: {
+      "P-101": { role: "suction", pump: "P-101A", dn: 100, dn_source: "auto",
+                 run: { l_m: null, zeta_sum: 12 }, mu_cp: null, hf_m: null,
+                 missing: ["管长 L"], version: 0 },
+    },
+    options: {},
+  };
+`, ctx);
+vm.runInContext("renderPipes()", ctx);
+
+const pipeHead = byId("__pipe-thead").innerHTML;
+const pipeBody = byId("__pipe-tbody").innerHTML;
+ok("⑰ 管表渲染不抛异常且有表头", pipeHead.includes("<th"));
+has("⑰ 表头有流股列", pipeHead, "流股");
+has("⑰ 压力列随显示单位写 MPa", pipeHead, "压力 MPa");
+ok("⑰ 默认不展开计算过程列", !pipeHead.includes("设计压力"));
+has("⑰ 表体渲染出第一行流股", pipeBody, "P-101");
+has("⑰ 表体渲染出第二行流股", pipeBody, "P-102");
+has("⑰ DN 取泵段行的人认值", pipeBody, "DN100");
+has("⑰ 焊接管标出焊缝系数", pipeBody, "φ=0.85");
+has("⑰ 缺等级号写待确认而不是空白", pipeBody, "待确认");
+has("⑰ 校验码渲染成可点标签", pipeBody, "V11");
+ok("⑰ 管表不出现 undefined", !pipeBody.includes("undefined"));
+ok("⑰ 管表不出现 NaN", !pipeBody.includes("NaN"));
+
+has("⑰ 汇总条写显示行数与未选型数", byId("pipeCount").textContent, "2 / 2 行 · 未选型 1");
+has("⑰ 汇总条写错误与警告数", byId("pipeCount").textContent, "错误 1 · 警告 1");
+has("⑰ 未选型卡片标题带条数", byId("pipeMissingTitle").textContent, "未选型的流股(1)");
+has("⑰ 未选型卡片列出原因", byId("pipeMissingBody").innerHTML, "缺推荐流速区间");
+has("⑰ 校验发现按码分组并带中文名", byId("pipeFindingsBody").innerHTML, "非标准流水号");
+has("⑰ 校验发现标题带错误警告数", byId("pipeFindingsTitle").textContent, "错误 1 · 警告 1");
+ok("⑰ 有内容时两张卡片都不带 hidden",
+  !byId("pipeMissing").classList.contains("hidden")
+  && !byId("pipeFindings").classList.contains("hidden"));
+
+/* 筛选 / 只看异常 / 计算过程列 / 单位切换:四条纯前端分支,不能靠后端兜 */
+vm.runInContext('pipeState.view.filter = "p-102"; renderPipes();', ctx);
+has("⑰ 筛选按流股名收行", byId("pipeCount").textContent, "1 / 2 行");
+ok("⑰ 筛选后表体只剩命中行",
+  byId("__pipe-tbody").innerHTML.includes("P-102")
+  && !byId("__pipe-tbody").innerHTML.includes("P-101"));
+vm.runInContext('pipeState.view.filter = ""; pipeState.view.onlyBad = true; renderPipes();', ctx);
+has("⑰ 只看异常保留有校验发现的流股", byId("pipeCount").textContent, "2 / 2 行");
+vm.runInContext("pipeState.view.onlyBad = false; pipeState.view.showCalc = true; renderPipes();", ctx);
+has("⑰ 勾计算过程后表头出现设计压力列", byId("__pipe-thead").innerHTML, "设计压力");
+has("⑰ 计算过程列含计算压力（含液柱）", byId("__pipe-thead").innerHTML, "计算压力");
+has("⑰ 泵段缺输入时写清缺什么", byId("__pipe-tbody").innerHTML, "缺 管长 L");
+has("⑰ 泵段列给可编辑管长输入", byId("__pipe-tbody").innerHTML, 'data-field="l_m"');
+vm.runInContext('pipeState.view.unit = "kpa"; pipeState.view.showCalc = false; renderPipes();', ctx);
+has("⑰ 切 kPa 后表头跟着换单位", byId("__pipe-thead").innerHTML, "压力 kPa");
+vm.runInContext('pipeState.view.unit = "mpa"; renderPipes();', ctx);
+
+/* 空结果:两张卡片要收起,不能留上一次的残留 */
+vm.runInContext(`
+  pipeState.data = { rows: [], missing: [], summary: {}, validation: { summary: {}, findings: [] } };
+  renderPipes();
+`, ctx);
+ok("⑰ 无缺项时未选型卡片收起", byId("pipeMissing").classList.contains("hidden"));
+ok("⑰ 无校验发现时发现卡片收起", byId("pipeFindings").classList.contains("hidden"));
+has("⑰ 空表仍写 0 行", byId("pipeCount").textContent, "0 / 0 行");
+
+/* 409 拦截页:标准表没录全时给补录办法,而不是空白表 */
+vm.runInContext(`
+  pipeState.status = "not-ready";
+  pipeState.error = "标准表未录全,管路计算不启动";
+  pipeState.tables = {
+    dn_to_od: { loaded: true, count: 3 },
+    od_to_walls: { loaded: false },
+    stress: { loaded: false },
+  };
+  pipeState.setup = { why: "缺表就算不出壁厚", dir: "data/standards",
+                      files: [ { name: "t1.csv", from: "表 1", columns: "dn,od" } ],
+                      steps: ["导出 CSV", "放到 data/standards"], doc: "docs/pipe-standards-index.md" };
+  pipeState.data = null;
+`, ctx);
+vm.runInContext("renderPipes()", ctx);
+const pipeBlocked = byId("pipeEmpty").innerHTML;
+has("⑰ 拦截页写清为什么算不了", pipeBlocked, "标准表未录全");
+has("⑰ 拦截页列三张表的录入状态", pipeBlocked, "已录");
+has("⑰ 拦截页把未录的表标出来", pipeBlocked, "未录");
+has("⑰ 拦截页给补录入口", pipeBlocked, 'data-goto-std="pipe"');
+has("⑰ 拦截页列补录步骤", pipeBlocked, "导出 CSV");
+ok("⑰ 拦截页不出现 undefined", !pipeBlocked.includes("undefined"));
+
+/* 没有工况:给一句话,不渲染空表 */
+vm.runInContext(`
+  pipeState.status = "idle";
+  pipeState.tables = null;
+  pipeState.setup = null;
+  state.current = null;
+  renderPipes();
+`, ctx);
+has("⑰ 无工况时提示先读取工况", byId("pipeEmpty").innerHTML, "无工况");
+
+console.log(`\n新增覆盖:${passed - basePassed} 条断言(⑥ 流股表 / ⑦ 首页 / ⑧ 家族页签 / ⑨ 常驻区块 / ⑩ λ 口径 / ⑪ 对比页 / ⑫ 报告勾选 / ⑬ 缺字段兜底 / ⑭ 详细参数折叠 / ⑮ 泵面板结构 / ⑯ 换热说明书入口 / ⑰ 管道页)`);
+console.log(`本轮新增:${passed - roundBasePipe} 条断言(⑰ 管道页)`);
 console.log(`前端渲染最小回归:${passed} 条通过`);
 if (failures.length) {
   for (const item of failures) console.error(`  ✗ ${item}`);

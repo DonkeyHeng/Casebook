@@ -17,7 +17,7 @@ import { checkForUpdate, closeUpdatePop, deleteCurrentCase, hideEmpty, loadAppVe
 import { inheritPv, loadFamilies, loadPumpSpec, readPumpBar, renderCompare, renderTable, runCompare, schedulePvSave, scheduleTableRender, setCompareScope } from "./views/table.js";
 import { initStandards } from "./views/standards.js";
 import { api } from "./lib/core.js";
-import { initPipePanel } from "./pipe.js";
+import { initPipePanel } from "./views/pipe.js";
 import { installShellHooks, saveFromUrl } from "./download.js";
 import { state } from "./lib/store.js";
 import { initTheme } from "./lib/ui.js";

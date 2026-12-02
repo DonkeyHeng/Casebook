@@ -13,10 +13,10 @@
  *   - 200 但 tables.ready === false → 只有壁厚序列(T2)缺,表能出、壁厚列是「—」
  */
 
-import { api, esc, fmt } from "./lib/core.js";
-import { state } from "./lib/store.js";
-import { goToStandards } from "./views/standards.js";
-import { saveFromUrl } from "./download.js";
+import { api, esc, fmt } from "../lib/core.js";
+import { state } from "../lib/store.js";
+import { goToStandards } from "./standards.js";
+import { saveFromUrl } from "../download.js";
 
 /* ------------------------------------------------------------ 常量 */
 

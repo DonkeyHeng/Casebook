@@ -42,7 +42,7 @@ def skip(label: str, reason: str = "") -> None:
 def frontend_js() -> str:
     """前端全部 JS 拼接后的文本。
 
-    前端已按页面拆成多个 ES Module(app.js + views/*.js + lib/*.js + pipe.js)。
+    前端已按页面拆成多个 ES Module(app.js + views/*.js + lib/*.js + download.js)。
     "前端字段必须与接口同一组"这类断言不该关心实现落在哪个文件 —— 统一扫全部,
     以后再拆文件也不会让这类断言悄悄失效。
     """
