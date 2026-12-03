@@ -6,7 +6,7 @@
    再塞一份中文 `安装说明.txt`(来自 `docs/install-text.txt`)。
 2. **Windows 包** `Casebook-windows-x64.zip`
    桌面壳 onedir 产物整个目录(`Casebook-Desktop.exe` + `_internal/`)+
-   `安装说明.txt` + `LICENSE`,解压出来是一个 `Casebook` 文件夹,
+   `安装说明.txt` + `LICENSE` + `DISCLAIMER.md`,解压出来是一个 `Casebook` 文件夹,
    给不装 Python 的同学用。自带窗口,不依赖本机浏览器。
 
 > 为什么是 onedir 而不是单文件:单文件包要先把自身解到临时目录,在受限环境里
@@ -91,6 +91,8 @@ def build_exe_zip() -> Path:
                 z.write(path, f"{PREFIX}/{path.relative_to(DESKTOP_DIR).as_posix()}")
         z.writestr(f"{PREFIX}/{TXT_NAME}", _txt_bytes())
         z.write(ROOT / "LICENSE", f"{PREFIX}/LICENSE")
+        # 数据与工程免责声明:内置参数表随包分发,声明必须跟着走
+        z.write(ROOT / "DISCLAIMER.md", f"{PREFIX}/DISCLAIMER.md")
     return out
 
 
