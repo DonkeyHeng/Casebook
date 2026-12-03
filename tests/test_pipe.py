@@ -436,8 +436,8 @@ def test_pipe_vacuum_code_and_wall() -> None:
         min_wall_map={},
         options={},
     )
-    # 圆整结果依赖标准壁厚序列(T2):干净克隆没有 data/preview/std/docx 下的表,
-    # design_wall_for_od 会返回 wall_mm=None 并写明「缺标准壁厚序列」——此时跳过比较,
+    # 圆整结果依赖标准壁厚序列(T2):这里用合成表,不依赖 datasets/ 的内置数值,
+    # design_wall_for_od 返回 wall_mm=None 并写明「缺标准壁厚序列」时跳过比较,
     # 下面与表无关的 t_req / PN 断言照跑。
     if vac["wall_mm"] is None or plain["wall_mm"] is None:
         skip(
@@ -984,12 +984,14 @@ def test_pipe_checks() -> None:
 
 
 def test_pipe_setup() -> None:
-    """标准表没录时给使用者的说明:要哪两份标准、什么文件、放哪、为什么不在仓库里。"""
+    """缺表兜底说明:已内置哪些表、补录放哪、要哪两份标准、什么文件。"""
     from app.design.pipe import data as pipe_data
 
     g = pipe_data.setup_guide()
     check(
-        "setup: 说明了版权原因", ("著作权" in g["why"]) or ("版权" in g["why"]), f"why={g['why']!r}"
+        "setup: 说明已内置参数表与补录入口",
+        "内置" in g["why"] and "datasets/pipe" in g["why"],
+        f"why={g['why']!r}",
     )
     check_eq("setup: 目标目录", g["dir"], "data/preview/std/docx")
     check_eq("setup: 两份标准", len(g["standards"]), 2)
@@ -1019,6 +1021,54 @@ def test_pipe_setup() -> None:
         "setup: 返回的是拷贝,改它不影响常量",
         pipe_data.setup_guide() is not g and pipe_data.setup_guide() is not pipe_data.SETUP_GUIDE,
     )
+
+
+def test_std_merge() -> None:
+    """两级加载:内置打底、用户覆盖同名键、新键追加;显式目录不掺内置表。"""
+    import tempfile
+    from pathlib import Path
+
+    from app.design.pipe import data as pipe_data
+
+    with tempfile.TemporaryDirectory(prefix="casebook-std-merge-") as tmp:
+        builtin = Path(tmp) / "builtin"
+        user = Path(tmp) / "user"
+        builtin.mkdir()
+        user.mkdir()
+
+        (builtin / "t1-17395-table1.csv").write_text(
+            "D_mm,S_mm\n100,4\n200,6\n", encoding="utf-8-sig"
+        )
+        (builtin / "t4-17395-table4.csv").write_text("D_mm,S_mm\n50,2\n", encoding="utf-8-sig")
+        (builtin / "t3-20801-tableB1.csv").write_text(
+            "标准,牌号,Rm(MPa),ReL/Rp0.2(MPa),许用应力_40,许用应力_100\n"
+            "GB/T 0000,TEST-A,300,200,100,90\n"
+            "GB/T 0000,TEST-B,320,210,120,110\n",
+            encoding="utf-8-sig",
+        )
+        # 用户表:重复 100×4(不应算两条)、新增 300×8;TEST-A 覆盖为 150,TEST-C 追加
+        (user / "t1-17395-table1.csv").write_text("D_mm,S_mm\n100,4\n300,8\n", encoding="utf-8-sig")
+        (user / "t3-20801-tableB1.csv").write_text(
+            "标准,牌号,Rm(MPa),ReL/Rp0.2(MPa),许用应力_40,许用应力_100\n"
+            "GB/T 0000,TEST-A,305,205,150,140\n"
+            "GB/T 0000,TEST-C,260,180,200,190\n",
+            encoding="utf-8-sig",
+        )
+
+        carbon, sst = pipe_data._load_od_to_walls([builtin, user])
+        check_eq("merge: 外径并集", sorted(carbon), [100.0, 200.0, 300.0])
+        check_eq("merge: 重复壁厚不翻倍", carbon[100.0], (4.0,))
+        check_eq("merge: 不锈钢表也读得到", sorted(sst), [50.0])
+
+        rows = pipe_data._merge_rows([builtin, user], "t3-20801-tableB1.csv", ("标准", "牌号"))
+        check_eq("merge: 同名键覆盖而不是追加", len(rows), 3)
+        stress = pipe_data._stress_from_rows(rows)
+        check_eq("merge: 用户值覆盖内置值(不取小)", stress["TEST-A"][40.0], 150.0)
+        check_eq("merge: 未改的牌号保持内置值", stress["TEST-B"][40.0], 120.0)
+        check_eq("merge: 新牌号追加", stress["TEST-C"][40.0], 200.0)
+
+        only_user, _ = pipe_data._load_od_to_walls(user)
+        check("merge: 显式目录不掺内置表", 200.0 not in only_user, f"实际 {sorted(only_user)}")
 
 
 def test_std_import() -> None:
@@ -2226,7 +2276,7 @@ def test_grade_groups_and_csv_bom() -> None:
 
     groups = pipe_data.grade_groups()
     if not groups:
-        # 表 B.1 原文不随仓库分发,干净克隆上没有「母材类别」可分组 —— 跳过并留痕
+        # 表 B.1 没读到时没有「母材类别」可分组 —— 跳过并留痕
         skip("管材下拉按母材类别分组", "缺许用应力表(T3 未录入)")
         return
     labels = [g["label"] for g in groups]

@@ -2,14 +2,16 @@
 
 边界(方案 §8)
 ------------
-* 标准原文的数值表受著作权保护:**代码与仓库都不带数据**,只带表头模板;
-  用户从合法渠道取得标准后自己整理成 CSV 导入。本模块只负责"读进来 + 挡住坏表"。
+* 标准系列表只在仓库内置 `datasets/hx/`(二次提取、只含数值);原文、说明文字与图表
+  不入库。用户可在 `data/preview/hx-std/…` 放同结构 CSV,覆盖同名标准行或追加系列。
 * 版本化目录 + 原子指针,与 `app/design/pipe/data.py` 同一套:
     `data/preview/hx-std/docx/`            老位置(手工放文件时的兜底)
     `data/preview/hx-std/versions/<时间戳>/` 每次导入一个完整目录
     `data/preview/hx-std/active.txt`       当前生效的是哪个版本
   导入时先在 versions/ 下拼一份**完整**目录、试加载通过,再改指针;失败就删掉
   staging 或回退指针,不会出现"新的系列表配旧的程数组合"。
+* 两级来源先内置、后用户;主键 `(DN, od, pitch, passes, L)` 相同的行由用户表覆盖,
+  其余追加。显式传目录(试加载/自测)时只读那一个目录,不掺内置表。
 * 缺表降级必须显式:状态 `missing` / `invalid` / `partial` 时 L2 不给标准行,
   调用方据此打 `std_skipped=true`,只出 `A_req` 与经验推荐范围。**L1 永不受影响**。
 * 本模块可以读盘(`data/` 与 `samples/`),但不 import `app.aspen`,也不写库 ——
@@ -84,7 +86,10 @@ STD_FILES: tuple[dict, ...] = (
 #: 只含表头 + 2 行**故意不自洽**的示例(面积写 999),随仓库分发。
 TEMPLATE_DIR = paths.resource_root() / "samples" / "hx-standards-template"
 
-#: 数据目录(全部在 `data/` 下,已被 .gitignore 覆盖)
+#: 内置标准系列表(只含数值,不含标准原文);打包时随 `datasets/` 一起收进只读资源根。
+BUILTIN_DIR = paths.resource_root() / "datasets" / "hx"
+
+#: 用户覆盖目录(全部在 `data/` 下,已被 .gitignore 覆盖)
 _ROOT = paths.data_dir("preview", "hx-std")
 _LEGACY_DIR = _ROOT / "docx"
 _VERSIONS_DIR = _ROOT / "versions"
@@ -489,12 +494,43 @@ def resolve_active_dir() -> Path:
     return candidate if candidate.is_dir() else _LEGACY_DIR
 
 
+def _same_path(a: Path | str, b: Path | str) -> bool:
+    """两个路径是否指向同一处(Windows 大小写不敏感)。"""
+    return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+
+def source_dirs(dir_: Path | str | list | tuple | None = None) -> list[Path]:
+    """要读的目录,按加载顺序排:内置在前、用户在后。
+
+    显式传目录(导入试加载、自测)时只返回它,不掺内置表 —— 否则合成表用例
+    会被真实数据兜住,掩盖"这份表本身不合格"的问题。
+    """
+    if dir_ is not None:
+        if isinstance(dir_, (list, tuple)):
+            return [Path(d) for d in dir_]
+        return [Path(dir_)]
+    dirs: list[Path] = []
+    if BUILTIN_DIR.is_dir():
+        dirs.append(BUILTIN_DIR)
+    active = resolve_active_dir()
+    if active.is_dir() and not any(_same_path(active, d) for d in dirs):
+        dirs.append(active)
+    return dirs
+
+
 def _dir_label(base: Path) -> str:
+    if _same_path(base, BUILTIN_DIR):
+        return "datasets/hx(内置)"
     root = paths.app_root()
     try:
         return base.relative_to(root).as_posix()
     except ValueError:
         return str(base)
+
+
+def _sources_label(dirs: list[Path] | tuple[Path, ...]) -> str:
+    labels = list(dict.fromkeys(_dir_label(d) for d in dirs))
+    return " + ".join(labels) if labels else "(无)"
 
 
 def _state_of(rows: list[SeriesRow], errors: list[str], series_text: str) -> tuple[str, str]:
@@ -516,43 +552,83 @@ def _state_of(rows: list[SeriesRow], errors: list[str], series_text: str) -> tup
     return "ok", ""
 
 
-def load(dir_: Path | str | None = None) -> Snapshot:
-    """读一个目录下的两份 CSV,产出快照(不做缓存)。"""
-    base = Path(dir_) if dir_ is not None else resolve_active_dir()
-    series_path = base / SERIES_FILE
-    series_text = _read_text(series_path) if series_path.is_file() else ""
+def load(dir_: Path | str | list | tuple | None = None) -> Snapshot:
+    """读「内置 → 用户」两级目录下的两份 CSV,产出快照(不做缓存)。
 
-    rows: list[SeriesRow] = []
+    系列行按 `(DN, 管径, 管心距, 管程, 管长)` 合并,程数组合按 `(壳程, 管程)` 合并;
+    后读到的用户行覆盖内置行。显式传目录时只读那个目录。
+    """
+    bases = source_dirs(dir_)
+
+    row_map: dict[str, SeriesRow] = {}
+    pass_map: dict[tuple[int, int], PassCombo] = {}
     errors: list[str] = []
     warnings: list[str] = []
-    stats: dict = {}
-    if series_text:
-        rows, errors, warnings, stats = parse_series(series_text)
-
-    passes: list[PassCombo] = []
     pass_errors: list[str] = []
-    pass_stats: dict = {}
-    pass_path = base / PASSES_FILE
-    pass_text = _read_text(pass_path) if pass_path.is_file() else ""
-    if pass_text:
-        passes, pass_errors, pass_stats = parse_passes(pass_text)
-        if pass_errors:
-            warnings.extend(f"{PASSES_FILE}:{e}" for e in pass_errors)
+    standards: list[str] = []
+    rejected = 0
+    series_seen = False
+    pass_from_file = False
 
-    state, reason = _state_of(rows, errors, series_text)
-    # 文件里的组合优先;文件坏了就回退内置(不让一个坏文件把选型打挂)
-    details = tuple(passes) if passes else ()
+    for base in bases:
+        label = _dir_label(base)
+        series_path = base / SERIES_FILE
+        series_text = _read_text(series_path) if series_path.is_file() else ""
+        if series_text:
+            series_seen = True
+            rows_i, errs_i, warns_i, stats_i = parse_series(series_text)
+            for row in rows_i:
+                row_map[row.key] = row
+            errors.extend(f"{label}:{e}" for e in errs_i)
+            warnings.extend(f"{label}:{w}" for w in warns_i)
+            rejected += int(stats_i.get("rejected") or 0)
+            for code in stats_i.get("standards") or []:
+                if code not in standards:
+                    standards.append(code)
+
+        pass_path = base / PASSES_FILE
+        pass_text = _read_text(pass_path) if pass_path.is_file() else ""
+        if pass_text:
+            combos_i, perr_i, _pstats = parse_passes(pass_text)
+            for combo in combos_i:
+                pass_map[(combo.shell_passes, combo.tube_passes)] = combo
+            if combos_i:
+                pass_from_file = True
+            pass_errors.extend(f"{label}:{e}" for e in perr_i)
+            if perr_i:
+                warnings.extend(f"{label}:{PASSES_FILE}:{e}" for e in perr_i)
+
+    rows = list(row_map.values())
+    passes = list(pass_map.values())
+    state, reason = _state_of(rows, errors, "merged" if series_seen else "")
+    stats = {
+        "rows": len(rows),
+        "valid": len(rows),
+        "rejected": rejected,
+        "dn_tiers": len({r.dn_mm for r in rows}),
+        "od_tiers": len({r.tube_od_mm for r in rows}),
+        "lengths": sorted({r.tube_length_mm for r in rows}),
+        "standards": standards,
+    }
+    version = _read_pointer() or (
+        "legacy" if any(_same_path(b, _LEGACY_DIR) for b in bases) else ""
+    )
     return Snapshot(
         rows=tuple(rows) if state in ("ok", "partial") else (),
-        passes=details,
+        passes=tuple(passes),
         state=state,
         reason=reason,
-        source=_dir_label(base),
-        version=_read_pointer() or ("legacy" if base == _LEGACY_DIR else ""),
-        standards=tuple(stats.get("standards") or []),
+        source=_sources_label(bases),
+        version=version,
+        standards=tuple(standards),
         detail={
             "series": {**stats, "errors": errors[:10], "warnings": warnings[:10]},
-            "passes": {**pass_stats, "errors": pass_errors[:5], "from_file": bool(passes)},
+            "passes": {
+                "rows": len(passes),
+                "valid": len(passes),
+                "errors": pass_errors[:5],
+                "from_file": pass_from_file,
+            },
         },
     )
 
@@ -597,11 +673,17 @@ def standard_state(snap: Snapshot | None = None) -> dict:
 
 
 def standards_status(dir_: Path | str | None = None) -> dict:
-    """两份 CSV 有没有、多少行、什么时候放进来的(只看文件,不看加载结果)。"""
-    base = Path(dir_) if dir_ is not None else resolve_active_dir()
+    """两份 CSV 有没有、多少行、什么时候放进来的(只看文件,不看加载结果)。
+
+    默认按「用户覆盖优先、内置兜底」找文件;`source` 标明这一行来自本机导入还是内置表。
+    """
+    bases = [resolve_active_dir(), BUILTIN_DIR] if dir_ is None else [Path(dir_)]
     files = []
+    used: list[Path] = []
     for spec in STD_FILES:
-        path = base / spec["name"]
+        path = next(
+            (base / spec["name"] for base in bases if (base / spec["name"]).is_file()), None
+        )
         item = {
             "name": spec["name"],
             "label": spec["label"],
@@ -612,23 +694,26 @@ def standards_status(dir_: Path | str | None = None) -> dict:
             "rows": 0,
             "bytes": 0,
             "mtime": None,
+            "source": "none",
         }
-        if path.is_file():
+        if path is not None:
             st = path.stat()
+            used.append(path.parent)
             item.update(
                 {
                     "exists": True,
                     "rows": len(_csv_rows(_read_text(path))),
                     "bytes": st.st_size,
                     "mtime": time.strftime("%Y-%m-%d %H:%M", time.localtime(st.st_mtime)),
+                    "source": "builtin" if _same_path(path.parent, BUILTIN_DIR) else "user",
                 }
             )
         files.append(item)
     # 指定目录时必须读那个目录的快照:导入到临时目录后要回的是"这张表现在什么样",
     # 读全局快照会一直报 missing(自测就是踩在这里)。
-    snap = load(base) if dir_ is not None else snapshot()
+    snap = load(dir_) if dir_ is not None else snapshot()
     return {
-        "dir": _dir_label(base),
+        "dir": _sources_label(used) if used else _sources_label(bases),
         "files": files,
         "state": standard_state(snap),
         "loaded_rows": len(snap.rows),

@@ -117,6 +117,9 @@ def main(argv: list[str] | None = None) -> int:
         f"{ROOT / 'app' / 'web'}{sep}app/web",
         "--add-data",
         f"{ROOT / 'assets'}{sep}assets",
+        # 内置工程参数表(只含数值):管道与换热器选型的默认数据,缺了会退回"未录入"
+        "--add-data",
+        f"{ROOT / 'datasets'}{sep}datasets",
         "--add-data",
         f"{ROOT / 'samples' / 'case-23-error.db'}{sep}samples",
         # 标准表格式模板(只有表头与虚构示例值):「下载 CSV 模板」与填写提示词要读它

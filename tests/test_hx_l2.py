@@ -394,6 +394,93 @@ def test_hx_l2_standards_state() -> None:
         pass
 
 
+def test_hx_l2_standards_merge() -> None:
+    """两级加载:内置系列打底、用户覆盖同键行并追加新行;显式目录只读自己。"""
+    from app.design.heat import standards
+
+    header = (
+        "DN,shell_id_mm,shell_od_mm,tube_od_mm,tube_wall_mm,tube_length_mm,"
+        "tube_pitch_mm,tube_passes,tube_count,area_m2,arrangement"
+    )
+
+    def series_text(rows) -> str:
+        lines = [header]
+        for dn, od, length, passes, count in rows:
+            pitch = round(od * 1.25, 2)
+            probe = standards.SeriesRow(
+                dn_mm=dn,
+                shell_id_mm=float(dn),
+                tube_od_mm=od,
+                tube_wall_mm=2.0,
+                tube_length_mm=length,
+                tube_pitch_mm=pitch,
+                tube_passes=passes,
+                tube_count=count,
+                area_m2=0.0,
+            )
+            area = round(standards._expected_area_m2(probe), 3)
+            lines.append(
+                f"{dn},{dn},{dn},{od:g},2,{length},{pitch:g},{passes},{count},{area},triangular"
+            )
+        return "\n".join(lines) + "\n"
+
+    base_rows = [
+        (dn, od, length, passes, 50)
+        for dn in (300, 400, 500)
+        for od in (19.0, 25.0)
+        for passes in (1, 2)
+        for length in (1500, 3000)
+    ]
+    # 覆盖同一主键行的管数(50 → 49);另加一行 DN600×6000
+    user_rows = [(300, 19.0, 1500, 1, 49), (600, 19.0, 6000, 1, 60)]
+
+    with tempfile.TemporaryDirectory(prefix="casebook-hx-merge-") as tmp:
+        builtin = Path(tmp) / "builtin"
+        user = Path(tmp) / "user"
+        builtin.mkdir()
+        user.mkdir()
+        (builtin / standards.SERIES_FILE).write_text(series_text(base_rows), encoding="utf-8-sig")
+        (builtin / standards.PASSES_FILE).write_text(
+            "shell_passes,tube_passes,need_f_correction,allowed,note\n1,1,0,1,builtin\n",
+            encoding="utf-8-sig",
+        )
+        (user / standards.SERIES_FILE).write_text(series_text(user_rows), encoding="utf-8-sig")
+        (user / standards.PASSES_FILE).write_text(
+            "shell_passes,tube_passes,need_f_correction,allowed,note\n"
+            "1,1,0,0,user\n2,4,1,0,user-add\n",
+            encoding="utf-8-sig",
+        )
+
+        old_builtin, old_resolve = standards.BUILTIN_DIR, standards.resolve_active_dir
+        standards.BUILTIN_DIR = builtin
+        standards.resolve_active_dir = lambda: user
+        try:
+            snap = standards.load()
+            check_eq("merge: 24 + 1 行", len(snap.rows), 25)
+            check_eq("merge: 状态 ok", snap.state, "ok")
+            check(
+                "merge: 来源同时标出内置与用户目录",
+                "内置" in snap.source and str(user) in snap.source,
+                snap.source,
+            )
+            row = standards.find_row("300|19|23.75|1|1500", snap)
+            check("merge: 覆盖行存在", row is not None, "同键行丢了")
+            if row is not None:
+                check_eq("merge: 用户行覆盖同键内置行", row.tube_count, 49)
+
+            combos = {(c.shell_passes, c.tube_passes): c for c in snap.passes}
+            check_eq("merge: 组合覆盖内置行", combos[(1, 1)].allowed, 0)
+            check("merge: 组合新键追加", (2, 4) in combos, str(sorted(combos)))
+
+            only_user = standards.load(user)
+            check_eq("merge: 显式目录不掺内置表", only_user.state, "missing")
+            check_eq("merge: 显式目录只有自己的行", len(only_user.rows), 0)
+        finally:
+            standards.BUILTIN_DIR = old_builtin
+            standards.resolve_active_dir = old_resolve
+            standards.reload()
+
+
 def test_hx_l2_geometry() -> None:
     """⑥ 几何:当量直径、折流板、帮系数、压降与接管圆整。"""
     from app.design import hydraulics
@@ -479,7 +566,7 @@ def test_hx_l2_geometry() -> None:
     check_close("λ 复用 hydraulics", t1["friction_factor"], lam, 1e-5)
 
     # 接管:Qv=36 m³/h、1.5 m/s → d=92.1 mm → 取 Φ108×4(内径 100)。
-    # 用合成钢管表走圆整分支:标准表原文不随仓库分发,干净克隆上 OD_TO_WALLS 是空的,
+    # 用合成钢管表走圆整分支:不依赖 datasets/ 的内置壁厚序列,断言不会随表更新漂移。
     # 只调 nozzle_size() 只会拿到 None,这段分支在 CI 里等于没测。
     nz = geometry.round_nozzle(92.1, SYNTH_TABLES["od_to_walls"])
     check("接管圆整出标准外径", nz and nz["dn_mm"] == 108.0, str(nz))

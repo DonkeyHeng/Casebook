@@ -10,7 +10,8 @@
 数据来源:
 - GET/POST /api/pipe-standards  (GB/T 17395 表 1、表 4 + GB/T 20801.1 表 B.1)
 - GET/POST /api/hx-standards    (GB/T 28712.2 表 5/表 7 + 壳程/管程组合)
-导入的文件只写在本机,数值受著作权保护,不随项目分发。
+常用数值已随仓库内置(datasets/),这里默认显示"内置";导入只写本机,
+同名条目覆盖内置表,不影响其他条目。
 
 读写 state:无(标准表是本机全局配置,与当前工况无关)。
 */
@@ -173,6 +174,10 @@ async function loadStatus(family, { quiet = false } = {}) {
   }
 }
 
+function hasBuiltin(files) {
+  return (files || []).some((f) => f.source === "builtin");
+}
+
 function renderStatus(family) {
   const el = document.querySelector(`.std-family[data-family="${family}"] [data-std-status]`);
   const badgeEl = document.querySelector(`.std-family[data-family="${family}"] [data-std-badge]`);
@@ -190,7 +195,7 @@ function renderStatus(family) {
       data.loaded_rows ? ` · 生效 ${data.loaded_rows} 条` : ""}`;
   } else {
     el.textContent = ok
-      ? `${files.length} 张表均已录入;再次导入将覆盖为新版本`
+      ? `${files.length} 张表可用${hasBuiltin(files) ? "(含内置)" : ""};再次导入只覆盖同名条目`
       : `已录 ${has} / ${files.length} 张;补齐缺失 CSV 后即可使用`;
   }
   el.classList.toggle("ok", ok);
@@ -207,7 +212,8 @@ function renderFiles(family) {
   const files = data.files || [];
   box.innerHTML = files.map((f) => {
     const got = STD_PICKED[family][f.name];
-    const badge = f.exists ? '<span class="badge ok">已录</span>'
+    const badge = f.exists
+      ? `<span class="badge ok">${f.source === "builtin" ? "内置" : "已录"}</span>`
       : '<span class="badge err">未录</span>';
     let rowState;
     if (got && got.error) {
@@ -216,7 +222,8 @@ function renderFiles(family) {
       const warn = got.warn ? ` <span class="pipe-std-warn">${esc(got.warn)}</span>` : "";
       rowState = `<span class="pipe-std-good">已选中 ${esc(got.fileName)} · ${got.rows} 条</span>${warn}`;
     } else if (f.exists) {
-      rowState = `本机已有 ${f.rows} 条${f.mtime ? ` · ${esc(f.mtime)}` : ""}`;
+      const from = f.source === "builtin" ? "内置" : "本机";
+      rowState = `${from} ${f.rows} 条${f.mtime ? ` · ${esc(f.mtime)}` : ""}`;
     } else {
       rowState = "本机无此文件";
     }

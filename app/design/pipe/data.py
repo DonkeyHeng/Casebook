@@ -7,7 +7,7 @@
 | `WALL_TOLERANCE_T8` / `WALL_TOLERANCE_T9` / `negative_deviation()` | GB/T 17395-2024 表 8 / 表 9(PDF 第 49 页) | ✅ 300 dpi 渲染逐格录入,已一次人工核对 |
 | `Y_VALUE` / `Y_MAX_TEMP_FERRITIC_C` / `Y_MAX_TEMP_AUSTENITIC_C` | GB/T 20801.1-2025 表 27 | ✅ 条文已确认(铁素体 ≤482 ℃、奥氏体 ≤566 ℃ 取 0.4) |
 | `PN_CODES` / `MATERIAL_CODES` / `INSULATION_CODES` | HG/T 20519.6 | ✅ 见 `docs/pipe-class-codes.md` |
-| T1 DN→公称外径、T2 外径×标准壁厚、T3 许用应力 | GB/T 17395 表 1/表 4、GB/T 20801.1 表 B.1 | ✅ 已接入导入流程;原始 CSV 不入库,由用户在「管道」页导入(见 §4) |
+| T1 DN→公称外径、T2 外径×标准壁厚、T3 许用应力 | GB/T 17395 表 1/表 4、GB/T 20801.1 表 B.1 | ✅ 已接入导入流程;精简数值表内置在 `datasets/pipe/`,用户可在「管道」页导入覆盖(见 §4) |
 
 页码与分页结构见 `docs/pipe-standards-index.md`。
 """
@@ -651,20 +651,28 @@ def minimum_wall(dn: int | None) -> float | None:
 
 
 # --------------------------------------------------------------------------
-# 4. 从 data/ 加载标准表(不放进公开仓库)
+# 4. 标准表加载:内置默认 + 外部覆盖
 # --------------------------------------------------------------------------
 #
-# 为什么不在代码里写死:
-#   * 这些数值来自国标表格,按项目约定"标准原文不入库,只把规则摘要写进 docs";
-#   * 录入是外部完成的,数据在 data/preview/std/docx/*.csv(已被 .gitignore 覆盖),
-#     这里只负责读进来,读不到就保持为空 —— 页面会显示"未录入",绝不拿 0 去算。
+# 两级来源:
+#   ① 内置库 `datasets/pipe/`:随仓库与安装包分发,只含二次提取的数值,开箱即用;
+#   ② 用户目录 `data/preview/std/docx`(或 `data/preview/std/versions/<时间戳>`):
+#      页面「标准表 › 导入」写这里,用来覆盖同名条目或追加冷门牌号/企业标准。
 #
-# 数据来源与核对(2026-11-07):
+# 合并口径:先读内置、后读用户;`t1/t4` 按 (D_mm, S_mm)、`t3` 按 (标准, 牌号)
+# 判重,后读到的行覆盖先读到的行,新键追加。读不到就保持为空 —— 页面显示
+# "未录入",绝不拿 0 去算。显式传目录(导入试加载、自测)时只读那一个目录,
+# 不掺内置表,免得合成表用例被真实数据污染。
+#
+# 数据来源与核对(2026-11-07,2026-12-03 入库):
 #   * 表 1 / 表 4:GB/T 17395-2024,由外部视觉录入(D≤630、S≤25);
 #   * 表 B.1:GB/T 20801.1-2025,同上;原件温度首列是 40 ℃(没有 20 ℃ 列),
 #     所以低于 40 ℃ 的取值按 allowable_stress() 的"取最低温度列"处理;
 #   * 表 1 的 kg/m 已用 m = 0.02466·S·(D−S) 反算校验:2795 格里 2784 格误差 <0.5%,
 #     11 格可疑且集中在 D≤18 与 D406 的 S24/25(本项目选型范围之外),不影响使用。
+
+#: 内置精简参数表(只含数值,不含标准原文);打包时 `tools/build_exe.py` 会一起收进只读资源根。
+BUILTIN_DIR = paths.resource_root() / "datasets" / "pipe"
 
 _CURATED_DIR = paths.data_dir("preview", "std", "docx")
 
@@ -729,6 +737,45 @@ def _refresh_active_dir() -> None:
     _CURATED_DIR = _resolve_active_dir()
 
 
+def _same_path(a: Path | str, b: Path | str) -> bool:
+    """两个路径是否指向同一处(Windows 大小写不敏感)。"""
+    return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+
+def source_dirs(dir_: Path | str | list | tuple | None = None) -> list[Path]:
+    """要读的标准表目录,按加载顺序排:内置在前、用户在后。
+
+    显式传一个目录(导入试加载、自测)时只返回它 —— 调用方要的是"这张表本身",
+    不能把内置表混进去,否则合成表用例会被真实数据兜住、掩盖错误。
+    """
+    if dir_ is not None:
+        if isinstance(dir_, (list, tuple)):
+            return [Path(d) for d in dir_]
+        return [Path(dir_)]
+    dirs: list[Path] = []
+    if BUILTIN_DIR.is_dir():
+        dirs.append(BUILTIN_DIR)
+    active = _resolve_active_dir()
+    if active.is_dir() and not any(_same_path(active, d) for d in dirs):
+        dirs.append(active)
+    return dirs
+
+
+def _label_of(base: Path) -> str:
+    """目录 → 页面/日志里看得懂的名字。"""
+    if _same_path(base, BUILTIN_DIR):
+        return "datasets/pipe(内置)"
+    try:
+        return base.relative_to(paths.app_root()).as_posix()
+    except ValueError:
+        return str(base)
+
+
+def _sources_label(dirs: list[Path] | tuple[Path, ...]) -> str:
+    labels = list(dict.fromkeys(_label_of(d) for d in dirs))
+    return " + ".join(labels) if labels else "(无)"
+
+
 def _fill_staging(staging: Path, base: Path, accepted: dict[str, str]) -> None:
     """拼出"导入后长什么样":给了新内容的用新的,没给的从当前版本复制。"""
     for spec in STD_FILES:
@@ -774,16 +821,17 @@ MECHANICAL_PROPS: dict[str, dict[str, float]] = {}
 
 
 # --------------------------------------------------------------------------
-# 4.1 表没录时,告诉使用者「要做什么」(页面与导出都直接显示这段)
+# 4.1 表没读到时,告诉使用者「要做什么」(页面与导出都直接显示这段)
 # --------------------------------------------------------------------------
 #
-# 为什么仓库里不带这些数据:数值来自 GB/T 国家标准原文,受著作权保护,
-# 不能随开源项目分发(Release 里也不放),所以仓库里是空目录 + 这份说明。
-# 使用者需要自己从合法渠道取得标准,再整理成 CSV 放进 data/preview/std/docx/。
+# 正常情况下 `datasets/pipe/` 已经带了常用表,这一段只在安装包缺文件、目录被清空、
+# 或显式指定了一个空目录时出现。它同时是"想补冷门牌号"的人的操作指引:
+# 把同结构的 CSV 放进 data/preview/std/docx/,或从页面导入,与内置表合并生效。
 
 SETUP_GUIDE: dict = {
-    "why": "这些数值来自 GB/T 国家标准原文,受著作权保护,不能随本项目分发,"
-    "所以仓库和安装包里都不带。请从合法渠道取得标准后自行整理一份。",
+    "why": "项目已内置常用参数表(datasets/pipe/),正常安装不需要导入。"
+    "现在没读到内置表:可能是安装包不完整或目录被清空。"
+    "需要补充冷门牌号 / 企业标准时,可按下面步骤整理一份放进用户目录,与内置表合并生效。",
     "dir": "data/preview/std/docx",
     "doc": "docs/pipe-standards-index.md",
     "prompt": "docs/pipe-standards-extract-prompt.md",
@@ -800,7 +848,9 @@ SETUP_GUIDE: dict = {
         },
     ],
     "steps": [
-        "取得上面两份标准(正版纸质/电子,或单位订阅的标准库),找到对应表。",
+        "先确认内置表确实缺失(datasets/pipe/ 下应有 3 个 CSV);只是补录冷门数据时,"
+        "直接从第 3 步开始即可 —— 导入只会覆盖同名条目,不会清掉内置表。",
+        "需要整表重建时,取得上面两份标准(正版纸质/电子,或单位订阅的标准库),找到对应表。",
         "按下面的文件清单整理成 3 个 CSV(UTF-8、第一行表头);每张表在哪一页、"
         "分页怎么拼,见 docs/pipe-standards-index.md。",
         "整理时可以整段复制 docs/pipe-standards-extract-prompt.md 里的提示词给一个能看图的 AI,"
@@ -823,7 +873,7 @@ SETUP_GUIDE: dict = {
         {
             "name": "t3-20801-tableB1.csv",
             "from": "GB/T 20801.1-2025 表 B.1",
-            "columns": "标准, 牌号, 许用应力_20 … 400(每个温度一列)",
+            "columns": "标准, 牌号, 许用应力_40 … 许用应力_900(每个温度一列)",
         },
     ],
 }
@@ -885,25 +935,26 @@ def _parse_size(raw: str | None) -> float | None:
 
 
 def _load_od_to_walls(
-    dir_: Path | None = None,
+    dir_: Path | str | list | tuple | None = None,
 ) -> tuple[dict[float, tuple[float, ...]], dict[float, tuple[float, ...]]]:
     """表 1(碳钢/普通钢管)与表 4(不锈钢管)→ {外径: 标准壁厚序列}。
 
-    `dir_` 只在导入时用到(先往临时目录里试加载);平时读 `data/preview/std/docx`。
+    默认按「内置 → 用户」两级读,同一 (外径, 壁厚) 自动去重;`dir_` 给单个目录时
+    只读那一个(导入试加载用),给目录列表时按顺序合并。
     """
-    base = Path(dir_) if dir_ else _CURATED_DIR
     carbon: dict[float, list[float]] = {}
-    for row in _read_csv(base / "t1-17395-table1.csv"):
-        d = _parse_size(row.get("D_mm"))
-        s = _parse_size(row.get("S_mm"))
-        if d and s:
-            carbon.setdefault(d, []).append(s)
     sst: dict[float, list[float]] = {}
-    for row in _read_csv(base / "t4-17395-table4.csv"):
-        d = _parse_size(row.get("D_mm"))
-        s = _parse_size(row.get("S_mm"))
-        if d and s:
-            sst.setdefault(d, []).append(s)
+    for base in source_dirs(dir_):
+        for row in _read_csv(base / "t1-17395-table1.csv"):
+            d = _parse_size(row.get("D_mm"))
+            s = _parse_size(row.get("S_mm"))
+            if d and s:
+                carbon.setdefault(d, []).append(s)
+        for row in _read_csv(base / "t4-17395-table4.csv"):
+            d = _parse_size(row.get("D_mm"))
+            s = _parse_size(row.get("S_mm"))
+            if d and s:
+                sst.setdefault(d, []).append(s)
     return (
         {d: tuple(sorted(set(v))) for d, v in carbon.items()},
         {d: tuple(sorted(set(v))) for d, v in sst.items()},
@@ -1102,11 +1153,36 @@ GRADE_CATEGORY: dict[str, str] = {}
 CAST_IRON_CATEGORY = "—"
 
 
-def _load_stress(dir_: Path | None = None) -> dict[str, dict[float, float]]:
-    """表 B.1 → {本项目牌号: {温度: 许用应力 MPa}};同时刷新力学性能表。"""
+def _merge_rows(
+    dirs: list[Path] | tuple[Path, ...], name: str, key_fields: tuple[str, ...]
+) -> list[dict]:
+    """按主键合并多个目录里的同一张表:后读到的行覆盖先读到的行,新键追加。
+
+    没有主键值的行(表头错位、整行空)按出现顺序全部保留 —— 交给下游校验去挡,
+    这里不替它猜归属。
+    """
+    merged: dict[tuple, dict] = {}
+    extra: list[dict] = []
+    for base in dirs:
+        for row in _read_csv(base / name):
+            key = tuple(str(row.get(field) or "").strip() for field in key_fields)
+            if any(key):
+                merged[key] = row
+            else:
+                extra.append(row)
+    return list(merged.values()) + extra
+
+
+def _load_stress(
+    dir_: Path | str | list | tuple | None = None,
+) -> dict[str, dict[float, float]]:
+    """表 B.1 → {本项目牌号: {温度: 许用应力 MPa}};同时刷新力学性能表。
+
+    默认「内置 → 用户」两级,按 `(标准, 牌号)` 判重:用户补录的同名行覆盖内置行,
+    其余行追加。显式传单个目录时只读那一个。
+    """
     global STRESS_ROWS, MECHANICAL_PROPS
-    base = Path(dir_) if dir_ else _CURATED_DIR
-    rows = _read_csv(base / "t3-20801-tableB1.csv")
+    rows = _merge_rows(source_dirs(dir_), "t3-20801-tableB1.csv", ("标准", "牌号"))
     STRESS_ROWS = rows
     MECHANICAL_PROPS = _mech_from_rows(rows)
     _refresh_grade_category(rows)
@@ -1181,7 +1257,7 @@ OD_TO_WALLS, OD_TO_WALLS_SST = _load_od_to_walls()
 ALLOWABLE_STRESS: dict[str, dict[float, float]] = _load_stress()
 
 _CURRENT_SNAPSHOT = StandardsSnapshot(
-    OD_TO_WALLS, OD_TO_WALLS_SST, ALLOWABLE_STRESS, str(_CURATED_DIR), MECHANICAL_PROPS
+    OD_TO_WALLS, OD_TO_WALLS_SST, ALLOWABLE_STRESS, _sources_label(source_dirs()), MECHANICAL_PROPS
 )
 
 
@@ -1255,18 +1331,21 @@ def std_file_spec(name: str) -> dict | None:
 
 
 def _dir_label(base: Path) -> str:
-    try:
-        return base.relative_to(_ROOT).as_posix()
-    except ValueError:
-        return str(base)
+    return _label_of(base)
 
 
 def standards_status(dir_: Path | None = None) -> dict:
-    """三个 CSV 现在有没有、多少行、什么时候放进来的(只看文件,不看加载结果)。"""
-    base = Path(dir_) if dir_ else _CURATED_DIR
+    """三个 CSV 现在有没有、多少行、什么时候放进来的(只看文件,不看加载结果)。
+
+    默认按「用户覆盖优先、内置兜底」找文件:`source` 标明这一行来自本机导入还是内置表。
+    """
+    bases = [_resolve_active_dir(), BUILTIN_DIR] if dir_ is None else [Path(dir_)]
     files = []
+    used: list[Path] = []
     for spec in STD_FILES:
-        path = base / spec["name"]
+        path = next(
+            (base / spec["name"] for base in bases if (base / spec["name"]).is_file()), None
+        )
         item = {
             "name": spec["name"],
             "label": spec["label"],
@@ -1276,19 +1355,23 @@ def standards_status(dir_: Path | None = None) -> dict:
             "rows": 0,
             "bytes": 0,
             "mtime": None,
+            "source": "none",
         }
-        if path.is_file():
+        if path is not None:
             st = path.stat()
+            used.append(path.parent)
             item.update(
                 {
                     "exists": True,
                     "rows": len(_read_csv(path)),
                     "bytes": st.st_size,
                     "mtime": time.strftime("%Y-%m-%d %H:%M", time.localtime(st.st_mtime)),
+                    "source": "builtin" if _same_path(path.parent, BUILTIN_DIR) else "user",
                 }
             )
         files.append(item)
-    return {"dir": _dir_label(base), "files": files}
+    where = _sources_label(used) if used else _sources_label(bases)
+    return {"dir": where, "files": files}
 
 
 # ---------------------------------------------------------------- 格式模板
@@ -1480,26 +1563,30 @@ def _validate_std_text(spec: dict, text) -> tuple[list[str], dict]:
     return _check_std_sizes(rows, spec["need"])
 
 
-def reload_standards(dir_: Path | None = None) -> dict:
-    """重新读三个 CSV,并**一次性**替换模块里的三张表 —— 导入后立即生效,不用重启。"""
-    base = Path(dir_) if dir_ else _CURATED_DIR
+def reload_standards(dir_: Path | str | list | tuple | None = None) -> dict:
+    """重新读三个 CSV,并**一次性**替换模块里的三张表 —— 导入后立即生效,不用重启。
+
+    默认读「内置 + 用户覆盖」两级;显式传目录时只读那一个(自测/试加载)。
+    """
+    bases = source_dirs(dir_)
     with _STANDARDS_LOCK:
         old = _CURRENT_SNAPSHOT
     try:
-        od, sst = _load_od_to_walls(base)
-        stress = _load_stress(base)
+        od, sst = _load_od_to_walls(bases)
+        stress = _load_stress(bases)
     except Exception:
         with _STANDARDS_LOCK:  # 读坏了保留旧的,别把页面打空
             _apply_snapshot(old)
         raise
-    snap = StandardsSnapshot(od, sst, stress, str(base), MECHANICAL_PROPS)
+    label = _sources_label(bases)
+    snap = StandardsSnapshot(od, sst, stress, label, MECHANICAL_PROPS)
     with _STANDARDS_LOCK:
         _apply_snapshot(snap)
     return {
         "od_to_walls": len(od),
         "od_to_walls_sst": len(sst),
         "stress_grades": sorted(stress),
-        "source": str(base),
+        "source": label,
     }
 
 

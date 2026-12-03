@@ -61,6 +61,24 @@ def test_probe_smoke() -> None:
         check(f"探针 {name} --help 有 usage", "usage" in run.stdout, run.stdout[:120])
 
 
+def test_standards_tools_help() -> None:
+    """标准表维护脚本:不装 openpyxl / Poppler 也能看帮助(依赖只在 main 里导入)。"""
+    import subprocess
+    import sys
+
+    for name in ("xlsx_to_csv", "pdf_page_strip"):
+        run = subprocess.run(
+            [sys.executable, "-m", f"tools.standards.{name}", "--help"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            cwd=REPO_ROOT,
+        )
+        check_eq(f"{name} --help 退出码", run.returncode, 0)
+        check(f"{name} --help 有 usage", "usage" in run.stdout, run.stdout[:120])
+
+
 def test_column_diag() -> None:
     """塔剖面诊断:低温越界时,标题里的级号与温度都要指向低温那一侧。"""
     from tools import column_diag

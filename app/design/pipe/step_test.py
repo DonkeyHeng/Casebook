@@ -103,7 +103,7 @@ def test_pressure(
     material_code : 材质类别代号;缺省按牌号现查(铸铁 A 禁气压)
     stress_table : 许用应力表;缺省取当前快照(与选型同一份)
     yield_table : 牌号 → 常温 ReL(MPa);缺省查表 B.1 的力学性能列。
-        仓库不带标准表原文,自测用合成表注入,不然干净克隆上屈服钳制永远跑不到。
+        自测会注入合成表,避免断言随 `datasets/` 的内置数值调整而漂移。
     """
     opts = options or {}
     stress = stress_table if stress_table is not None else pipe_data.tables_snapshot().stress

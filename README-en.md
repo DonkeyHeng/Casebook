@@ -14,7 +14,7 @@ With an active Aspen Plus simulation open, click **"Read Current Case"** to insp
 
 > **Disclaimer & Privacy Notice**
 > - **Sample Data**: The bundled sample database comes from sanitized personal coursework/competition models for demo purposes only—**never use it for actual engineering design**.
-> - **Software & Standards**: Unaffiliated with AspenTech. Bundles neither Aspen Plus nor copyrighted GB/T standard texts; bring your own licenses and standard tables.
+> - **Software & Standards**: Unaffiliated with AspenTech. Bundles no Aspen Plus; the built-in parameter tables contain only extracted numeric values—no standard text or copyrighted figures—and never replace the official standards (see [`DISCLAIMER.md`](DISCLAIMER.md)).
 > - **Local Privacy**: All cases, standard tables, and configs stay strictly under local `data/` and are **never uploaded**. The only outbound network action is a manual **"Check for Updates"** `HEAD` request to `github.com`.
 
 ---
@@ -50,7 +50,7 @@ python -m app.api   # Opens the app window automatically (default: http://127.0.
 1. **Run Simulation**: Open your `.apw` model in Aspen Plus and finish a run.
 2. **Read Case**: Click **"Read Current Case"** in the sidebar (~15–40 s for 100 streams).
 3. **Inspect & Export**: Browse streams, equipment, flowsheets, sizing tabs, or balance reports; export Excel, Word, or AI packs from the toolbar.
-   > *Tip: Before using Pipe or Heat-Exchanger sizing, import your self-supplied GB/T CSV tables via **"Standard Tables"** (see FAQ #3).*
+   > *Tip: the parameter tables needed by Pipe and Heat-Exchanger sizing are **bundled** under `datasets/`—no import required. To add exotic materials or company standards, import same-schema CSVs via **"Standard Tables"** (they override matching keys only).*
 
 ### 3. Offline Demo (No Aspen Plus Required)
 
@@ -94,7 +94,7 @@ Includes a sanitized real-world abnormal snapshot (121 streams, 77 blocks, 214 c
 - **Session**: Must run in an **interactive local desktop session** at the **same privilege level** as Aspen Plus.
 
 ### Known Boundaries
-- **Prerequisites**: Pipe sizing requires user-supplied **GB/T 17395-2024** & **GB/T 20801.1-2025** CSVs; Heat-Exchanger L2 requires **GB/T 28712.2** CSVs; pump $\text{NPSH}_a$ requires `PBUB` (or manual $p_v$); component mass flows in balance reports require reading all stream compositions.
+- **Prerequisites**: the standard parameter tables for Pipe sizing and Heat-Exchanger L2 are built in (compact numeric tables from GB/T 17395-2024, GB/T 20801.1-2025 and GB/T 28712.2-2023), so no user-supplied CSVs are required; pump $\text{NPSH}_a$ requires `PBUB` (or manual $p_v$); component mass flows in balance reports require reading all stream compositions.
 - **Piping**: Max **DN1000**; vacuum buckling is an **elastic pre-screen only** (not a formal drawing check; use GB/T 150.3 charts above 300 °C); line friction covers pump suction/discharge circuits only (**no plant-wide hydraulic balance**); GB 50235 pressure testing covers above-ground metallic piping only (**buried, cast-iron, and jacketed piping are not covered**).
 - **Pumps & Units**: Computes $\text{NPSH}_a$ only ($\text{NPSH}_r$ comes from vendor curves); verified under `MET` / `METCBAR` unit sets (`ENG` derived by definition, not yet live-tested).
 
@@ -115,9 +115,11 @@ Each stream requires 54 COM calls, so compositions load on demand (~264 ms first
 </details>
 
 <details>
-<summary><strong>3. Why does Pipe / Heat-Exchanger sizing say "Standard tables not loaded"?</strong></summary>
+<summary><strong>3. What do the built-in tables cover, and how do I extend them?</strong></summary>
 
-Copyrighted GB/T tables are not bundled. Prepare UTF-8 CSVs from your licensed standards and import them via **"Standard Tables"** (template CSVs and extraction prompts are built into the dialog; hot-reloads without restart). See [`docs/pipe-standards-index.md`](docs/pipe-standards-index.md) and [`docs/pipe-standards-extract-prompt.md`](docs/pipe-standards-extract-prompt.md).
+`datasets/` bundles compact numeric tables for GB/T 17395-2024 Tables 1 & 4, GB/T 20801.1-2025 Table B.1, and the GB/T 28712.2-2023 exchanger series; they load at startup, so **a fresh clone works with zero configuration**. See [`datasets/DATA_MANIFEST.md`](datasets/DATA_MANIFEST.md) for the file list.
+
+To add grades, exotic materials, or company standards, import same-schema CSVs via **"Standard Tables"** (templates and extraction prompts are built into the dialog). Imported files stay local under `data/preview/…` and override matching primary keys without wiping the built-ins. Page indexes and prompts: [`docs/pipe-standards-index.md`](docs/pipe-standards-index.md), [`docs/pipe-standards-extract-prompt.md`](docs/pipe-standards-extract-prompt.md).
 </details>
 
 <details>
@@ -161,6 +163,7 @@ Casebook/
 ├── tools/               # selftest, repair_cases, ui_sweep, check_public_safe, COM probes, packagers
 ├── docs/                # Technical docs & three calculation manuals
 ├── samples/             # Sanitized offline demo snapshot
+├── datasets/            # Built-in engineering parameter tables (numeric only) + provenance
 └── data/ / model/ / standards/  # [Local only, git-ignored] DB, models, and self-supplied standards
 ```
 
@@ -197,3 +200,11 @@ Issues and Pull Requests are welcome. Please read [`.github/CONTRIBUTING.md`](.g
 - **Contact**: QQ `2655972249` / WeChat `User_DonkeyHeng` (GitHub Issues preferred)
 - **License**: [Apache License 2.0](LICENSE)
 - **Acknowledgements**: The molar-flow self-check criterion (v1.7.1) was inspired by [kingsAir/cad-pfd-drafting](https://github.com/kingsAir/cad-pfd-drafting) (criterion only, no code copied). Thanks also to everyone sharing Aspen COM automation insights.
+
+---
+
+## Data & Engineering Disclaimer
+
+> The built-in parameter tables are public technical values compiled solely to run engineering calculation logic and for learning/exchange. They contain no standard text or copyrighted figures, cannot replace the currently valid official standards, and must not be used as the basis for actual engineering design, construction drawings, or safety verification. Always refer to the officially published, currently valid standards.
+
+See [`DISCLAIMER.md`](DISCLAIMER.md) and [`datasets/DATA_MANIFEST.md`](datasets/DATA_MANIFEST.md) for the full terms, data scope, and merge rules.

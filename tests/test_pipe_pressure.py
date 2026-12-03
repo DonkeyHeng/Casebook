@@ -15,8 +15,8 @@ STRESS = {
 }
 
 #: 只用于屈服校核的合成力学性能表(20# 取表 B.1 的 ReL = 245 MPa)。
-#: 标准表原文不随仓库分发,干净克隆上没有 B.1 —— 不注入的话 rel 恒 None,
-#: 钳制分支在 CI 上永远跑不到。铸铁(HT200)故意不录,和真实表一样按"未校核"走。
+#: 这里显式注入合成表,与 `datasets/` 的内置表解耦 —— 内置表数值调整时,
+#: 这套“钳制分支”断言不受影响。铸铁(HT200)故意不录,和真实表一样按“未校核”走。
 RELY = {"20#": 245.0}
 
 BASE = {
@@ -297,9 +297,8 @@ def test_pipe_test_pressure_http() -> None:
     db_copy = Path(tmp.name) / "case.db"
     shutil.copy(REPO_ROOT / "samples" / "case-23-error.db", db_copy)
 
-    # 标准表原文不随仓库分发,干净克隆上 /pipes 会按设计回 409(缺表)。
-    # 这里把 SYNTH_TABLES 拼成三份 CSV 临时装上,让接口链路本身在 CI 里也能跑到;
-    # 跑完在 finally 里 reload 回本机目录,不把合成表留在进程里。
+    # 这里显式装一套合成表,验证 /pipes 的接口链路本身;与 datasets/ 内置数值解耦,
+    # 跑完在 finally 里 reload 回默认来源,不把合成表留在进程里。
     installed = _install_synth_standards(pipe_data, Path(tmp.name) / "std")
     check("HTTP: 合成标准表可用", installed, "三份 CSV 没装上,/pipes 必然 409")
     handler_cls = type("PipePressureHandler", (srv.Handler,), {"db_path": str(db_copy)})
@@ -359,5 +358,5 @@ def test_pipe_test_pressure_http() -> None:
     finally:
         httpd.shutdown()
         httpd.server_close()
-        pipe_data.reload_standards()  # 退回本机目录(干净克隆上就是空表)
+        pipe_data.reload_standards()  # 退回默认来源(内置 + 本机覆盖)
         tmp.cleanup()

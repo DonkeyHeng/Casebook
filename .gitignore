@@ -64,6 +64,13 @@ standards/*
 !standards/README.md
 *.pdf
 
+# ---- 内置参数表(随仓库/安装包分发) ----
+# datasets/ 下是二次提取后的纯数值 CSV 与来源清单,应当入库;
+# 原始国标 PDF、扫描图与转录中间件仍由上面的 *.pdf / standards/* / data/preview/ 挡住。
+# 这里显式放行,防止以后新增 "*.csv" 之类的全局规则把内置表一起忽略掉。
+!datasets/**/*.csv
+!datasets/**/*.json
+
 # 第三方安装包 / 选型工具(不入库,如水泵选型安装包)
 *.exe
 

@@ -110,13 +110,13 @@
         <div id="homeProblems"></div>
       </section>
 
-      <!-- 标准表:管路 3 张 + 换热器 2 张,统一在首页导入。数据受著作权保护,
-           不随项目分发;管道页与换热详情不再各开一套导入,缺表时只提示到这里。 -->
+      <!-- 标准表:管路 3 张 + 换热器 2 张,统一在首页导入。仓库已内置精简数值表,
+           这里只负责查看状态与导入自定义覆盖;管道页与换热详情不再各开一套导入。 -->
       <section id="homeStdCard" class="card wide home-std-card">
         <header class="panel-head pump-modal-head">
           <div class="pump-modal-title">
             <h3>标准表</h3>
-            <span class="muted pump-modal-sub" id="homeStdHint">管路选型与换热器选型要查的国标表格,导入后才有数据</span>
+            <span class="muted pump-modal-sub" id="homeStdHint">管路与换热器选型用的国标参数表:已内置常用数据,可直接使用</span>
           </div>
           <div class="pump-modal-actions">
             <button id="homeStdOpen" class="btn" type="button" title="导入或更新管路 / 换热器标准表的 CSV">导入 / 更新</button>
@@ -594,7 +594,7 @@
 
   <!-- 标准表统一导入:管路 3 张 + 换热器 2 张。放在页面级而不是某个页签里,
        首页、管道页、换热详情都能打开同一个窗,不再各维护一套导入代码。
-       数据受著作权保护,不随项目分发;导入的文件只写在本机。 -->
+       内置表只含数值、不含原文;导入的自定义表只写在本机,同名条目覆盖内置表。 -->
   <div id="stdModal" class="pipe-modal hidden" role="dialog" aria-modal="true" aria-labelledby="stdTitle">
     <div class="pipe-modal-box pipe-std-box std-modal-box">
       <header class="panel-head">
@@ -602,8 +602,9 @@
         <button id="stdClose" class="close" title="关闭,不导入"><svg class="ico"><use href="#i-close"/></svg></button>
       </header>
       <p class="pipe-class-hint">
-        标准表为选型所查国标数据,受著作权保护,本工具<b>不附带</b>。取得标准后整理为 CSV 导入。<br>
-        文件<b>仅写入本机</b>,不上传、不外发;导入后立即生效,无需重启服务。
+        标准表已内置常用工程数值(不含标准原文),开箱即用;需要补充特种材料或企业标准时,
+        按模板整理成 CSV 导入即可,只覆盖同名条目。<br>
+        导入的文件<b>仅写入本机</b>,不上传、不外发;导入后立即生效,无需重启服务。
       </p>
 
       <section class="std-family" data-family="pipe">

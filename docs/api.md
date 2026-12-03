@@ -90,7 +90,8 @@ GET /api/cases/21/pipes?liquid=1.5&gas=15&two=8&pump_inlet=0.8&factor=1.1&floor=
 
 ## 标准表导入 `/api/pipe-standards`
 
-三张表的数值受著作权保护、不随项目分发,所以由使用者自己整理成 CSV 后从页面导入。
+常用数值已随仓库内置(`datasets/pipe/`,只含数值、不含原文),正常安装无需导入;这个接口
+用于用户补充冷门牌号 / 企业标准:导入只写本机 `data/preview/…`,按主键覆盖同名条目。
 文件名固定:`t1-17395-table1.csv`、`t4-17395-table4.csv`(`D_mm`、`S_mm`)、
 `t3-20801-tableB1.csv`(`标准`、`牌号`、`许用应力_<温度>…`)。
 

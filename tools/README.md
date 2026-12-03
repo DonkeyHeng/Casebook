@@ -32,6 +32,8 @@
 | `ui_sweep.py` | 界面回归自检:无头浏览器过 7 个页签(浅色 + 深色),截图并收集 JS 异常 / `console.error` / 失败请求;需服务已启动 + 本机 Chrome/Edge | ❌ | 写 `data/preview/ui-check/`(不入库) |
 | `make_icon.py` | 源图 → `.ico`(圆形抠底 + 6 个尺寸) | ❌ | 写 `assets/` |
 | `check_public_safe.py` | 提交 / 发布前自检:密钥、隐私、本机路径、内网、误入库;`--all` 连全历史一起查 | ❌ | 只打印 |
+| `standards/xlsx_to_csv.py` | 标准表转录 xlsx → 导入用 CSV(可选;不改数值,只整理列序与编码) | ❌ | 写 `--out` |
+| `standards/pdf_page_strip.py` | PDF 指定页裁条带 + 拼图,人工核对“哪一页是哪张表”(可选;需 Poppler) | ❌ | 写 `--out` |
 | `build_exe.py` | 用 PyInstaller 打包：默认单文件浏览器版，`--desktop --onedir` 出桌面壳目录版（需要 `pip install pyinstaller`） | ❌ | 写 `data/preview/{dist,build}` |
 | `make_release.py` | 打源码 zip 与 Windows 桌面 zip 两个发布包，打印大小与 SHA-256 | ❌ | 写 `data/preview/dist` |
 | `make_calc_manuals.py` | 三册《计算说明书》的入口：兼容旧调用，实际转调 md 渲染器。**正文改动请改 `docs/*.md`** | ❌ | 写 `docs/*.docx` |

@@ -32,8 +32,9 @@ def check(label: str, cond: bool, detail: str = "") -> None:
 def skip(label: str, reason: str = "") -> None:
     """记一条本机条件不具备、没跑的用例。
 
-    标准壁厚序列(T2)、许用应力表(T3)是 GB/T 原文数据,不随仓库分发。干净克隆上
-    缺表时,依赖它们的比较只能跳过 —— 必须留痕并计入跳过条数,不能悄悄当通过。
+    常见于显式用空目录 / 合成表验证“缺表降级”的分支:内置表已在 `datasets/`,
+    但那些用例要的是“这张表本身为空”的行为,不能拿内置数据兜底 —— 必须留痕并
+    计入跳过条数,不能悄悄当通过。
     """
     SKIPPED.append(label + (f" — {reason}" if reason else ""))
     print(f"  ~ 跳过:{label}" + (f"({reason})" if reason else ""))
