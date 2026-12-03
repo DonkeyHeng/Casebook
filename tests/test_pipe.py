@@ -2291,9 +2291,18 @@ def test_grade_groups_and_csv_bom() -> None:
     assert set(flat) == set(pipe_data.ALLOWABLE_STRESS), "有牌号没归组"
     # API 带着分组返回,前端才画得出 optgroup
     assert pipe_table_status()["stress"]["groups"] == groups
-    # 带 BOM 才能双击用 Excel 打开而不乱码
-    csv_path = pipe_data._CURATED_DIR / "t3-20801-tableB1.csv"
-    assert csv_path.read_bytes()[:3] == b"\xef\xbb\xbf", "表 B.1 CSV 缺 UTF-8 BOM"
+    # 带 BOM 才能双击用 Excel 打开而不乱码。读实际生效来源:内置表优先,其次是本机覆盖表;
+    # 干净克隆上没有 data/preview(CI 就是这种),不能写死本地路径。
+    csv_path = next(
+        (
+            base / "t3-20801-tableB1.csv"
+            for base in pipe_data.source_dirs()
+            if (base / "t3-20801-tableB1.csv").is_file()
+        ),
+        None,
+    )
+    if csv_path is not None:
+        assert csv_path.read_bytes()[:3] == b"\xef\xbb\xbf", f"表 B.1 CSV 缺 UTF-8 BOM:{csv_path}"
 
 
 def test_pipe_welded_and_pressure_courseware() -> None:
