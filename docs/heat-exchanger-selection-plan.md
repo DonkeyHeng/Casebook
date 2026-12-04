@@ -974,7 +974,7 @@ GB/T 28712.2 的**常用数值表**已二次提取为纯数值 CSV，随仓库�
 | P2-4 | ✅ 完成 | `rating.py`：五态、压降 / 面积阈值（0.98 / 1.30 / need>1.05）、假设清单 7 类、`select()` 排序与推荐；**含任意假设最高 reference** 由单测锁定 |
 | P2-5 | ✅ 完成 | `views/heat.js`：L2 面板（候选表、采用 / 清除、未导入标准表黄条、物性缺失提示、假设说明）；`GET /api/cases/{id}/heat/{block}` 详情。2026-11-24 起「复制提示词 / 下载模板 / 导入 CSV」三个入口移到首页「标准表」模块，L2 缺表时只留一个「去首页 › 标准表」按钮 |
 | P2-6 | ✅ 完成 | `export/heat.py` 拆为 `EDR工艺输入` / `EDR结构输入` / `结果与提示` + `说明`（16/16/13 列）；`export/hx_schedule.py` 无人工几何时回退 L2 推荐行并在备注标「L2 推荐」，表尾按 L2 判定计数 |
-| P2-7 | ✅ 完成 | `tests/test_hx_l2.py` 9 组 90+ 断言（物性换算 / 扫描 / 反推 / 表校验 / 状态与回滚 / 几何水力 / 五态 / 缺表降级 + 三页签 / 详情接口），已登记 `tests/_suite.py`；计算说明书加第 12 章；`selftest` 1544 条、`check_render` 197 条 |
+| P2-7 | ✅ 完成 | `tests/test_hx_l2.py` 9 组 90+ 断言（物性换算 / 扫描 / 反推 / 表校验 / 状态与回滚 / 几何水力 / 五态 / 缺表降级 + 三页签 / 详情接口），已登记 `tests/_suite.py`；计算说明书加第 12 章；`selftest` 1544 条、`check_render` 197 条（2026-11-23 完成时实测；当前值以 `tests/README.md` 为准） |
 
 > Phase 2 收尾：四道门禁（`ruff check` / `ruff format --check` / `tools.selftest` / `check_render`）全绿后提交；标准表数值仍不入库，仓库只发布模板与导入管道。
 
@@ -1005,7 +1005,7 @@ GB/T 28712.2 的**常用数值表**已二次提取为纯数值 CSV，随仓库�
 | Aspen 交叉 | HX-72~74 | `HX_DTLM` 与自算一致、`HX_UAVD` 与 `U_back` 一致、`HX_EX_*` 全 0 判 shortcut | 52.295 ℃ ±0.1；850 ±1%；`area_basis_hint=shortcut_design` |
 | 公用工程类型 | HX-75~77 | `ELECTRICITY` 拦截、`STEAM` 无温度转预设、`UTL_DUTY` 不参与计算 | 电加热 `UTILITY_NO_TEMP`；`UTL_DUTY=1` 被忽略 |
 - 目标：Phase 1 ≥45 条断言、Phase 2 再 ≥35 条断言（每个用例可含多条断言）；保持原 1252 条全绿。
-- 现状（2026-11-23）：`tests/test_heat.py` 10 组；`tests/test_hx_l2.py` 9 组 90+ 断言，均已在 `tests/_suite.py` 登记；`selftest` 合计 1544 条。
+- 快照（2026-11-23）：`tests/test_heat.py` 10 组；`tests/test_hx_l2.py` 9 组 90+ 断言，均已在 `tests/_suite.py` 登记；`selftest` 合计 1544 条。当前总数以 `tests/README.md` 为准。
 - 回归要求：`python -m tools.selftest --db data/cases.db`、`node tools/check_render.mjs`、`ruff check`、`ruff format --check` 四道闸门全绿再提交。
 
 ---
