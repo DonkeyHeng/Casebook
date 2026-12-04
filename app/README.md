@@ -114,9 +114,9 @@ app/
 摩尔密度→质量密度、电机档位)放在与层无关的 `app/values.py`,两边都只依赖它。
 依赖方向是单向的:`aspen → values`、`design → values`、`store → design`、
 `export → design/store`、`api → 全部`。
-数据没录全时它会直接报 `TablesNotReady`,而不是拿 0 算出一张看起来正常的假表。
+数据没录全时它会直接报 `TablesNotReady`,而不是以 0 计算出一张看似正常的表。
 
-## 跑起来
+## 运行
 
 ```bash
 python -m app.api            # 起服务,浏览器开 http://127.0.0.1:8000

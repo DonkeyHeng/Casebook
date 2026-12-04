@@ -1,12 +1,12 @@
 # data/ — 本地数据
 
-**除本 README 外全部不入库**(见根目录 `.gitignore`)。换台机器跑,数据要重新读。
+**除本 README 外全部不入库**(见根目录 `.gitignore`)。换机器后数据需重新读取。
 
 第一次运行后,这个目录会自动生成:
 
 | 文件 / 目录 | 是什么 | 能删吗 |
 | --- | --- | --- |
-| `cases.db` | SQLite 工况库。主表 `cases` / `streams` / `stream_components` / `components` / `component_cas` / `blocks` / `column_stages` / `connections`；另有 `pipe_run`（两侧管段 L / Σζ / 人工 DN，带版本号）、`pipe_setting`（管道页参数）、`pump_selection`（选型台账）、`pump_design`（旧版兼容） | ❌ 删了历史工况全没 |
+| `cases.db` | SQLite 工况库。主表 `cases` / `streams` / `stream_components` / `components` / `component_cas` / `blocks` / `column_stages` / `connections`；另有 `pipe_run`（两侧管段 L / Σζ / 人工 DN，带版本号）、`pipe_setting`（管道页参数）、`pump_selection`（选型台账）、`pump_design`（旧版兼容） | ❌ 删了历史工况全部丢失 |
 | `config/` | 本机配置:`sections.json`(工段边界,含真实位号)与 `piping-classes.json`(管道等级表,导入后才有) | ⚠️ 删了要重新配置 |
 | `preview/std/docx/*.csv` | 老位置的三张标准表 CSV；没有版本指针时从这里读取（**丢了要重新录入**，见 `docs/pipe-standards-index.md`） | ❌ 建议备份 |
 | `preview/std/versions/<时间戳>/` + `preview/std/current.txt` | 新导入走版本化目录：每次导入一整套 CSV，`current.txt` 指向当前生效版本，避免新旧表混用 | ❌ 建议备份 |

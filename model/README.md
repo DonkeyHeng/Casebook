@@ -1,4 +1,4 @@
-# model/ — 放你的 Aspen 模型
+# model/ — 本地 Aspen 模型
 
 这个文件夹给 Aspen 模型及其运行文件用,让项目根目录保持干净。仓库里只有本 README,
 模型本身已写入 `.gitignore`,不会被提交。
@@ -38,4 +38,4 @@ Aspen Plus 会把**运行中间文件**写在 `.apw` 所在目录,文件名形�
 
 - 字段全名、单位与实测口径见 [`docs/aspen-field-map.md`](../docs/aspen-field-map.md) §13。
   两处最容易误判:`NPSH-AVAIL` 有值但不代表可用;`IN_PRES` 实测是**压升**,不是进口压力。
-- 要自己核对某个节点:`python tools/probe_pump.py --attach --save`(只读,不 Run / 不改模型)。
+- 核对单个节点:`python tools/probe_pump.py --attach --save`(只读,不 Run / 不改模型)。

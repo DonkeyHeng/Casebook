@@ -9,7 +9,7 @@ python -m tools.selftest                    # 不装 pytest 时的薄入口（�
 python -m tools.selftest --db samples/case-23-error.db  # 追加库一致性检查
 ```
 
-2026-11-22 实测：`pytest tests/ -q` 为 75 passed；`tools.selftest` 为 1245 条断言；`node tools/check_render.mjs` 为 197 条。
+2026-12-04 实测：`pytest tests/ -q` 170 passed；`tools.selftest` 1875 条断言；`node tools/check_render.mjs` 302 条。
 
 ## 文件
 

@@ -14,7 +14,7 @@
 位号改成 `R01…`(没有反查表),`USER`/`MACHINE`/`NODENAME`/`RUNID` 已清。
 数值是真实读数,只用于核对口径,**不能作为设计依据**。
 
-## 只能用自己(或有明确授权)的模型
+## 只采集自有或已授权的模型
 
 改名不等于脱敏。夹具里留下的是**真实读数**——温度、压力、流量、焓、热负荷、组分清单,
 这些数字本身就是工艺流程信息,能反推产能与操作窗口。所以:
@@ -63,14 +63,14 @@
 没有死数据";真机采集的那份不查这条 —— 白名单本来就保留了 reader 的候选路径
 (`HX_AREAP` / `FCOLD`)和整段 `STRM_UPP`,天然有大量未读节点。
 
-## 怎么采(真机)
+## 采集步骤(真机)
 
 在**真实桌面会话**里打开 Aspen、Run 过模型,然后:
 
 ```bash
 python tools\dump_fixture.py --case v15-typical --streams 8 --blocks 6 --aspen-version V15
 
-python -m tools.selftest                      # 910 条,必须全绿
+python -m tools.selftest                      # 必须全绿
 python -m tools.check_public_safe --all       # 脱敏门禁,必须 0 命中
 ```
 
