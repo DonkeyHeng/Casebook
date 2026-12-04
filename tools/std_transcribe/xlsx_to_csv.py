@@ -2,7 +2,7 @@
 
 典型用法:先用任何方式把一张标准表抄成 Excel(第一行表头),再:
 
-    python -m tools.standards.xlsx_to_csv 表B1转录.xlsx datasets/pipe/t3-20801-tableB1.csv
+    python -m tools.std_transcribe.xlsx_to_csv 表B1转录.xlsx datasets/pipe/t3-20801-tableB1.csv
 
 做三件事:
 1. 去掉空牌号行(表尾合计 / 空白行);

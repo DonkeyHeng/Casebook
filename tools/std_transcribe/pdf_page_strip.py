@@ -2,7 +2,7 @@
 
 不参与程序运行,只在人工转录标准表时用来快速定位页码:
 
-    python -m tools.standards.pdf_page_strip 标准.pdf out.png --pages 8-10 \
+    python -m tools.std_transcribe.pdf_page_strip 标准.pdf out.png --pages 8-10 \
         --x0 0.13 --x1 0.28 --y0 0.10 --y1 0.96 --dpi 200 --rotate 90 --per 6
 
 参数:

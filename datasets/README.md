@@ -48,7 +48,7 @@
 ## 维护
 
 - 改数值：直接改 CSV，保持表头与主键列不变。
-- 重新从原始标准转录：用 [`../tools/standards/`](../tools/standards/) 里的可选脚本，
+- 重新从原始标准转录：用 [`../tools/std_transcribe/`](../tools/std_transcribe/) 里的可选脚本，
   或在页面里下载 CSV 模板后照列名整理。
 - 改完跑 `python -m tools.selftest` 与 `python -m pytest tests/ -q`，再更新
   `data-manifest.md` 的行数。

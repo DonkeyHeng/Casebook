@@ -1,4 +1,4 @@
-# tools/standards/ — 标准表人工转录的可选工具
+# tools/std_transcribe/ — 标准表人工转录的可选工具
 
 主程序**不需要**这里的任何脚本:内置表已经在 `datasets/`，开箱即用。只有想自己重建
 某张表、或补录内置表没覆盖的冷门牌号时才用得上。
@@ -9,8 +9,8 @@
 | `pdf_page_strip.py` | 把 PDF 指定页裁成条带并拼图，人工核对“哪一页是哪张表” | `pdftoppm`（Poppler）+ `Pillow` |
 
 ```bash
-python -m tools.standards.xlsx_to_csv 表B1转录.xlsx datasets/pipe/t3-20801-tableB1.csv
-python -m tools.standards.pdf_page_strip 标准.pdf out.png --pages 8-10 --x0 0.13 --x1 0.28 --rotate 90
+python -m tools.std_transcribe.xlsx_to_csv 表B1转录.xlsx datasets/pipe/t3-20801-tableB1.csv
+python -m tools.std_transcribe.pdf_page_strip 标准.pdf out.png --pages 8-10 --x0 0.13 --x1 0.28 --rotate 90
 ```
 
 ## 边界

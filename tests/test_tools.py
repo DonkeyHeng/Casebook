@@ -68,7 +68,7 @@ def test_standards_tools_help() -> None:
 
     for name in ("xlsx_to_csv", "pdf_page_strip"):
         run = subprocess.run(
-            [sys.executable, "-m", f"tools.standards.{name}", "--help"],
+            [sys.executable, "-m", f"tools.std_transcribe.{name}", "--help"],
             check=False,
             capture_output=True,
             text=True,
