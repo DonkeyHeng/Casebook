@@ -8,7 +8,7 @@
 
 - 外径 × 壁厚系列、材料许用应力与常温力学性能、换热器标准系列几何参数；
 - 每条数据只保留计算需要的数值、表号与页码，不含前言、条文说明、附录文字、扫描页或矢量图；
-- 每个文件的依据标准、表号、行数与主键见 [`datasets/DATA_MANIFEST.md`](datasets/DATA_MANIFEST.md)，
+- 每个文件的依据标准、表号、行数与主键见 [`datasets/data-manifest.md`](datasets/data-manifest.md)，
   机器可读版本见 [`datasets/sources.json`](datasets/sources.json)。
 
 ## 2. 不包含什么

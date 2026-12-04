@@ -9,7 +9,7 @@
 ## 0. 先看这里:内置表已够用,什么时候才需要自己整理
 
 **已内置**:三个 CSV 的常用数值已经随仓库放在 `datasets/pipe/`,启动即加载,新用户不需要导入
-(只含二次提取的数值,不含标准原文)。清单与行数见 [`../datasets/DATA_MANIFEST.md`](../datasets/DATA_MANIFEST.md)。
+(只含二次提取的数值,不含标准原文)。清单与行数见 [`../datasets/data-manifest.md`](../datasets/data-manifest.md)。
 
 **什么时候才需要本文**:想补录内置表没覆盖的冷门牌号、特种材料或企业标准,或者想整表重建时。
 用户表放进 `data/preview/std/docx/`(或页面导入),按主键覆盖同名条目、追加新条目,不冲掉内置表。

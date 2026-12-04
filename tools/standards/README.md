@@ -17,6 +17,6 @@ python -m tools.standards.pdf_page_strip 标准.pdf out.png --pages 8-10 --x0 0.
 
 - 只做格式转换与页面裁切，**不改数值、不补缺值、不内置任何标准原文**。
 - 转完 / 改完内置表：跑 `python -m tools.selftest` 与 `python -m pytest tests/ -q`，
-  并把 `datasets/DATA_MANIFEST.md`、`datasets/sources.json` 的行数与哈希一起更新。
+  并把 `datasets/data-manifest.md`、`datasets/sources.json` 的行数与哈希一起更新。
 - 提交前跑 `python -m tools.check_public_safe --all`：不要把带本机路径、聊天记录路径的
   临时脚本一起提交。

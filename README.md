@@ -117,7 +117,7 @@ python -m app.api   # 启动后自动打开应用窗口（默认 http://127.0.0.
 <details>
 <summary><strong>3. 内置参数表覆盖哪些数据？怎么补充自定义标准？</strong></summary>
 
-仓库内置 GB/T 17395-2024 表 1 / 表 4（钢管尺寸系列）、GB/T 20801.1-2025 表 B.1（材料许用应力）与 GB/T 28712.2-2023 换热器标准系列的精简数值表，位置在 `datasets/`，启动即加载，**新用户无需任何导入**。清单与行数见 [`datasets/DATA_MANIFEST.md`](datasets/DATA_MANIFEST.md)。
+仓库内置 GB/T 17395-2024 表 1 / 表 4（钢管尺寸系列）、GB/T 20801.1-2025 表 B.1（材料许用应力）与 GB/T 28712.2-2023 换热器标准系列的精简数值表，位置在 `datasets/`，启动即加载，**新用户无需任何导入**。清单与行数见 [`datasets/data-manifest.md`](datasets/data-manifest.md)。
 
 需要补充冷门牌号、特种材料或企业标准时，在首页「标准表」导入同结构 CSV（支持下载模板与复制填写提示词），文件只写入本机 `data/preview/…`，并按主键覆盖同名条目、追加新条目，不会冲掉内置表。页码索引与提取提示词见 [`docs/pipe-standards-index.md`](docs/pipe-standards-index.md) 与 [`docs/pipe-standards-extract-prompt.md`](docs/pipe-standards-extract-prompt.md)。
 </details>
@@ -185,7 +185,7 @@ Casebook/
 
 **当前最新版本：[v1.11.0](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.11.0)**（完整历史变更与安装包见 [Releases](https://github.com/DonkeyHeng/Casebook/releases)）
 
-- **v1.11.0**：管路与换热器选型参数表改为**仓库内置、开箱即用**——GB/T 17395-2024 表 1/表 4、GB/T 20801.1-2025 表 B.1、GB/T 28712.2-2023 换热器系列的精简数值表放入 `datasets/`（只含数值，不含原文），启动按「内置 → 用户」两级加载，导入只覆盖同名主键、不冲掉内置行；新增 `DATA_MANIFEST.md`/`sources.json` 溯源与 `DISCLAIMER.md`。实测 `pytest` 170、`selftest` 1868、`check_render` 302 全过。
+- **v1.11.0**：管路与换热器选型参数表改为**仓库内置、开箱即用**——GB/T 17395-2024 表 1/表 4、GB/T 20801.1-2025 表 B.1、GB/T 28712.2-2023 换热器系列的精简数值表放入 `datasets/`（只含数值，不含原文），启动按「内置 → 用户」两级加载，导入只覆盖同名主键、不冲掉内置行；新增 `data-manifest.md`/`sources.json` 溯源与 `DISCLAIMER.md`。实测 `pytest` 170、`selftest` 1868、`check_render` 302 全过。
 
 - **v1.10.1**：换热器公用工程侧不再一律停在缺数据——读取 `UTILITY_TYPE` 与公用工程进出口焓，显热侧 cp 由实测焓差/温差反推、λ/μ/ρ 取内置饱和水表，等温蒸汽按 Nusselt 冷凝式估膜系数（结论封顶为参考）；设备耗量按 $|Q|/|\Delta h|$ 折算，不受管网总循环量影响。旧快照无焓差时保留原缺数据兜底。实测 `pytest` 167、`selftest` 1854、`check_render` 302 全过。
 - **v1.10.0**：换热器物性缺口收敛为 9 个统一码（block / warn / info）并打通 `unit_gaps` 落库，EDR 导出扩为四页签（新增 `EDR物性` 页）；管路新增 GB 50235-2010 §8.6 试压压力计算、薄壁屈服校核与 V18–V22 校验码。实测 `pytest` 166、`selftest` 1837、`check_render` 302 全过。
@@ -208,4 +208,4 @@ Casebook/
 
 > **数据与工程免责声明**：本项目内置的参数表仅为方便工程计算逻辑运行与学习交流而整理的公开客观技术数值，不包含任何国家标准原文文本或受版权保护的图表。内置数据不能替代现行有效的官方正版标准，任何实际工程设计、施工图绘制及安全校核，请务必以官方发布的现行有效正版标准为准。
 
-完整条款、数据范围与合并规则见 [`DISCLAIMER.md`](DISCLAIMER.md) 与 [`datasets/DATA_MANIFEST.md`](datasets/DATA_MANIFEST.md)。
+完整条款、数据范围与合并规则见 [`DISCLAIMER.md`](DISCLAIMER.md) 与 [`datasets/data-manifest.md`](datasets/data-manifest.md)。

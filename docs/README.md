@@ -4,7 +4,7 @@
 | --- | --- | --- |
 | `install.md` | **安装与试用说明**:装 Python 与依赖、启动、接自己的 Aspen、没有 Aspen 怎么先看界面、数据在哪、常见问题 | 第一次装、发给别人测试时 |
 | `install-text.txt` | 上一份的**纯文本版**(发布包根目录里改名为 `安装说明.txt`) | 打包发布、改安装步骤时 |
-| [`../datasets/DATA_MANIFEST.md`](../datasets/DATA_MANIFEST.md) | **内置参数表清单**:每个 CSV 的依据标准、表号、行数、主键与合并规则(另见 `sources.json`) | 核对内置数值来源、改表、或判断某条为什么被覆盖时 |
+| [`../datasets/data-manifest.md`](../datasets/data-manifest.md) | **内置参数表清单**:每个 CSV 的依据标准、表号、行数、主键与合并规则(另见 `sources.json`) | 核对内置数值来源、改表、或判断某条为什么被覆盖时 |
 | `aspen-field-map.md` | Aspen Plus COM 的**真实字段路径**(实测版本)。流股、组成、设备、收敛、塔剖面都在这里 | 排错、二次开发、要加新字段之前 |
 | `api.md` | 本地 HTTP 接口参考(读取 / 对比 / 导出 / 组成) | 排错、写集成时 |
 | `conventions.md` | 文件命名、目录归属、README 与提交信息规范;§5 另含**界面文案与代码注释**准则(术语口径、状态提示字数、注释只写 Why/标准号/边界) | **新建 / 改名文件之前**,以及写界面文案或加注释之前 |
@@ -35,4 +35,4 @@
 ## 约定
 
 - 结论里的数字必须**实测**,注明样本规模与工况号;没验证就写「未验证」,不估算当实测。
-- 标准原文放 `standards/`(不入库,需自备),**只有规则摘要进 docs**;二次提取的数值参数表进 `datasets/`(只含数值,依据见 `datasets/DATA_MANIFEST.md`)。
+- 标准原文放 `standards/`(不入库,需自备),**只有规则摘要进 docs**;二次提取的数值参数表进 `datasets/`(只含数值,依据见 `datasets/data-manifest.md`)。

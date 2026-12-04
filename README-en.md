@@ -117,7 +117,7 @@ Each stream requires 54 COM calls, so compositions load on demand (~264 ms first
 <details>
 <summary><strong>3. What do the built-in tables cover, and how do I extend them?</strong></summary>
 
-`datasets/` bundles compact numeric tables for GB/T 17395-2024 Tables 1 & 4, GB/T 20801.1-2025 Table B.1, and the GB/T 28712.2-2023 exchanger series; they load at startup, so **a fresh clone works with zero configuration**. See [`datasets/DATA_MANIFEST.md`](datasets/DATA_MANIFEST.md) for the file list.
+`datasets/` bundles compact numeric tables for GB/T 17395-2024 Tables 1 & 4, GB/T 20801.1-2025 Table B.1, and the GB/T 28712.2-2023 exchanger series; they load at startup, so **a fresh clone works with zero configuration**. See [`datasets/data-manifest.md`](datasets/data-manifest.md) for the file list.
 
 To add grades, exotic materials, or company standards, import same-schema CSVs via **"Standard Tables"** (templates and extraction prompts are built into the dialog). Imported files stay local under `data/preview/…` and override matching primary keys without wiping the built-ins. Page indexes and prompts: [`docs/pipe-standards-index.md`](docs/pipe-standards-index.md), [`docs/pipe-standards-extract-prompt.md`](docs/pipe-standards-extract-prompt.md).
 </details>
@@ -185,7 +185,7 @@ Casebook/
 
 **Latest: [v1.11.0](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.11.0)** (Full history and binaries on [Releases](https://github.com/DonkeyHeng/Casebook/releases))
 
-- **v1.11.0**: Pipe and heat-exchanger sizing tables are now **bundled and zero-config**—compact numeric extracts of GB/T 17395-2024 Tables 1 & 4, GB/T 20801.1-2025 Table B.1, and the GB/T 28712.2-2023 exchanger series live under `datasets/` (numbers only, no standard text). Loading is two-tier (built-in → user): imports override matching primary keys without wiping built-ins. Added `DATA_MANIFEST.md`/`sources.json` provenance and `DISCLAIMER.md`. Verified: `pytest` 170, `selftest` 1868, `check_render` 302.
+- **v1.11.0**: Pipe and heat-exchanger sizing tables are now **bundled and zero-config**—compact numeric extracts of GB/T 17395-2024 Tables 1 & 4, GB/T 20801.1-2025 Table B.1, and the GB/T 28712.2-2023 exchanger series live under `datasets/` (numbers only, no standard text). Loading is two-tier (built-in → user): imports override matching primary keys without wiping built-ins. Added `data-manifest.md`/`sources.json` provenance and `DISCLAIMER.md`. Verified: `pytest` 170, `selftest` 1868, `check_render` 302.
 
 - **v1.10.1**: Utility-side heat exchange no longer stops at missing data. The reader now keeps `UTILITY_TYPE` and utility inlet/outlet enthalpies; sensible-heat cp is back-calculated from the measured Δh/ΔT, λ/μ/ρ come from a built-in saturated-water table, and isothermal steam uses a Nusselt condensation film coefficient (result capped at reference). Utility duty flow is derived from $|Q|/|\Delta h|$ instead of the header circulation rate; older snapshots without enthalpy keep the previous fallback. Verified: `pytest` 167, `selftest` 1854, `check_render` 302.
 
@@ -209,4 +209,4 @@ Issues and Pull Requests are welcome. Please read [`.github/CONTRIBUTING.md`](.g
 
 > The built-in parameter tables are public technical values compiled solely to run engineering calculation logic and for learning/exchange. They contain no standard text or copyrighted figures, cannot replace the currently valid official standards, and must not be used as the basis for actual engineering design, construction drawings, or safety verification. Always refer to the officially published, currently valid standards.
 
-See [`DISCLAIMER.md`](DISCLAIMER.md) and [`datasets/DATA_MANIFEST.md`](datasets/DATA_MANIFEST.md) for the full terms, data scope, and merge rules.
+See [`DISCLAIMER.md`](DISCLAIMER.md) and [`datasets/data-manifest.md`](datasets/data-manifest.md) for the full terms, data scope, and merge rules.

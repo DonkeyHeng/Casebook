@@ -207,7 +207,7 @@ Windows 包(exe,示例库已经打进程序里):双击 `Casebook.exe` 打开界�
 换热器 L2 依赖 **GB/T 28712.2-2023** 的标准系列。仓库已经把常用的**精简数值表**放在
 `datasets/`(不含任何标准原文),启动即加载,新用户**不需要导入**。
 
-清单、行数与依据标准见 [`datasets/DATA_MANIFEST.md`](../datasets/DATA_MANIFEST.md)。
+清单、行数与依据标准见 [`datasets/data-manifest.md`](../datasets/data-manifest.md)。
 
 ### 7.1 想补充冷门牌号 / 特种材料 / 企业标准
 

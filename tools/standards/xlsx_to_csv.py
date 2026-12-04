@@ -10,7 +10,7 @@
 3. 以 UTF-8 **带 BOM** 写出,Excel 双击打开中文表头不乱码。
 
 只做格式转换,不改数值、不补缺值。转完请跑 `python -m tools.selftest` 与
-`python -m pytest tests/ -q`;内置表更新后同步改 `datasets/DATA_MANIFEST.md` 的行数。
+`python -m pytest tests/ -q`;内置表更新后同步改 `datasets/data-manifest.md` 的行数。
 """
 
 from __future__ import annotations
