@@ -10,6 +10,7 @@
 - **路径一律 ASCII**:目录名、文件名不用中文、空格、`+`、`#`、`&`。
   中文只出现在文件内容里(跨平台、打包、URL、命令行都省事)。
 - 目录名用小写 **kebab-case**:`app/`、`tools/`、`samples/`、`docs/`、`standards/`。
+  Python 包 / 模块目录例外,用 **snake_case**(`tools/std_transcribe/`)与导入名保持一致。
 - Python 模块与脚本用 **snake_case**:`fill_composition.py`、`read_job.py`。
 - 数据与样本文件用小写连字符:`case-23-error.db`、`GBT-17395-2024.pdf`。
 - 标准编号统一写成 `GBT-<号>-<年>.pdf`、`SH-T-<号>-<年>.pdf`、`HG-T-<号>-<年>.文本`。
@@ -21,7 +22,7 @@
 
 | 内容 | 位置 | 说明 |
 | --- | --- | --- |
-| 应用代码 | `app/<层>/` | 四层:aspen / store / api / web,见 [`app/README.md`](../app/README.md) |
+| 应用代码 | `app/<层>/` | 六层:aspen(只读 Aspen)、store(本地库)、api(HTTP 与路由)、design(计算与取数适配,纯计算不碰 Aspen)、export(数据 → .docx / .xlsx / zip)、web(前端页面);依赖单向,见 [`app/README.md`](../app/README.md) |
 | 调试 / 回算脚本 | `tools/` | 一次只有一个职责;不塞进 `app/` |
 | 文档 | `docs/` | kebab-case;新文档必须进 [`docs/README.md`](README.md) 索引 |
 | 公开样本 | `samples/` | 唯一允许入库的 `.db`,必须脱敏,见 [`samples/README.md`](../samples/README.md) |
