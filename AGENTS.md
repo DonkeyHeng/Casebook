@@ -7,15 +7,20 @@
 
 - 静态文件(HTML / JS / CSS)改完刷新即生效;**Python 改了必须重启服务**
   (`pythonw -m app.api --port 8000`,或双击 `start.cmd`)。
-- **提交前必须三道闸门全绿**(CI 跑的就是这三道,`.github/workflows/ci.yml`):
+- **提交前跑完五道闸门,一条不过就别提交**。`.github/workflows/ci.yml` 的强制检查项就是
+  下面五条,本地漏跑哪一条,CI 就在那一格红:
 
-  ```bash
-  ruff check . && ruff format --check .      # 静态检查与格式
-  python -m tools.selftest --db samples/case-23-error.db   # 自测(不需要 Aspen)
-  node tools/check_render.mjs                # 前端渲染回归
-  ```
+  | # | 闸门 | 命令 |
+  | --- | --- | --- |
+  | 1 | 静态检查 | `ruff check .` |
+  | 2 | 格式 | `ruff format --check .` |
+  | 3 | 自测(不需要 Aspen) | `python -m tools.selftest --db samples/case-23-error.db` |
+  | 4 | 用例 | `python -m pytest tests/ -q` |
+  | 5 | 前端渲染回归 | `node tools/check_render.mjs` |
 
   装了开发依赖的话:`py -m pip install -r requirements-dev.txt`。
+  公开或发版前另加两项自查(不算闸门,但不跑等于没查):`python -m tools.check_public_safe --all`,
+  以及第 4 节那条 `git grep` 扫他人数据。
 - 动了**判定 / 单位 / 焓平衡**口径,必须先跑回归自测,再回算历史工况:
 
   ```bash
@@ -33,6 +38,20 @@
   再跑 `python -m tools.selftest` 必须全绿。夹具能拦住"路径拼错 / 版本少一层"这类
   静默变空;格式与脱敏约定见 `tools/fixtures/README.md`。
 - `app/aspen/` 只读 Aspen,不调用 Run / Reinit / Save,不要引入写模型的代码路径。
+- **依赖方向是单向的**:`aspen → values`、`design → values`、`store → design`、
+  `export → design/store`、`api → 全部`。`app/values.py` 与 `app/component_names.py`
+  是与层无关的中性层,别让 `aspen` 反过来依赖 `design`。
+- 版本号唯一来源是 `app/version.py` 的 `__version__`,`tools/make_release.py` 从它取值;
+  发版只改这一处,再同步 git tag 与 README「版本演进」。
+- `ruff.toml` 里豁免的规则是有原因的(函数内 import、魔法值、函数长度与参数数、全局变量、
+  `contextlib.suppress`),别当"忘了修"又加回来。
+- 前端是原生 ES Module:相对路径按模块自身解析(`views/x.js` 里要写 `"../lib/core.js"`);
+  `tools/check_render.mjs` 把各模块去掉 import/export 后拼成一段跑,新增模块要同步加进它的清单。
+- 夹具的三条硬约束(真机踩出来的):`\Data\Streams` / `Blocks` 根目录**不能深挖**,
+  否则整棵子树会拖到进程被杀;采集白名单在 `dump_fixture.py` 的 `STREAM_OUTPUT_KEEP` /
+  `BLOCK_OUTPUT_KEEP` / `BLOCK_INPUT_KEEP`,reader 读新字段要同步扩;匿名化后根目录 kids
+  必须收敛到确实采到的节点,否则会读出一堆空记录。`meta.truncated` 为 true 的夹具是残缺的,
+  不要接进用例。
 
 ## 2. 数字纪律
 

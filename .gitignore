@@ -82,6 +82,9 @@ docs/_internal/
 *-shm
 *-journal
 
+# ---- 工作模式的项目记忆目录(个人工作笔记,不入库) ----
+.workbuddy/
+
 # ---- 本地配置 / 编辑器 / 系统噪声 ----
 .env
 .env.*

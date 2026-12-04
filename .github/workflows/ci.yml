@@ -1,6 +1,8 @@
 name: CI
 
-# 三道闸门:静态检查 / 自测(不接 Aspen) / 前端渲染回归。
+# 五道闸门(分三步执行,口径与 AGENTS.md 第 1 节一致):
+# 静态检查 ruff check / 格式 ruff format --check / 自测 selftest / 用例 pytest / 前端渲染回归。
+# 五条命令任一失败即红,本地提交前也要按同一套跑。
 # 自测与渲染回归都不需要 Aspen:节点树夹具回放(fake_session + fixtures)与
 # 内置样本库(samples/case-23-error.db)已覆盖整条读取链路。
 on:

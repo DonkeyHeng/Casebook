@@ -60,7 +60,15 @@
 - 不写「我 / 你 / 备忘」口吻;不写内部代号(`P0`、`实测`、`坑`)。
 - 数字必须来自实测,注明样本规模;没验证就写「未验证」。
 - 所有链接必须是仓库内真实存在的相对路径。
+- 事实第一,不用营销修辞(「革命性」「智能赋能」「完美解决」),用具体指标与约束说话。
+- 前置条件显性化:依赖外部文件、特定物性集或联网的功能,必须在功能描述或「工程口径与适用边界」里
+  写明前提(如管路选型需自备国标 CSV、`NPSH_a` 需模型配置 `pv` 物性集)。
+- 诚实披露边界:属工程筛查 / 估算参考的(真空屈曲初筛、建议电机档位、两相流保守流速),
+  写清与正式施工图校核的区别。
+- 只写工具如何判定、校验与导出,不给工艺建议,不暗示可替代工程师改模型。
 - 中文正文用全角标点;路径与命令用等宽;表格列宽对齐。
+- 改 `README.md` / `README-en.md` 之前,先过 2.4(双语镜像与术语)、2.5(口径同步范围)与
+  2.6(发布前清单)。
 
 ### 2.2 子目录 README
 
@@ -73,12 +81,63 @@
 - 不要重复根 README 的功能介绍,只写本目录的事
 
 例外:`.github/` 是 GitHub 元目录,放贡献指南与安全策略,不需要 README。
+GitHub 首页按 `.github/README.md` → `README.md` → `docs/README.md` 的顺序取文件,所以
+`.github/` 下**不能**放 `README.md`,否则首页显示的是目录说明而不是项目介绍。
+自查:`curl -s https://api.github.com/repos/DonkeyHeng/Casebook/readme | grep '"path"'`,
+返回 `"README.md"` 才算正常。
 
 ### 2.3 文档
 
 - 新文档放在 `docs/`,文件名 kebab-case(`api.md`、`conventions.md`)。
 - 每加一份文档,就要在 [`docs/README.md`](README.md) 的表里加一行:内容 +「什么时候读」。
 - 文档里的旧路径、旧哈希、旧数字,改了就同步,不许留过期引用。
+
+### 2.4 中英双语镜像与术语
+
+- `README-en.md` 与 `README.md` 必须 1:1 镜像:章节层级、表格列数、折叠块数量与顺序一致,
+  不允许中文版有某个功能而英文版缺失。
+- 顶部语言切换链接固定:`**简体中文** | [English](README-en.md)` 与
+  `[简体中文](README.md) | **English**`。
+- 命令行、文件路径(`data/cases.db`)、Aspen 节点名(`BLKSTAT`、`PBUB`、`HEAD_CAL`)
+  在英文版保持原文,不翻译。
+- 固定译法,避免同词异译:
+
+| 中文 | 英文 | 备注 |
+| --- | --- | --- |
+| 只读附着 | Read-only COM attachment | — |
+| 工况 / 快照 | Case / Case snapshot | — |
+| 流股 / 组分 | Stream / Component | — |
+| 塔板剖面 | Tray-by-tray column profile | — |
+| 焓平衡自检 | Enthalpy balance self-check | — |
+| 报错波及分析 | Error impact tracing / analysis | — |
+| 有效汽蚀余量($\text{NPSH}_a$) | Available $\text{NPSH}_a$ | 保留下标格式 |
+| 设计扬程 / 压升扬程 | Design head / Pressure-rise head | — |
+| 管路选型 / 管道等级号 | Pipe sizing / Piping class code | — |
+| 工艺最小壁厚下限 | Process minimum wall thickness floor | — |
+| 工段(界区) | Process section (battery limit) | — |
+| 物料与能量衡算报告 | Material & Energy Balance reports | — |
+| AI 分析数据包 | AI Analysis Pack | — |
+| 离线回归自测 | Offline regression self-tests | — |
+
+### 2.5 口径变更要同步的范围
+
+- 改判定条件、容差、默认流速、壁厚下限、校验码(如新增 `V15`)或导出表结构,必须同时改三处:
+  ① 核心功能详解对应条目 ② 工程口径与适用边界 ③ 相关 FAQ。
+- 代码里已解除的限制必须从上面两处删掉,不许留自相矛盾
+  (例:管径上限从 DN600 扩到 DN1000 后,旧限制不能再写)。
+- 新增命令行参数或 `tools/*.py` → 补「常用命令行工具速查」表;自测用例总数变化 →
+  同步速查表与贡献章节的数字,以 `python -m tools.selftest` 的实际输出为准。
+
+### 2.6 发布前清单
+
+- [ ] 版本一致:顶部徽章、Release 链接、「版本演进」首条 = `app/version.py` 的 `__version__`
+- [ ] 口径一致:阈值、公式、校验码与 `app/design/`、`app/aspen/` 及 `docs/` 对得上,无过时限制残留
+- [ ] 双语对齐:章节、表格、FAQ 数量与数值一一对应,切换链接方向正确
+- [ ] 链接有效:README 引用的相对路径在仓库中真实存在
+- [ ] 命令可跑:`python -m …` 入口经实跑验证
+- [ ] 安全通过:`python -m tools.check_public_safe --all` 退出码 0
+- [ ] 三条红线:无个人姓名、本机用户名、内网 IP、未脱敏模型名;涉国标与 Aspen 处写明
+      「仓库不含标准原文与软件本体」;新增联网功能如实写明请求目标、触发方式与携带字段
 
 ## 3. 提交信息
 
