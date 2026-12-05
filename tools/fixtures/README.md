@@ -1,5 +1,7 @@
 # tools/fixtures/ — COM 节点树夹具
 
+> **面向开发者**：本目录为源码/测试/维护脚本，普通软件使用者无需阅读或修改此处内容。
+
 给 `tools/selftest.py` 的 `test_reader_fixture*()` 回放用的**脱敏节点树**。
 它们让 `app/aspen/reader.py` 能在**不装 Aspen、不装 pywin32**的机器上被整链验证:
 从流股表一直查到焓平衡、单位缺口与组分字典。

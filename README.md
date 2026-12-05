@@ -145,11 +145,11 @@ python -m app.api   # 启动后自动打开应用窗口（默认 http://127.0.0.
 
 ---
 
-## 文档导航与开发者工具
+## 文档导航
 
-- **上手与总览**：[`docs/install.md`](docs/install.md)（安装排错） · [`docs/README.md`](docs/README.md)（文档总索引）
-- **计算说明书（应用内可直接导出 Word）**：`docs/casebook-pipe-calc-manual.docx`（管路） · `docs/casebook-pump-calc-manual.docx`（泵） · `docs/casebook-hx-calc-manual.docx`（换热器）
-- **规范与开发**：[`docs/pipe-selection-plan.md`](docs/pipe-selection-plan.md) · [`docs/pump-selection-plan.md`](docs/pump-selection-plan.md) · [`docs/balance-report.md`](docs/balance-report.md) · [`docs/api.md`](docs/api.md) · [`app/README.md`](app/README.md) · [`docs/conventions.md`](docs/conventions.md)
+**使用文档**：[`docs/install.md`](docs/install.md)（安装排错） · [`docs/balance-report.md`](docs/balance-report.md)（衡算报告） · 三册计算说明书（`docs/casebook-*-calc-manual.docx`，应用内可直接导出） · [`docs/README.md`](docs/README.md)（总索引第一张表）
+
+**开发文档**：[`docs/README.md`](docs/README.md)（总索引第二张表：架构、口径方案、接口与开发归档） · [`app/README.md`](app/README.md) · [`docs/conventions.md`](docs/conventions.md) · [`docs/api.md`](docs/api.md)
 
 <details>
 <summary><strong>展开查看项目目录结构与常用命令行工具</strong></summary>

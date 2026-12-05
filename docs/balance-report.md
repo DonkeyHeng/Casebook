@@ -1,5 +1,7 @@
 # 衡算报告(怎么用 · 数字怎么来的)
 
+> **面向使用者**：本文只讲报告怎么导出、数字怎么核对，不需要读代码；实现细节与维护约定见 [docs/README.md](README.md) 第二张表。
+
 > 方案与口径依据见 [`balance-report-plan.md`](balance-report-plan.md)。
 > 本文件只讲**怎么用**和**哪些数字不能当真**。
 
@@ -129,7 +131,7 @@ python -m tools.balance_report --case 40 --out D:/reports   # 换个落盘目录
 | --- | --- | --- |
 | 界区质量守恒 | `Σ进界 = Σ出界`,相对误差 ≤ 0.5% 判通过 | 边界流股靠人确认;自动草稿可能把跨段设备算进本段 |
 | 逐设备质量守恒 | `Σ进口 = Σ出口`,同容差 | 单进单出设备恒等、误差恒为 0,信息量在 Mixer / FSplit / 塔 / 换热器 |
-| 焓平衡 | 直接引库内已有结论(`blocks.balance_state`) | 不重算;塔比「首级冷凝器 + 末级再沸器」、反应器比 QCALC,带伴流的反应器靠过程股对识别 |
+| 焓平衡 | 直接引库内已有结论 | 不重算;塔比「首级冷凝器 + 末级再沸器」、反应器比 QCALC,带伴流的反应器靠过程股对识别 |
 | 能量汇总 | 正 duty + 塔再沸器 / 负 duty + 塔冷凝器 / 轴功率 | 反应器的 QCALC 是反应热,不计入总量,单独一行 |
 | 塔负荷 | 块字段 `COND_DUTY/REB_DUTY` 优先,缺失用逐级剖面首/末级 | 部分冷凝器的塔,首级可能不等于冷凝器总负荷 |
 
@@ -143,7 +145,9 @@ python -m tools.balance_report --case 40 --out D:/reports   # 换个落盘目录
 
 ---
 
-## 5. 自测
+## 开发者与维护说明
+
+### 自测
 
 ```bash
 python -m tools.selftest                        # 全离线,不需要 Aspen
@@ -154,3 +158,10 @@ python -m tools.selftest --db data/cases.db     # 再核库内结论与规则一
 `摩尔守恒 mole_balance`(只判无反应设备,用来发现质量守恒看不见的摩尔流量口径错)、
 `能量衡算 energy_report`、`衡算报告 report_export`。阳性夹具在
 `samples/case-23-error.db` 的副本上运行时删一条连接造出来,不新增二进制样本。
+
+### 依据与存储
+
+- 焓平衡结论取库内 `blocks.balance_state`(`ok` / `warn` / `bad` / `na`),报告不重算;
+  判定口径在 [`app/aspen/balance.py`](../app/aspen/balance.py)。
+- 工段配置存 `data/config/sections.json`:按工况 id 存 `in` / `out` / `label` / `device_sections`,
+  删除的工段记在 `deleted` 列表;结构校验在 `app/store/sections_config.py`。

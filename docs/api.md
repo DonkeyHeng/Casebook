@@ -1,5 +1,7 @@
 # HTTP 接口参考
 
+> **面向开发者**：本文记录实现细节、口径与维护约定，普通软件使用者无需阅读；使用说明见 [docs/README.md](README.md) 第一张表。
+
 工具是一个本地网页应用:Python 标准库 `http.server` 提供接口,前端是原生 HTML/JS。
 默认端口 `8000`,数据存在 `data/cases.db`(可用 `python -m app.api --port` 改端口)。
 

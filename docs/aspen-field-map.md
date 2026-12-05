@@ -1,5 +1,7 @@
 # Aspen Plus V15 真实字段地图(实测)
 
+> **面向开发者**：本文记录实现细节、口径与维护约定，普通软件使用者无需阅读；使用说明见 [docs/README.md](README.md) 第一张表。
+
 > 实测时间:2026-10-31 19:40–19:55 (Asia/Shanghai)
 > 环境:Aspen Plus **V15**(COM 版本号 `41.0`)/ Python 3.15.2 + pywin32
 > 模型:`model\ASPEN 全流程模拟.apw`(32 流股 / 19 模块,已收敛)

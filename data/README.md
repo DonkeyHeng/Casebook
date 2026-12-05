@@ -1,37 +1,71 @@
-# data/ — 本地数据
+# data/ — 本地数据（工况库、配置与缓存）
 
-**除本 README 外全部不入库**(见根目录 `.gitignore`)。换机器后数据需重新读取。
+> **面向使用者**：前半部分只讲怎么备份、怎么重置、哪些能删，不需要读代码；表结构与调试命令收在文末「开发者与维护说明」。
 
-第一次运行后,这个目录会自动生成:
+这个目录只在当前机器上存在：除本 README 外全部不入库（见根目录 `.gitignore`）。第一次运行后自动生成。
+换电脑、重装或升级之前，先看下面的备份清单；磁盘紧张时，按「可以放心删除」一节清理。
 
-| 文件 / 目录 | 是什么 | 能删吗 |
+## 需要备份的两样东西
+
+| 内容 | 是什么 | 丢失的后果 |
 | --- | --- | --- |
-| `cases.db` | SQLite 工况库。主表 `cases` / `streams` / `stream_components` / `components` / `component_cas` / `blocks` / `column_stages` / `connections`；另有 `pipe_run`（两侧管段 L / Σζ / 人工 DN，带版本号）、`pipe_setting`（管道页参数）、`pump_selection`（选型台账）、`pump_design`（旧版兼容） | ❌ 删了历史工况全部丢失 |
-| `config/` | 本机配置:`sections.json`(工段边界,含真实位号)与 `piping-classes.json`(管道等级表,导入后才有) | ⚠️ 删了要重新配置 |
-| `preview/std/docx/*.csv` | 老位置的三张标准表 CSV；没有版本指针时从这里读取（**丢了要重新录入**，见 `docs/pipe-standards-index.md`） | ❌ 建议备份 |
-| `preview/std/versions/<时间戳>/` + `preview/std/current.txt` | 新导入走版本化目录：每次导入一整套 CSV，`current.txt` 指向当前生效版本，避免新旧表混用 | ❌ 建议备份 |
-| `preview/` 其它内容 | 界面验证截图、标准 PDF 页图与解析文本、附录解析结果 | ✅ 可再生 |
-| `preview/build/` | PyInstaller 中间产物（`tools/build_exe.py` 生成） | ✅ 可删，下次打包重建 |
-| `preview/dist/` | 发布包：`Casebook-<版本>.zip`、`Casebook-windows-x64.zip`、`Casebook.exe`（`tools/make_release.py` 生成） | ✅ 可删，留最新一版即可，历史版本在 GitHub Releases |
-| `webview/` | 桌面壳的 WebView2 缓存（页面 / 着色器缓存、站点数据等本机生成物） | ✅ 可删，下次启动重建 |
-| `probe_topology.txt` | 拓扑 / 焓值探测报告(`tools/probe_topology.bat` 生成) | ✅ 可再生 |
-| `desktop.log` | 桌面壳启动 / 运行日志；窗口闪退时先看这里 | ✅ 可随时删 |
-| `exports/` | 桌面壳内导出的 Excel / Word / zip，导出后自动打开 | ✅ 可随时删 |
-| `window.json` | 窗口大小 / 位置记忆 | ✅ 下次自动重建 |
-| `server.log` / `stop.log` | 源码模式的运行日志 | ✅ 随时删 |
-| `server.pid` | 服务启动时写的进程号(`tools/stop.py` 用它停服务) | ✅ 停服务后即删 |
+| `cases.db` | 全部历史工况：流股、设备、塔板剖面、连接关系、管路与泵的选型记录 | 历史工况全部丢失，只能回 Aspen 重新读取 |
+| `config/` | 本机配置：`sections.json`（衡算报告确认过的工段边界，含真实位号）、`piping-classes.json`（管道页「等级表」保存的规则） | 回到默认：工段按设备名自动推草稿，管道等级表为空 |
 
-## 备份 / 重置
+- **备份**：先停止 Casebook（关闭桌面窗口，或停掉源码模式的服务），把 `cases.db` 与 `config/` 整个复制到别处即可。`cases.db` 是单文件库，没有额外的日志文件。
+- **重置**：停止 Casebook 后删掉 `cases.db`，下次点「读取当前工况」会自动建新库；删掉 `config/` 则回到默认配置。
+- **换机器**：把 `cases.db` 与 `config/` 复制到新机器的同名位置，历史工况仍可查看与导出；要接着读新工况，需在新机器上打开对应的 `.apw`。
 
-- **备份**:先停服务,直接复制 `cases.db` 即可(单文件库,没有额外日志文件)。
-- **重置**:停服务,删 `cases.db`;下次点「读取当前工况」会自动建库。
-- **腾空间**:`webview/`、`preview/build/`、`preview/dist/`、日志与 `exports/` 都可以直接删,
-  不影响 `cases.db` 与 `config/`;`preview/std/` 与 `preview/std/versions/` **不要删**(标准表要重新录入)。
-- **回算**(改了判定 / 单位 / 焓平衡之后):
-  `python -m tools.repair_cases --apply`,不需要回 Aspen 重读。
+## 导入过的标准表也要备份
+
+在首页「标准表」导入的 CSV 不在 `cases.db` 里，而是写在本目录的 `preview/` 下（管路 3 张、换热 2 张）。
+备份时把 `preview/std/`（管路）与 `preview/hx-std/`（换热）一并复制；丢了也不必重建数据 ——
+重新在首页「标准表」导入同一批 CSV 即可恢复，内置的常用数值始终可用。
+
+## 可以放心删除的缓存与临时文件
+
+下面这些都能自动重建，或者只是留档，清理磁盘、排查问题时可随时删除，不影响工况库与配置：
+
+| 文件 / 目录 | 是什么 |
+| --- | --- |
+| `exports/` | 桌面版里导出的 Excel / Word / zip，导出后会自动打开；删了重新导出即可 |
+| `webview/` | 桌面窗口的 WebView2 缓存（页面、着色器、站点数据等本机生成物） |
+| `desktop.log` | 桌面版启动 / 运行日志；窗口闪退时先看这里 |
+| `server.log` / `stop.log` | 源码模式的运行日志 |
+| `window.json` | 窗口大小与位置记忆，下次启动自动重建 |
+| `preview/` 下的截图与页图 | 界面验证截图、标准 PDF 页图与解析文本等中间产物（**不含** `preview/std/`、`preview/hx-std/`） |
 
 ## 和 `samples/` 的关系
 
-`samples/` 里有一份**脱敏后的公开样本**(异常工况,含全部流股组成),是唯一入库存档的 `.db`。
-想在不连 Aspen、不污染本地库的情况下看界面,把 `samples/case-23-error.db` 复制成
-`data/cases.db` 即可(先备份原库)。
+`samples/` 里有一份脱敏后的公开样本（异常工况，含全部流股组成），是全仓库唯一入库的 `.db`。
+想在不连 Aspen、也不污染本地库的情况下看界面：桌面版首页点 **「载入示例工况（无需 Aspen）」**，
+原库会先备份成 `cases.db.bak`。详见 [`samples/README.md`](../samples/README.md)。
+
+---
+
+## 开发者与维护说明
+
+### 目录清单（含打包与开发产物）
+
+| 路径 | 说明 |
+| --- | --- |
+| `cases.db` | SQLite 工况库。主表 `cases` / `streams` / `stream_components` / `components` / `component_cas` / `blocks` / `column_stages` / `connections`；另有 `pipe_run`（两侧管段 L / Σζ / 人工 DN，带版本号）、`pipe_setting`（管道页参数）、`pump_selection`（选型台账）、`pump_design`（旧版兼容） |
+| `config/` | `sections.json`（工段边界，含真实位号）与 `piping-classes.json`（管道等级表，导入后才有） |
+| `preview/std/docx/*.csv` | 老位置的三张管路标准表 CSV；没有版本指针时从这里读取（**丢了要重新录入**，见 [`docs/pipe-standards-index.md`](../docs/pipe-standards-index.md)） |
+| `preview/std/versions/<时间戳>/` + `preview/std/current.txt` | 新导入走版本化目录：每次导入一整套 CSV，`current.txt` 指向当前生效版本，避免新旧表混用 |
+| `preview/hx-std/docx/*.csv`、`preview/hx-std/versions/<时间戳>/` + `preview/hx-std/active.txt` | 换热器两张标准表，结构与管路一致，指针文件名为 `active.txt` |
+| `preview/` 其它内容 | 界面验证截图（`ui-check/`）、标准 PDF 页图与解析文本、附录解析结果 ✅ 可再生 |
+| `preview/build/` | PyInstaller 中间产物（`tools/build_exe.py` 生成） ✅ 可删，下次打包重建 |
+| `preview/dist/` | 发布包：`Casebook-<版本>.zip`、`Casebook-windows-x64.zip`、`Casebook.exe`（`tools/make_release.py` 生成） ✅ 可删，留最新一版即可，历史版本在 GitHub Releases |
+| `probe_topology.txt` | 拓扑 / 焓值探测报告（`tools/probe_topology.bat` 生成） ✅ 可再生 |
+| `server.pid` | 服务启动时写的进程号（`tools/stop.py`、`tools/server_state.py` 用它判断与停服务） ✅ 停服务后即删 |
+
+### 回算历史工况
+
+改了判定 / 单位 / 焓平衡口径之后，不需要回 Aspen 重读：
+
+```bash
+python -m tools.repair_cases --apply
+```
+
+跑之前先复制一份 `cases.db`（`--apply` 会直接写库）。

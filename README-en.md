@@ -145,11 +145,11 @@ Beyond pressure thickness, corrosion allowance, and mill tolerance, Casebook app
 
 ---
 
-## Documentation & Developer Tools
+## Documentation
 
-- **Getting Started**: [`docs/install.md`](docs/install.md) · [`docs/README.md`](docs/README.md) (Full Index)
-- **Calculation Manuals (exported directly from the UI)**: `docs/casebook-pipe-calc-manual.docx` · `docs/casebook-pump-calc-manual.docx` · `docs/casebook-hx-calc-manual.docx`
-- **Specs & Contributing**: [`docs/pipe-selection-plan.md`](docs/pipe-selection-plan.md) · [`docs/pump-selection-plan.md`](docs/pump-selection-plan.md) · [`docs/balance-report.md`](docs/balance-report.md) · [`docs/api.md`](docs/api.md) · [`app/README.md`](app/README.md) · [`docs/conventions.md`](docs/conventions.md)
+**For users**: [`docs/install.md`](docs/install.md) (setup & troubleshooting) · [`docs/balance-report.md`](docs/balance-report.md) (balance reports) · three calculation manuals (`docs/casebook-*-calc-manual.docx`, exportable from the UI) · [`docs/README.md`](docs/README.md) (first table of the index)
+
+**For developers**: [`docs/README.md`](docs/README.md) (second table: architecture, sizing plans, API, archives) · [`app/README.md`](app/README.md) · [`docs/conventions.md`](docs/conventions.md) · [`docs/api.md`](docs/api.md)
 
 <details>
 <summary><strong>Expand for Repository Structure & CLI Reference</strong></summary>
