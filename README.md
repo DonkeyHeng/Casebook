@@ -9,7 +9,7 @@
 **简体中文** | [English](README-en.md)
 
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
-[![Version: v1.11.0](https://img.shields.io/badge/version-v1.11.0-0F766E)](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.11.0)
+[![Version: v1.11.1](https://img.shields.io/badge/version-v1.11.1-0F766E)](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.11.1)
 [![安装说明](https://img.shields.io/badge/安装说明-docs%2Finstall.md-4D6BFE)](docs/install.md)
 
 > **免责与隐私声明**
@@ -183,7 +183,9 @@ Casebook/
 
 ## 近期版本演进
 
-**当前最新版本：[v1.11.0](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.11.0)**（完整历史变更与安装包见 [Releases](https://github.com/DonkeyHeng/Casebook/releases)）
+**当前最新版本：[v1.11.1](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.11.1)**（完整历史变更与安装包见 [Releases](https://github.com/DonkeyHeng/Casebook/releases)）
+
+- **v1.11.1**：换热 L2 几何初选的「判定」徽标支持悬停 / 聚焦查看判定依据——后端判定结果补充带等级、原因码与实值的 `reasons`（未通过原因 / 结论封顶 / 其它提示 / 缺失项分段），前端以气泡展示压降、面积裕度、F_T 等实值与允许值；旧缓存仅有 `notes` 时退回纯文本。实测 `pytest` 170、`selftest` 1878、`check_render` 315 全过。
 
 - **v1.11.0**：管路与换热器选型参数表改为**仓库内置、开箱即用**——GB/T 17395-2024 表 1/表 4、GB/T 20801.1-2025 表 B.1、GB/T 28712.2-2023 换热器系列的精简数值表放入 `datasets/`（只含数值，不含原文），启动按「内置 → 用户」两级加载，导入只覆盖同名主键、不冲掉内置行；新增 `data-manifest.md`/`sources.json` 溯源与 `DISCLAIMER.md`。实测 `pytest` 170、`selftest` 1868、`check_render` 302 全过。
 

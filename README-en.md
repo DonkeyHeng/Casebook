@@ -9,7 +9,7 @@ With an active Aspen Plus simulation open, click **"Read Current Case"** to insp
 [简体中文](README.md) | **English**
 
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
-[![Version: v1.11.0](https://img.shields.io/badge/version-v1.11.0-0F766E)](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.11.0)
+[![Version: v1.11.1](https://img.shields.io/badge/version-v1.11.1-0F766E)](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.11.1)
 [![Install Guide](https://img.shields.io/badge/Install%20Guide-docs%2Finstall.md-4D6BFE)](docs/install.md)
 
 > **Disclaimer & Privacy Notice**
@@ -183,7 +183,9 @@ Casebook/
 
 ## Recent Releases
 
-**Latest: [v1.11.0](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.11.0)** (Full history and binaries on [Releases](https://github.com/DonkeyHeng/Casebook/releases))
+**Latest: [v1.11.1](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.11.1)** (Full history and binaries on [Releases](https://github.com/DonkeyHeng/Casebook/releases))
+
+- **v1.11.1**: L2 heat-exchanger geometry verdict badges now reveal their rationale on hover / focus—the backend adds `reasons` with severity level, reason code and actual-vs-allowable values (grouped into failed checks, capped conclusions, hints and missing data), and the UI renders them in a tooltip; old caches with only `notes` fall back to plain text. Verified: `pytest` 170, `selftest` 1878, `check_render` 315.
 
 - **v1.11.0**: Pipe and heat-exchanger sizing tables are now **bundled and zero-config**—compact numeric extracts of GB/T 17395-2024 Tables 1 & 4, GB/T 20801.1-2025 Table B.1, and the GB/T 28712.2-2023 exchanger series live under `datasets/` (numbers only, no standard text). Loading is two-tier (built-in → user): imports override matching primary keys without wiping built-ins. Added `data-manifest.md`/`sources.json` provenance and `DISCLAIMER.md`. Verified: `pytest` 170, `selftest` 1868, `check_render` 302.
 
