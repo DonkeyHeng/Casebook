@@ -675,6 +675,44 @@ td.name { font-weight: 600; }
 .badge.err { color: var(--err); border-color: var(--err-line); background: var(--err-fill); }
 .badge.idle { color: var(--muted); border-color: var(--line); background: var(--surface-head); }
 
+/* 判定徽标:悬停 / 聚焦给出判定依据。气泡挂 body 上(见 lib/tip.js),
+   不受 .table-wrap 的 overflow 裁切;虚线下划线是"可悬停"的可见线索。 */
+.badge.has-tip { cursor: help; text-decoration: underline dotted; text-underline-offset: 2px; }
+
+.verdict-tip {
+  position: fixed;
+  z-index: 80;
+  max-width: 420px;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: var(--tip-bg);
+  color: var(--tip-text);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, .28);
+  pointer-events: none;
+}
+.verdict-tip[hidden] { display: none; }
+.verdict-tip .vt-head {
+  font-size: var(--fs-sm); font-weight: 600; color: var(--tip-accent);
+}
+.verdict-tip .vt-key {
+  display: block; margin-top: 1px; font-weight: 400; color: var(--tip-dim);
+  font-variant-numeric: tabular-nums;
+}
+.verdict-tip .vt-group {
+  margin-top: 8px; color: var(--tip-dim);
+}
+.verdict-tip .vt-item { margin-top: 4px; }
+.verdict-tip .vt-label { min-width: 0; }
+.verdict-tip .vt-val {
+  display: block; margin-top: 1px; font-variant-numeric: tabular-nums; color: var(--tip-text);
+}
+.verdict-tip .vt-item.is-bad .vt-label { color: var(--c-red-200); }
+.verdict-tip .vt-item.is-bad .vt-val { color: var(--c-red-200); }
+.verdict-tip .vt-item.is-cap .vt-label { color: var(--c-amber-200); }
+.verdict-tip .vt-item.is-ok { color: var(--tip-dim); }
+
 .msg { color: var(--muted); max-width: 520px; overflow: hidden; text-overflow: ellipsis; }
 
 .empty { padding: 40px; text-align: center; color: var(--muted); white-space: pre-wrap; line-height: 1.8; }

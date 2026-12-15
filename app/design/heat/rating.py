@@ -84,6 +84,26 @@ def _num(value) -> float | None:
     return float(value)
 
 
+def _reason(
+    notes: list[str],
+    reasons: list[dict],
+    code: str,
+    text: str,
+    level: str = "info",
+    detail: str = "",
+) -> None:
+    """记一条判定依据。
+
+    `notes` 是旧口径的纯文本(导出与测试仍在读);`reasons` 带码、等级与实值,
+    界面悬停据此分「未通过原因 / 结论封顶 / 其它提示」三段。同一句话只记一次,
+    避免管壳两侧都缺同一项时重复。
+    """
+    if any(item["text"] == text for item in reasons):
+        return
+    notes.append(text)
+    reasons.append({"code": code, "text": text, "level": level, "detail": detail})
+
+
 def assumptions_for(
     case: dict, side_props: dict | None = None, std_state: str = "ok", geom_source=None
 ) -> list[str]:
@@ -123,21 +143,26 @@ def judge(
     assumptions: list[str] | None = None,
     case_blocked: bool | None = None,
 ) -> dict:
-    """判一条候选。返回 {verdict, notes, checks, warnings}。
+    """判一条候选。返回 {verdict, notes, reasons, checks, warnings}。
 
+    `notes` 是纯文本(导出/测试在用);`reasons` 同源但带码、等级与实值,
+    界面悬停按「未通过原因 / 结论封顶 / 其它提示」分段展示。
     `case_blocked` 缺省看 `case["verdict"] == "blocked"` —— L2 遇到 L1 拦截就不重算。
     """
     checks: dict = {}
     notes: list[str] = []
+    reasons: list[dict] = []
     warnings: list[str] = list((cand.get("tube") or {}).get("warnings") or [])
     warnings.extend((cand.get("shell") or {}).get("warnings") or [])
 
     blocked = (case.get("verdict") == "blocked") if case_blocked is None else case_blocked
     if blocked:
+        text = "L1 已拦截,不做 L2 几何判定"
         return {
             "verdict": "blocked",
             "text": VERDICT_TEXT["blocked"],
-            "notes": ["L1 已拦截,不做 L2 几何判定"],
+            "notes": [text],
+            "reasons": [{"code": "L1_BLOCKED", "text": text, "level": "block", "detail": ""}],
             "checks": checks,
             "warnings": [],
         }
@@ -151,10 +176,14 @@ def judge(
     # 公用工程侧等温相变:单相式一律不套,直接给"转 EDR"的结论(不算 unknown 之外的态)
     if cand.get("l2_limit") == "UTILITY_ISOTHERMAL":
         warnings.append("UTILITY_ISOTHERMAL")
+        text = NOTE_TEXT["UTILITY_ISOTHERMAL_L2"]
         return {
             "verdict": "unknown",
             "text": VERDICT_TEXT["unknown"],
-            "notes": [NOTE_TEXT["UTILITY_ISOTHERMAL_L2"]],
+            "notes": [text],
+            "reasons": [
+                {"code": "UTILITY_ISOTHERMAL", "text": text, "level": "unknown", "detail": ""}
+            ],
             "checks": checks,
             "warnings": list(dict.fromkeys(warnings)),
         }
@@ -181,10 +210,24 @@ def judge(
     f_bad = None
     if passes > 1:
         if f_t is None:
-            notes.append(NOTE_TEXT["F_UNDEFINED"])
+            _reason(
+                notes,
+                reasons,
+                "F_UNDEFINED",
+                NOTE_TEXT["F_UNDEFINED"],
+                "fail",
+                f"{passes} 管程,F_T 无解",
+            )
             f_bad = "F_UNDEFINED"
         elif f_t < FT_MIN:
-            notes.append(NOTE_TEXT["F_BELOW_MIN"])
+            _reason(
+                notes,
+                reasons,
+                "F_BELOW_MIN",
+                NOTE_TEXT["F_BELOW_MIN"],
+                "fail",
+                f"F_T = {f_t:.2f}(下限 {FT_MIN:.2f})",
+            )
             f_bad = "F_BELOW_MIN"
         if f_bad:
             warnings.append(f_bad)
@@ -194,8 +237,8 @@ def judge(
     allow_s = _num(((case.get("design") or {}).get("shell") or {}).get("dp_allow_bar"))
     dp_t = _num(tube.get("dp_bar"))
     dp_s = _num(shell.get("dp_bar"))
-    checks["dp_tube"] = _ratio_check(dp_t, allow_t, "DP_TUBE", notes)
-    checks["dp_shell"] = _ratio_check(dp_s, allow_s, "DP_SHELL", notes)
+    checks["dp_tube"] = _ratio_check(dp_t, allow_t, "DP_TUBE", notes, reasons)
+    checks["dp_shell"] = _ratio_check(dp_s, allow_s, "DP_SHELL", notes, reasons)
 
     # 面积:A_std vs A_need(本条几何的真实需求面积)为准;A_req 只作对照。
     # 不能用 L1 经验 U 估出的 A_req 去否决 L2 按物性算出的结果。
@@ -205,19 +248,39 @@ def judge(
     checks["area_ratio"] = ratio
     if a_std and a_req and ratio is not None:
         if ratio < AREA_SHORT_RATIO:
-            notes.append(NOTE_TEXT["AREA_SHORT"])
+            _reason(
+                notes,
+                reasons,
+                "AREA_SHORT",
+                NOTE_TEXT["AREA_SHORT"],
+                "info",
+                f"A_std / A_req = {ratio:.2f}",
+            )
         elif ratio > AREA_LARGE_RATIO:
-            notes.append(NOTE_TEXT["AREA_LARGE"])
+            _reason(
+                notes,
+                reasons,
+                "AREA_LARGE",
+                NOTE_TEXT["AREA_LARGE"],
+                "info",
+                f"A_std / A_req = {ratio:.2f}",
+            )
             warnings.append("AREA_LARGE")
     need_ratio = _num(cand.get("area_need_ratio"))
     checks["area_need_ratio"] = need_ratio
     area_short = False
     if need_ratio is not None:
+        a_need = _num(cand.get("area_needed_m2"))
+        detail = (
+            f"需求 {a_need:.1f} m² / 公称 {a_std:.1f} m²({need_ratio:.2f}×)"
+            if a_need and a_std
+            else f"需求 / 公称 = {need_ratio:.2f}"
+        )
         if need_ratio > AREA_NEED_LIMIT:
-            notes.append(NOTE_TEXT["AREA_NEED"])
+            _reason(notes, reasons, "AREA_NEED", NOTE_TEXT["AREA_NEED"], "fail", detail)
             area_short = True
         elif need_ratio > AREA_TIGHT_RATIO:
-            notes.append(NOTE_TEXT["AREA_TIGHT"])
+            _reason(notes, reasons, "AREA_TIGHT", NOTE_TEXT["AREA_TIGHT"], "info", detail)
 
     # U 自洽:反算 U 与几何算的 U 差异过大只告警(可能 U 来自经验值)
     u_back = _num((case.get("u") or {}).get("back_calc_wm2k"))
@@ -239,27 +302,32 @@ def judge(
             "verdict": "fail",
             "text": VERDICT_TEXT["fail"],
             "notes": notes,
+            "reasons": reasons,
             "checks": checks,
             "warnings": warnings,
         }
 
     # 关联式超范围 / U 未折算:算得出但只能当参考
-    caps = [NOTE_TEXT[code] for code in ("LOW_RE", "U_BASIS") if code in warnings]
+    caps = [code for code in ("LOW_RE", "U_BASIS") if code in warnings]
     if assumptions or caps:
-        notes.extend(caps)
-        notes.append(NOTE_TEXT["ASSUMED_INPUT"])
+        for code in caps:
+            _reason(notes, reasons, code, NOTE_TEXT[code], "cap")
+        _reason(notes, reasons, "ASSUMED_INPUT", NOTE_TEXT["ASSUMED_INPUT"], "cap")
         return {
             "verdict": "reference",
             "text": VERDICT_TEXT["reference"],
             "notes": notes,
+            "reasons": reasons,
             "checks": checks,
             "warnings": warnings,
         }
 
+    _reason(notes, reasons, "PASS", "简捷通过,未做 EDR rating", "ok")
     return {
         "verdict": "pass",
         "text": VERDICT_TEXT["pass"],
-        "notes": notes + ["简捷通过,未做 EDR rating"],
+        "notes": notes,
+        "reasons": reasons,
         "checks": checks,
         "warnings": warnings,
     }
@@ -270,20 +338,28 @@ def _unknown(reason: str, checks: dict, warnings: list[str]) -> dict:
         "verdict": "unknown",
         "text": VERDICT_TEXT["unknown"],
         "notes": [reason],
+        "reasons": [{"code": "UNKNOWN", "text": reason, "level": "unknown", "detail": ""}],
         "checks": checks,
         "warnings": list(dict.fromkeys(warnings)),
     }
 
 
-def _ratio_check(value, allow, code: str, notes: list[str]) -> dict:
+def _ratio_check(value, allow, code: str, notes: list[str], reasons: list[dict]) -> dict:
     """压降检查:{value, allow, ratio, over}。缺任一值 → over=None(不是失败)。"""
     v, a = _num(value), _num(allow)
     if v is None or a is None or a <= 0:
-        notes.append(NOTE_TEXT["DP_UNKNOWN"])
+        _reason(notes, reasons, "DP_UNKNOWN", NOTE_TEXT["DP_UNKNOWN"])
         return {"value": v, "allow": a, "ratio": None, "over": None}
     ratio = v / a
     if ratio > 1.0:
-        notes.append(NOTE_TEXT[code])
+        _reason(
+            notes,
+            reasons,
+            code,
+            NOTE_TEXT[code],
+            "fail",
+            f"{v:.2f} bar / 允许 {a:.2f} bar({ratio:.2f}×)",
+        )
     return {"value": v, "allow": a, "ratio": round(ratio, 3), "over": ratio > 1.0}
 
 
@@ -304,6 +380,7 @@ def select(
         item["verdict"] = verdict["verdict"]
         item["verdict_text"] = verdict["text"]
         item["notes"] = verdict["notes"]
+        item["reasons"] = verdict["reasons"]
         item["checks"] = verdict["checks"]
         item["warnings"] = verdict["warnings"]
         judged.append(item)

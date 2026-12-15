@@ -10,6 +10,7 @@ preset / assumed / computed,假设值不得显示成校核值。
 import { closeDataDrawers, focusIntoDrawer, markDrawerOpened } from "./pump.js";
 import { api, apiDelete, apiPost, esc, fmt } from "../lib/core.js";
 import { state } from "../lib/store.js";
+import { tipHide, tipShow } from "../lib/tip.js";
 
 const cache = { caseId: null, rows: null, config: null };
 let currentRow = null;
@@ -344,6 +345,7 @@ function loadDetail(block, force = false) {
 }
 
 function renderL2Loading() {
+  tipHide();
   document.getElementById("heatL2").innerHTML =
     `<div class="pump-block-head"><span class="pump-block-title">L2 几何初选</span></div>
      <p class="muted">正在读取物性并枚举标准行…</p>`;
@@ -357,9 +359,53 @@ const L2_VERDICT = {
   blocked: ["已拦截", "err"],
 };
 
-function l2Badge(verdict) {
+// 判定依据分段。后端的 reasons 带 level:fail 是否决项,cap 是「结论封顶」
+// (假设输入、关联式超范围),info 是提示,unknown/block 是缺数据与拦截的说明。
+const TIP_GROUPS = [
+  ["fail", "未通过原因", "is-bad"],
+  ["cap", "结论封顶", "is-cap"],
+  ["info", "其它提示", ""],
+  ["unknown", "缺失项", ""],
+  ["block", "说明", ""],
+];
+
+function verdictReasons(c) {
+  if (Array.isArray(c?.reasons) && c.reasons.length) return c.reasons;
+  // 老缓存(接口升级前的响应)只有 notes:退回纯文本,不带实值
+  return (c?.notes || []).map((text) => ({ level: "", text, detail: "" }));
+}
+
+function tipItem(r, cls) {
+  return `<div class="vt-item ${cls}"><span class="vt-label">${esc(r.text)}</span>${
+    r.detail ? `<span class="vt-val">${esc(r.detail)}</span>` : ""}</div>`;
+}
+
+// 气泡正文:标题(结论 + 标准行) → 分段原因。数值一律取后端 detail,
+// 前端不自己从 checks 重算,避免页面与导出两套口径。
+function verdictTip(c) {
+  if (!c) return "";
+  const head = L2_VERDICT[c.verdict]?.[0] || "未判定";
+  const key = c.std_row_key ? `<span class="vt-key">${esc(c.std_row_key)}</span>` : "";
+  const items = verdictReasons(c);
+  const groups = TIP_GROUPS.map(([level, label, cls]) => {
+    const rows = items.filter((r) => r.level === level);
+    if (!rows.length) return "";
+    return `<div class="vt-group">${label}</div>${rows.map((r) => tipItem(r, cls)).join("")}`;
+  }).join("");
+  // pass 的结论放末行;没有 level 的老缓存文本直接列在末尾
+  const rest = items
+    .filter((r) => r.level === "ok" || !TIP_GROUPS.some(([level]) => level === r.level))
+    .map((r) => tipItem(r, "is-ok"))
+    .join("");
+  return `<div class="vt-head">${esc(head)}${key}</div>${groups}${rest}`;
+}
+
+function l2Badge(c, tipIndex = -1) {
+  const verdict = typeof c === "string" ? c : c?.verdict;
   const [text, cls] = L2_VERDICT[verdict] || ["未判定", "warn"];
-  return `<span class="badge ${cls}">${text}</span>`;
+  if (tipIndex < 0) return `<span class="badge ${cls}">${text}</span>`;
+  return `<span class="badge ${cls} has-tip" tabindex="0" data-verdict-tip="${tipIndex}"
+    aria-label="${esc(text)},悬停或聚焦查看判定依据">${text}</span>`;
 }
 
 const GAP_GROUPS = [
@@ -404,6 +450,7 @@ async function copyGapList(gaps) {
 
 function renderL2(detail) {
   const el = document.getElementById("heatL2");
+  tipHide();   // 重绘会换掉锚点节点,先收起上一版气泡
   const l2 = detail?.l2 || {};
   const props = detail?.props || {};
   const std = detail?.std_state || {};
@@ -450,16 +497,20 @@ function renderL2(detail) {
       <ul class="heat-assume">${assumptions.map((a) => `<li>${esc(a)}</li>`).join("")}</ul>`);
   }
 
+  // 每行的判定依据先攒成数组,innerHTML 落地后再按序号绑悬停;
+  // 气泡正文取自后端 reasons(带实值),老缓存只有 notes 时退回纯文本。
+  const tips = [];
   const rows = (l2.candidates || []).map((c) => {
     const key = c.std_row_key || "—";
     const picked = c.std_row_key && c.std_row_key === detail?.manual?.std_row_key;
+    tips.push(verdictTip(c));
     return `<tr${picked ? ' class="is-picked"' : ""}>
       <td class="name">${esc(key)}</td>
       <td class="num">${fmt(c.area_std_m2, 1)}</td>
       <td class="num">${fmt(c.area_ratio, 2)}</td>
       <td class="num">${fmt(c.u_dirty_wm2k, 0)}</td>
       <td class="num">${fmt(c.tube?.dp_bar, 2)}/${fmt(c.shell?.dp_bar, 2)}</td>
-      <td>${l2Badge(c.verdict)}</td>
+      <td>${l2Badge(c, tips.length - 1)}</td>
       <td><button class="btn small" type="button" data-pick="${esc(key)}">采用</button></td>
     </tr>`;
   }).join("");
@@ -477,10 +528,15 @@ function renderL2(detail) {
     : "";
 
   const manual = detail?.manual;
+  let manualTip = -1;
+  if (manual?.verdict) {
+    tips.push(verdictTip(manual));
+    manualTip = tips.length - 1;
+  }
   const manualHtml = manual
     ? `<p class="muted">人工覆盖:壳径 ${fmt(manual.shell_id_mm, 0)} mm、φ${fmt(manual.tube_od_mm, 0)}×${fmt(manual.tube_wall_mm, 1)}、
        长 ${fmt(manual.tube_length_mm, 0)} mm,${fmt(manual.tube_count, 0)} 根,${fmt(manual.tube_passes, 0)} 管程
-       ${manual.verdict ? `· ${l2Badge(manual.verdict)}` : ""}
+       ${manualTip >= 0 ? `· ${l2Badge(manual, manualTip)}` : ""}
        <button id="heatClearGeom" class="btn small" type="button">清除覆盖</button></p>`
     : "";
 
@@ -502,7 +558,8 @@ function renderL2(detail) {
       <thead><tr><th scope="col">标准行</th><th scope="col" class="num">标准面积 m²</th>
       <th scope="col" class="num" title="面积裕度比 = 标准公称面积 / 需求面积;越接近 1 越合适">面积比</th>
       <th scope="col" class="num">U 计算</th>
-      <th scope="col" class="num">Δp 管/壳 bar</th><th scope="col">判定</th><th></th></tr></thead>
+      <th scope="col" class="num">Δp 管/壳 bar</th>
+      <th scope="col" title="悬停或聚焦徽标查看判定依据(实值 / 允许值)">判定</th><th></th></tr></thead>
       <tbody>${rows}</tbody></table></div>
       ${keyHelp}` : ""}
     ${estimateHtml}
@@ -523,6 +580,14 @@ function renderL2(detail) {
 
   el.querySelectorAll("[data-pick]").forEach((btn) => {
     btn.addEventListener("click", () => pickGeometry(btn.dataset.pick, l2));
+  });
+  el.querySelectorAll("[data-verdict-tip]").forEach((node) => {
+    const html = tips[Number(node.dataset.verdictTip)];
+    if (!html) return;
+    node.addEventListener("pointerenter", () => tipShow(node, html));
+    node.addEventListener("pointerleave", tipHide);
+    node.addEventListener("focus", () => tipShow(node, html));
+    node.addEventListener("blur", tipHide);
   });
   const clear = document.getElementById("heatClearGeom");
   if (clear) clear.addEventListener("click", clearGeometry);

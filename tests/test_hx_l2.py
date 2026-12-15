@@ -640,6 +640,11 @@ def test_hx_l2_rating_states() -> None:
     verdict = rating.judge(case, cand, [])
     check_eq("面积够、压降过、无假设 → pass", verdict["verdict"], "pass")
     check_eq("单程 F_T=1", cand["f_t"], 1.0)
+    check(
+        "pass 的原因只留口径说明",
+        [r["level"] for r in verdict["reasons"]] == ["ok"],
+        str(verdict["reasons"]),
+    )
 
     # L1 的 U / 面积 / F 假设不再拖住 L2:那几项 L2 自己算了
     l1_assumed = {**case, "warnings": ["U_AUTO", "AREA_ASSUMED", "F_UNCOVERED"]}
@@ -663,6 +668,19 @@ def test_hx_l2_rating_states() -> None:
     bad = rating.judge(dp_tight, cand, [])
     check_eq("压降超限 → fail", bad["verdict"], "fail")
     check("fail 指明管程压降", any("管程压降" in n for n in bad["notes"]), str(bad))
+    check(
+        "fail 的原因带实值与允许值",
+        any(
+            r["level"] == "fail" and "允许" in r["detail"] and "0." in r["detail"]
+            for r in bad["reasons"]
+        ),
+        str(bad["reasons"]),
+    )
+    check(
+        "原因不改判定等级口径",
+        {r["level"] for r in bad["reasons"]} <= {"fail", "cap", "info", "ok"},
+        str(bad["reasons"]),
+    )
 
     # A_req 由 L1 经验 U 估出:偏小只作对照,不否决 L2 物理结果
     req_small = dict(cand, area_req_m2=100.0, area_ratio=round(cand["area_std_m2"] / 100.0, 3))

@@ -43,6 +43,7 @@ const MODULES = [
   path.join(STATIC, "lib", "core.js"),
   path.join(STATIC, "lib", "store.js"),
   path.join(STATIC, "lib", "ui.js"),
+  path.join(STATIC, "lib", "tip.js"),
   path.join(STATIC, "views", "column.js"),
   path.join(STATIC, "views", "report.js"),
   path.join(STATIC, "views", "table.js"),
@@ -213,6 +214,11 @@ class El {
       // λ 口径下拉:renderPumpDesign 给它绑 change,桩里造一个 select 供断言触发
       const el = new El("select");
       el.dataset.key = "lambdaMethod";
+      found = [el];
+    } else if (selector === "[data-verdict-tip]") {
+      // 换热 L2 判定徽标:renderL2 给每个徽标绑悬停,桩里造一个节点供断言触发
+      const el = new El("span");
+      el.dataset.verdictTip = "0";
       found = [el];
     }
     this._lastQueries[selector] = found;
@@ -1299,6 +1305,55 @@ await new Promise((resolve) => setTimeout(resolve, 0));
 has("⑱ 复制内容逐条编号", ctx.__clip, "1. hot:cp 未取得");
 has("⑱ 复制内容带补法", ctx.__clip, "物性组加 KMX");
 has("⑱ 复制后给出反馈", byId("heatL2Msg").textContent, "已复制 5 条");
+
+/* 判定徽标悬停:原因分「未通过原因 / 其它提示」,数值取后端 reasons.detail;
+   老缓存只有 notes 时退回纯文本,不出现 undefined。 */
+vm.runInContext(`
+  __detail.l2 = { verdict_text: "简捷未通过", candidates: [{
+    std_row_key: "400|19|25|2|3000", verdict: "fail",
+    area_std_m2: 11.2, area_req_m2: 12.4, area_ratio: 0.9,
+    area_needed_m2: 12.4, area_need_ratio: 1.11,
+    tube_passes: 2, f_t: 0.68,
+    tube: { dp_bar: 0.62 }, shell: { dp_bar: 0.21 },
+    notes: ["管程压降超过允许值"],
+    reasons: [
+      { code: "DP_TUBE", text: "管程压降超过允许值", level: "fail",
+        detail: "0.62 bar / 允许 0.50 bar(1.24×)" },
+      { code: "AREA_NEED", text: "按本次算出的 U,这条几何的真实需求面积超过了它的公称面积",
+        level: "fail", detail: "需求 12.4 m² / 公称 11.2 m²(1.11×)" },
+      { code: "F_BELOW_MIN", text: "多管程 F_T 低于 0.75:温差推动力被程数抵消,不宜采用",
+        level: "fail", detail: "F_T = 0.68(下限 0.75)" },
+      { code: "AREA_TIGHT", text: "公称面积仅比需求面积大不到 5%:没有裕量,污垢增长后即不足",
+        level: "info", detail: "" },
+    ],
+    warnings: [], checks: {},
+  }] };
+  renderL2(__detail);
+`, ctx);
+const badgeHtml = byId("heatL2").innerHTML;
+has("⑱ 判定徽标标出可悬停", badgeHtml, "data-verdict-tip");
+has("⑱ 判定徽标带 has-tip 类", badgeHtml, "has-tip");
+const tipHtml = vm.runInContext("verdictTip(__detail.l2.candidates[0])", ctx);
+has("⑱ 气泡分未通过原因", tipHtml, "未通过原因");
+has("⑱ 气泡带压降实值与允许值", tipHtml, "0.62 bar / 允许 0.50 bar");
+has("⑱ 气泡带面积实值", tipHtml, "需求 12.4 m² / 公称 11.2 m²");
+has("⑱ 气泡带 F_T 实值", tipHtml, "F_T = 0.68");
+has("⑱ 其它提示单独成组", tipHtml, "其它提示");
+ok("⑱ 气泡不含 undefined", !tipHtml.includes("undefined"));
+
+const tipNodes = byId("heatL2")._lastQueries["[data-verdict-tip]"] || [];
+ok("⑱ 徽标绑了悬停与聚焦", tipNodes.length === 1
+  && (tipNodes[0].listeners.pointerenter || []).length === 1
+  && (tipNodes[0].listeners.focus || []).length === 1);
+tipNodes[0].listeners.pointerenter[0]();
+const tipBubble = documentStub.body.children[documentStub.body.children.length - 1];
+has("⑱ 悬停后气泡落地", tipBubble.innerHTML, "未通过原因");
+ok("⑱ 气泡定位有坐标", Boolean(tipBubble.style.left && tipBubble.style.top));
+
+vm.runInContext("__detail.l2.candidates[0].reasons = undefined;", ctx);
+const oldTip = vm.runInContext("verdictTip(__detail.l2.candidates[0])", ctx);
+has("⑱ 老缓存退回 notes 文本", oldTip, "管程压降超过允许值");
+ok("⑱ 老缓存气泡不出现 undefined", !oldTip.includes("undefined"));
 
 /* 无缺口:整条收掉,不留上一次的残影 */
 vm.runInContext(`
