@@ -16,6 +16,7 @@
 | `probe_components.py` | 组分字典探测:打印 `\Data\Components` 树与各候选父路径命中情况,判断这版 COM 树有没有组分属性层(CAS 读取路径的依据) | ✅ | 只打印 |
 | `probe_viscosity.py` | 粘度节点探测:打印流股 `Output\STRM_UPP` 下的子节点(`PL` / `PBUB` / `MUMX`)与候选路径读到的值+单位;加 `--leaves` 列出 5 层内所有有值叶子 | ✅ | 只打印 |
 | `probe_blocks.bat` / `probe_blocks.py` | **双击入口**:探测塔的冷凝器/再沸器负荷节点、换热器面积节点(Output 与 Input 都扫) | ✅ 模型已打开且跑过 | 只打印(`--save` 写 `probe_out/`) |
+| `probe_hx.py` | 换热器选型探针(只读):公用工程 Output 的温度/用量字段、Heater/HeaterX 的 `UTILITY_ID`、HeatX 的 `HX_UA` 等候选节点;支持 `--model` / `--out` | ✅ 模型已打开(最好 Run 过) | 写 `data/probe_hx.txt`(或 `--out`) |
 | `dump_fixture.py` | 把当前打开的模型导出成**脱敏节点树夹具**(流股名/设备名自动改写),写 `tools/fixtures/<case>/tree.json` | ✅ 模型已打开且跑过 | 写 `tools/fixtures/` |
 | `fake_session.py` | 回放夹具的假 COM session:`read_case()` 不连 Aspen 也能跑;带 `drop_subtree` / `as_leaf` / `patch` 变异,用来守版本差异与单点故障 | ❌ | 只读夹具 |
 | `fixtures/` | 脱敏节点树夹具(JSON),给 `selftest.py` 的 `test_reader_fixture()` 用;分 `v11-pump` / `v15-real` / `v15-typical` 三套,格式与约定见 `fixtures/README.md` | ❌ | 只读 |
@@ -27,7 +28,7 @@
 | `balance_report.py` | 批量生成《物料与能量衡算报告》.docx:`python -m tools.balance_report --case 40 [--blocks …] [--families …]`;与网页「衡算报告」页同一套代码 | ❌ | 写 `data/preview/`(或 `--out`) |
 | `selftest.py` | 回归自测的**薄入口**,用例正文在 `tests/`(pytest);判定 / 单位 / 焓平衡 / 管路选型 / 泵 / HTTP,拿真实工况当固定样本;含 `test_reader_fixture()` 用 `fixtures/` 回放整棵 COM 节点树 | ❌ | 只读库 |
 | `make_pipe_schedule.py` | 命令行生成《管道选型一览表》.docx(与网页导出同一套代码):`python -m tools.make_pipe_schedule --case 55 [--audit] [--out …]` | ❌ | 写 `data/preview/`(或 `--out`) |
-| `check_render.mjs` | 前端渲染回归（302 条）+ 模块依赖静态检查（import 可达、无漏 import）：Node + DOM 桩跑真实前端模块的泵悬浮窗 / 两侧管段 / 流股表 / 首页 / 家族页签 / λ 口径 / 对比页 / 报告勾选 / 缺字段兜底，挡住「模板读 state 缺字段 → 整块静默空白」；`node --check` 查不出这类问题 | ❌ | 只打印 |
+| `check_render.mjs` | 前端渲染回归（315 条）+ 模块依赖静态检查（import 可达、无漏 import）：Node + DOM 桩跑真实前端模块的泵悬浮窗 / 两侧管段 / 流股表 / 首页 / 家族页签 / λ 口径 / 对比页 / 报告勾选 / 缺字段兜底，挡住「模板读 state 缺字段 → 整块静默空白」；`node --check` 查不出这类问题 | ❌ | 只打印 |
 | `repair_cases.py` | 按最新规则 / 单位表回算历史工况,**不用回 Aspen 重读** | ❌ | `--apply` 时写库 |
 | `stop.py` | 按端口停服务:`python tools/stop.py 8000` | ❌ | 停进程 |
 | `server_state.py` | 判断服务是否已在运行(**读 `data/server.pid`,不连端口**);`start.cmd` 用它代替 `connect_ex` 探测 —— 装了网络过滤驱动的机器上连未监听端口要等 2 s | ❌ | 只读 |

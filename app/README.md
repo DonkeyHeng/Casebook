@@ -11,6 +11,8 @@ app/
            打包成 exe 后前者在临时解包目录,后者在 exe 旁边
   values.py  与层无关的数值口径:p_v 有效性、摩尔密度→质量密度、电机档位查表
   component_names.py 组分中文名:CAS 号 → 中文名(纯查表,aspen / design / 导出共用)
+  cli.py     命令行入口:list / read / cases / show(不启 HTTP)
+  desktop.py 桌面壳入口:内置 WebView2 窗口,导出落到 data/exports/
   aspen/   与 Aspen COM 打交道的唯一地方
     connect.py    附着已打开的 Aspen 实例,把 COM 异常翻成可读的提示
     reader.py     读流股 / 组成 / 设备 / 收敛 / 塔剖面;judge() 是唯一的判定入口
@@ -23,6 +25,7 @@ app/
     flowsheet.py  连接关系 → 流程图数据(纯函数)
     impact.py     报错设备 → 受影响流股(纯函数,分「不可用 / 仅告警」)
     sections_config.py 工段(界区)边界配置读写 data/config/sections.json + 结构校验
+    heat_config.py 换热器配置读写 data/config/hx-*.json(用户覆盖;非法回退内置)
   design/  计算与取数适配:纯计算不碰 Aspen;只有 pump_line_context 按需读库,不写库
     sections.py    工段(界区)判定:设备名段号推草稿、配置归一化、草稿与确认结果合并
     stream_table.py 物料平衡宽表:流股做列、属性与组分做行(工段级 + 全流程 + 年量)
@@ -41,29 +44,47 @@ app/
                    页面、Excel、AI 包与自测共用,避免同一根管子两个数
     pump_prompt.py 选泵提示词正文(唯一来源,三个出口都读它)
     pipe/         管路选型(改一处要一起看的三块,放在一个包里)
+      constants.py  跨步骤共用常量(相态容差、默认流速、DN 上限)与 TablesNotReady
       calc.py       十步选型主流程:相态 → 流速 → 内径 → 选 DN → 设计压力/温度 → [σ] →
                     壁厚 → 圆整(含负偏差)→ 等级号;单步实现拆在同目录
       step_phase.py / step_dn.py / step_design.py / step_wall.py / step_grade.py
                     十步里各步的独立函数:相态与目标流速、选 DN(含 DN1000 容差)、
                     设计压力/温度/σ、壁厚与圆整、PN 与等级号
+      step_test.py  GB 50235-2010 §8.6 试压压力与屈服校核(纯函数)
       data.py       标准数据表(表 8/9 壁厚偏差、Y 值、PN/材质代号、DN→外径、R1E 参数)
                     + 运行时加载表 1 / 表 4 / 表 B.1 的 CSV(版本化目录
                     `data/preview/std/versions/`,老位置 `preview/std/docx/` 兜底,均不入库)
                     + 管道等级表(用户配置)
       overrides.py  人工覆盖(DN,或自定义外径 + 壁厚)与自动选档的合并层:页面、Word/Excel
                     导出与 validate() 都走它;自动原值另存 auto_dn / auto_od_mm / auto_wall_mm
-      validate.py   校验 V1–V13(V1 为历史校验、无产出方;V14 未实现)
+      validate.py   校验 V1–V22(V1 为历史校验、无产出方;V14 未实现)
       prompt.py     「复制填写提示词」的正文:文件名/必需列取自 STD_FILES,
                     示例行取自 samples/pipe-standards-template/(唯一来源)
+    heat/        换热器选型 L1/L2(纯函数;唯一给结论的地方是 rating.py)
+      channels.py   两条提取通道(HeatX 双侧 / Heater 工艺侧 + 公用工程):
+                    归通道、滤零负荷、按两侧相态选 U 键
+      params.py     L1 工况整理与计算:ΔTm、U 反算、设计温压、拦截原因与溯源标签
+      assemble.py   把库里的设备 / 流股 / 人工输入拼成 L1 结果行(API 与导出共用)
+      data.py       内置默认字典(权威默认值;用户覆盖由 store.heat_config 负责)
+      model_code.py GB/T 151-2014 换热器型号编码(缺段只给部分码)
+      rating.py     L2 五态判定(blocked / unknown / fail / reference / pass)
+      geometry.py   L2 几何初选 + 水力估算(简捷级,不代替 EDR rating)
+      prop_gaps.py  物性缺口码:页面 / 判定 / EDR 导出共用同一份
+      utility_props.py 公用工程侧物性(内置饱和水表 + 由 Aspen 焓差反推)
+      standards.py  GB/T 28712.2 标准系列表导入 / 校验 / 版本切换 / 缺表降级
+      prompt.py     「复制填写提示词」正文(标准表与 EDR 送审同源)
   export/  数据 → 文件字节(.docx / .xlsx / zip);不认 HTTP,网页与命令行共用同一套
-    docx_kit.py       两份 Word 共用的版式骨架(封面、页眉页脚、三线表、公式域)
+    docx_kit.py       Word 版式骨架(衡算报告 / 管道一览表 / 换热器一览表共用)
     report.py         衡算报告 .docx(物料 + 能量,三线表;python-docx 懒导入)
     pipe_schedule.py  管道选型一览表 .docx(复用 report 的封面 / 页眉 / 三线表骨架)
+    hx_schedule.py    换热器选型一览表 .docx(15 列固定,表尾给假设项计数与标准表状态)
     family_xlsx.py    按设备分类导出 .xlsx(设备页「导出 Excel」)
     workbook.py       整本 Excel(概览 / 流股 / 设备 / 泵 / 连接 / 塔剖面 / 管道计算书)
+    heat.py           换热器 EDR 输入清单 .xlsx(四页签,含 EDR物性)
     aipack.py         分析数据包(Markdown + CSV + JSON → zip)
   api/     HTTP 服务(标准库,零第三方 Web 框架)
     server.py      HTTP 外壳:安全闸、响应、静态文件、查表分发、启停
+    __main__.py   让 `python -m app.api` 可执行(转调 server.main)
     router.py      路由表原语(Route / match)
     routes/        按域拆开的处理逻辑,一个域一个文件
       __init__.py  两张路由表:ROUTES / CASE_ROUTES —— 接口清单的唯一来源
@@ -71,6 +92,7 @@ app/
       lines.py     两侧管段:按流股读写 pipe_run,保存时带版本号防覆盖
       pumps.py     泵:设计扬程、水力、p_v、选型台账
       pipes.py     管路:一览表、标准表导入、管道等级表、模板下载
+      heat.py      换热器:选型表、设计输入、配置读写(GET/POST)
       exports.py   Excel / AI 包 / 管道 Word / 衡算报告
       meta.py      健康检查、版本、读取任务、工况对比、示例库
     serialize.py   行转换与标准表状态(server 与 routes 共用)
@@ -78,6 +100,7 @@ app/
     update_check.py 「检查更新」的版本比对(HEAD 302 → tag);唯一的出站请求,不下载不安装
     read_job.py   「读取当前工况」后台任务(状态机 + 进度 + 卡住提示)
     composition.py 组成按需读(先校验模型与运行 ID,避免旧快照混入)
+    hx_props.py   换热器四端流股物性按需读(cp / λ / μ)并缓存到 hx_props
     window.py     窗口几何记忆(ctypes)
   web/     零构建前端(原生 ES Module):index.html + static/
     app.js       入口:事件绑定与 init;页面实现在 views/
@@ -85,10 +108,12 @@ app/
     lib/core.js  请求封装与数字格式化(全部页面共用)
     lib/store.js 共享页面状态(state 是唯一数据源,字段归属表见文件头)
     lib/ui.js    界面外壳公用件:主题、提示条、徽章、判定条
+    lib/tip.js   悬停气泡(单例,挂 body 按视口定位,避开表格 overflow 裁切)
     views/table.js       数据页表格:流股 / 设备 / 对比 / 家族页签 / 泵列
     views/pump.js        泵参数悬浮窗:详细参数、设计扬程 / 两侧管段、选型台账
     views/heat.js        换热器悬浮窗:L1 只读结果 + L2 几何初选 + 人工决定
     views/standards.js   首页「标准表」卡片与统一导入弹窗(管路 3 张 + 换热 2 张)
+    views/props.js       Aspen 物性组配置教程弹窗(首页卡片与 p_v 浮层共用)
     views/composition.js 塔剖面详情与流股组成 / CAS 编辑
     views/column.js      塔剖面图(曲线)
     views/report.js      衡算报告页

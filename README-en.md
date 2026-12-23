@@ -4,29 +4,59 @@
 
 **A local engineering data workbench that turns Aspen Plus simulation results into searchable, comparable, and exportable deliverables.**
 
-With an active Aspen Plus simulation open, click **"Read Current Case"** to inspect streams, equipment blocks, tray-by-tray column profiles, and interactive flowsheets in a local desktop window—complete with **multi-case comparison**, **pipe / pump / heat-exchanger sizing**, **dual-volume Word balance reports**, and **Excel / AI-ready exports**.
+With an active Aspen Plus simulation open, click **"Read Current Case"** to inspect streams, equipment blocks, tray-by-tray column profiles, and interactive flowsheets in a local window—complete with **multi-case comparison**, **pipe / pump / heat-exchanger sizing**, **dual-volume Word balance reports**, and **Excel / AI-ready exports**.
 
 [简体中文](README.md) | **English**
 
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
 [![Version: v1.11.1](https://img.shields.io/badge/version-v1.11.1-0F766E)](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.11.1)
 [![Install Guide](https://img.shields.io/badge/Install%20Guide-docs%2Finstall.md-4D6BFE)](docs/install.md)
+[![Built with DeepSeek Harness](https://img.shields.io/badge/built%20with-DeepSeek%20Harness-4D6BFE)](https://www.deepseek.com/en/harness/)
 
 > **Disclaimer & Privacy Notice**
 > - **Sample Data**: The bundled sample database comes from sanitized personal coursework/competition models for demo purposes only—**never use it for actual engineering design**.
-> - **Software & Standards**: Unaffiliated with AspenTech. Bundles no Aspen Plus; the built-in parameter tables contain only extracted numeric values—no standard text or copyrighted figures—and never replace the official standards (see [`DISCLAIMER.md`](DISCLAIMER.md)).
+> - **Software & Standards**: Unaffiliated with AspenTech. Bundles no Aspen Plus; the built-in parameter tables contain only extracted numeric values—no standard text or copyrighted figures—and never replace the currently valid official standards (see [`DISCLAIMER.md`](DISCLAIMER.md)); use official standards for actual engineering design, construction drawings, and safety checks.
 > - **Local Privacy**: All cases, standard tables, and configs stay strictly under local `data/` and are **never uploaded**. The only outbound network action is a manual **"Check for Updates"** `HEAD` request to `github.com`.
+> - **Development Method**: This project was developed with assistance from [DeepSeek Harness (DSH)](https://www.deepseek.com/en/harness/); the code, documentation, and curation were produced in DSH.
 
 ---
 
-## Design Principles
+## What Problem It Solves
 
-- **Non-Intrusive Read-Only Attachment**: Connects to an open Aspen Plus document via Windows COM (`FindNode` / `.Value` only)—no extra license seat, no edits, re-runs, or saves.
-- **Local Snapshots & Content-Hash Identity**: Appends immutable snapshots to local SQLite (`data/cases.db`) and identifies models by file `sha256` hash so manual inputs carry over without cross-model contamination.
-- **Strict Null-Safety**: Converts units per field from Aspen's native `UnitString`. Unrecognized units or missing properties stay blank and flagged—never replaced with `0` or guesses.
-- **Fact-Based Diagnostics**: Performs three-state convergence judgment, error impact tracing, conservation self-checks, and code validations (`V1–V22`) with transparent engineering boundaries.
+The Aspen Plus interface is built for modeling, not for digging through data: checking stream composition, comparing heat duties between two designs, and putting tray profiles into a report all take cell-by-cell copying. When a flowsheet has errors, messages are scattered across convergence blocks, block messages, and tear streams, so it is hard to tell at a glance whether the result is usable. Casebook turns existing simulation results into clean, uniform, searchable data that works offline:
 
----
+- Attaches to **an already-open** Aspen instance and reads node values only—no new session, no extra license seat, and no edits, re-runs, or saves of the model
+- Stores full-flow readings as local SQLite snapshots, so cases remain viewable and exportable without Aspen
+- Converts each field from the native Aspen `UnitString`; unrecognized or missing values stay blank and flagged, never guessed
+- Associates cases by model `sha256`, so manual inputs remain traceable and comparable across cases
+
+## Features
+
+| Module | What It Does |
+| --- | --- |
+| Read Current Case | Extracts streams, blocks, connections, and column profiles in background stages into local SQLite; ~15–40 s for 100 streams, with progress and stall hints |
+| Streams & Compositions | Normalizes temperature / pressure / mass flow / molar flow / vapor fraction / volumetric flow; reads compositions on demand with caching (or bulk), with CAS component mapping |
+| Diagnostics | Combines run status codes, `BLKSTAT`, and tear streams into OK / Warning / Error; traces affected streams across the topology; runs equipment-wide enthalpy-balance and non-reactive molar-flow self-checks |
+| Equipment Page | Nine tabs—Columns, Heat Exchangers, Separators, Reactors, Pumps, Turbines, Fluid Movers, Mixers/Splitters, Others—sorted by severity by default; columns show tray-by-tray temperature / pressure / vapor-liquid flow curves linked to tables |
+| Flowsheet | Auto-layered layout with zoom/pan, two-hop upstream/downstream focus, vector SVG / high-resolution PNG export, and Light / Dark / System themes |
+| Multi-Case Comparison | Compares any two cases side by side by stream or block (Base / Compare / Delta); legacy cases can be recomputed offline with `python -m tools.repair_cases --apply` after rule updates |
+| Pipe Sizing | V1–V22 checks: phase → velocity → rounded DN15–DN1000 → design temperature/pressure and insulation → GB/T 20801.1-2025 wall thickness and process minimum wall floor → HG/T 20519.6 piping class code; includes vacuum external-pressure elastic buckling pre-screening, liquid static head, two-phase velocity limits, and GB 50235-2010 §8.6 pressure-test and thin-wall yield checks |
+| Pump Sizing | Computes available $\text{NPSH}_a$ and suggested motor ratings; the floating window pairs detailed parameters, suction/discharge line friction (Colebrook / Gu Yuzhen / manual $\lambda$, two-way synced with the Piping DN), the selection ledger, and a unified AI Pump Selection Prompt |
+| Heat-Exchanger Sizing | Supports process-process (HeatX) and process-utility (Heater) channels; L1 checks duty, LMTD, required area, and design temperature/pressure; L2 runs geometric pre-selection against the GB/T 28712.2 series, tube/shell hydraulics, and 9 standardized property-gap codes, with 4-sheet EDR input export |
+| Balance Reports | Infers process battery limits for confirmation, runs two-tier mass balance (battery limit + per block, 0.5% tolerance), and exports standalone Material Balance and Energy Balance `.docx` reports |
+| Exports | 7–8 sheet Excel workbook, family-specific Excel, 10-column Pipe Schedule Word, 15-column Heat-Exchanger Schedule Word, three Calculation Manuals in Word, and AI Analysis Packs (`.zip`) |
+| Standard Tables | Common piping and heat-exchanger parameter tables ship with the repository (`datasets/`) and load at startup; the home-page "Standard Tables" dialog imports same-schema CSVs, overriding matching primary keys and appending new rows without wiping the built-ins, with templates and extraction prompts |
+
+## Requirements
+
+| Item | Requirement |
+| --- | --- |
+| OS | Windows 10 / 11 |
+| Aspen Plus | Licensed **Aspen Plus** (verified on V15; compatible with V11 / V12.1+ layouts) |
+| Python | 3.10+ (source runs only; not needed for the Windows bundle) |
+| Dependencies | `pywin32`, `openpyxl`, `python-docx` (`pip install -r requirements.txt` for source runs); zero-build frontend, no Node required |
+| Session | Must run in an **interactive local desktop session** at the **same privilege level** as Aspen Plus |
+| Browser | A modern browser (Edge / Chrome); the Windows bundle embeds a WebView2 window and needs no browser |
 
 ## Quick Start
 
@@ -50,55 +80,67 @@ python -m app.api   # Opens the app window automatically (default: http://127.0.
 1. **Run Simulation**: Open your `.apw` model in Aspen Plus and finish a run.
 2. **Read Case**: Click **"Read Current Case"** in the sidebar (~15–40 s for 100 streams).
 3. **Inspect & Export**: Browse streams, equipment, flowsheets, sizing tabs, or balance reports; export Excel, Word, or AI packs from the toolbar.
-   > *Tip: the parameter tables needed by Pipe and Heat-Exchanger sizing are **bundled** under `datasets/`—no import required. To add exotic materials or company standards, import same-schema CSVs via **"Standard Tables"** (they override matching keys only).*
+   > *Tip: the parameter tables needed by Pipe and Heat-Exchanger sizing are **bundled** under `datasets/`—no import required. To add exotic materials or company standards, import same-schema CSVs via **"Standard Tables"** (see FAQ 3).*
 
-### 3. Offline Demo (No Aspen Plus Required)
+## Sample Data
 
 Includes a sanitized real-world abnormal snapshot (121 streams, 77 blocks, 214 connections, 401 column stages, 7 pumps, featuring a dry tray in `T0202` and non-convergence in `T0205`; see [`samples/README.md`](samples/README.md)):
 
-- **Desktop Bundle**: Click **"Load Sample Case"** on the empty home screen (or run `Casebook-Desktop.exe --sample`). Existing DB is backed up to `cases.db.bak`.
+- **Windows Bundle**: Click **"Load Sample Case"** on the empty home screen (or run `Casebook-Desktop.exe --sample`). The existing DB is backed up to `cases.db.bak`.
 - **From Source**: Copy `samples/case-23-error.db` to `data/cases.db` and launch.
 
----
+The repository ships no `data/cases.db` (local databases are not committed); an empty database and the "No case yet" home screen on first launch are expected.
 
-## Core Capabilities
+## Where the Data Lives
 
-### 1. Acquisition, Diagnostics & Storage
-- **Full-Flow Extraction & Unit Normalization**: Extracts streams, blocks, connections, and column profiles in the background, normalizing to `℃ / bar / kg·h⁻¹ / kmol·h⁻¹ / m³·h⁻¹ / kW / m²` while keeping raw Aspen values. Supports on-demand (or bulk) stream composition reads and CAS component mapping.
-- **Three-State Verdict, Impact & Conservation Checks**: Consolidates run codes, `BLKSTAT`, and tear streams into `OK / Warning / Error`, traces affected streams across the topology, and runs equipment-wide **enthalpy balance** and non-reactive **molar-flow self-checks**.
-- **Offline Recomputation & Multi-Case Comparison**: Compares any two cases side by side (`Base / Compare / Delta`) and recomputes legacy cases offline via `tools.repair_cases --apply` after rule updates.
+- Case snapshots are stored locally in `data/cases.db` (SQLite) and never uploaded; see [`data/README.md`](data/README.md) for backups and the directory inventory
+- Local configuration lives in `data/config/` (`sections.json` for battery limits, `piping-classes.json` for piping classes)
+- Imported standard tables live in `data/preview/std/` and `data/preview/hx-std/`; `data/`, `model/`, and `standards/` are in `.gitignore` and not committed
+- Raw values and units are kept in exports; missing fields stay blank and are counted in the diagnostics
 
-### 2. Visualization
-- **Nine Equipment-Family Tabs**: Groups blocks into Columns, Heat Exchangers, Separators, Reactors, Pumps, Turbines, Fluid Movers, Mixers/Splitters, and Others, sorted by severity.
-- **Column Profiles & Interactive Flowsheet**: Synchronized tray-by-tray curves and tables; auto-layered flowsheet with zoom/pan, two-hop focus, **SVG / PNG** export, and System / Light / Dark themes.
+## Documentation
 
-### 3. Engineering Sizing (Piping · Pumps · Heat Exchangers)
-- **Pipe Sizing (`V1–V22`)**: automatic sizing (`DN15–DN1000`, GB/T 20801.1-2025 wall thickness + process minimum floor, HG/T 20519.6 piping classes), including vacuum external buckling pre-screening, liquid static head, two-phase velocity limits, and **GB 50235-2010 §8.6 pressure testing & thin-wall yield checks**.
-- **Pump Sizing & Line Sync**: Computes available $\text{NPSH}_a$ and suggested motor ratings; floating window pairs detailed parameters, suction/discharge line friction (Colebrook / Gu Yuzhen / manual $\lambda$, synced with Piping DN), selection ledger, and a unified **AI Pump Selection Prompt**.
-- **Heat-Exchanger Sizing (L1 / L2)**: Dual-channel extraction for HeatX (process-process) and Heater (process-utility); L1 duty/LMTD/area checks; L2 geometric pre-selection via GB/T 28712.2, tube/shell hydraulics, 9 standardized property-gap codes, and **4-sheet EDR input export**.
+| Document | Contents |
+| --- | --- |
+| [`docs/install.md`](docs/install.md) | Setup and trial guide: Python and dependencies, launch, connecting your own Aspen, viewing the UI without Aspen, data locations, FAQ |
+| [`docs/balance-report.md`](docs/balance-report.md) | Balance report guide: report structure, confirming battery limits, which numbers not to rely on |
+| [`docs/README.md`](docs/README.md) | Documentation index: user guide & calculation basis / architecture & development archive |
+| [Pipe manual](docs/casebook-pipe-calc-manual.docx) / [Pump manual](docs/casebook-pump-calc-manual.docx) / [HX manual](docs/casebook-hx-calc-manual.docx) | Three calculation manuals: sizing basis, formulas, and examples; exportable from the UI |
+| [`app/README.md`](app/README.md) | Code layering and module reference |
+| [`docs/conventions.md`](docs/conventions.md) | File naming, directory placement, README and commit conventions |
+| [`docs/api.md`](docs/api.md) | Local HTTP API reference |
 
-### 4. Balance Reports & Exports
-- **Dual-Volume Word Balance Reports**: Infers process battery limits for confirmation, runs two-tier mass balance (`0.5%` tolerance), and exports standalone **Material Balance** and **Energy Balance** `.docx` reports.
-- **Multi-Format Exports**: 7–8 sheet Excel workbook, family-specific Excel, 10-column Pipe Schedule Word, 15-column Heat-Exchanger Schedule, three bundled `.docx` Calculation Manuals, and LLM-ready **AI Analysis Packs (`.zip`)**.
+## Project Structure
 
-### 5. Local Security & QA
-- Localhost-only server with `Host` allowlisting, `Origin` checks, and payload size caps; all user data isolated in `data/` (preserve `data/` when upgrading).
-- **1,800+** offline automated checks (`pytest`, `selftest`, headless `check_render.mjs`, and `check_public_safe` secret scanner).
+<details>
+<summary><strong>Expand for Repository Structure & CLI Reference</strong></summary>
 
----
+```text
+Casebook/
+├── start.cmd            # Windows launcher
+├── requirements.txt     # Python dependencies
+├── app/                 # Core source: aspen (COM), store (SQLite), design, export, api, web, cli
+├── tests/               # pytest regression suite
+├── tools/               # selftest, repair_cases, ui_sweep, check_public_safe, COM probes, packagers
+├── docs/                # Technical docs & three calculation manuals
+├── samples/             # Sanitized offline demo snapshot
+├── datasets/            # Built-in engineering parameter tables (numeric only) + provenance
+└── data/ / model/ / standards/  # [Local only, git-ignored] DB, models, and self-supplied standards
+```
 
-## Requirements & Engineering Boundaries
+| Command | Description |
+| :--- | :--- |
+| `python -m app.cli --list` / `--read` / `--cases` / `--show N` | Headless CLI to list models, capture, and inspect cases |
+| `python -m tools.selftest [--db data/cases.db]` | Run 1,800+ offline self-tests and DB consistency checks |
+| `python -m pytest tests/ -q` | Run pytest suite (filterable by domain or `-k`) |
+| `python -m tools.repair_cases [--apply]` | Recompute legacy cases offline (dry-run by default) |
+| `python -m tools.balance_report --case N` / `make_pipe_schedule --case N` | Export balance reports or pipe schedule from CLI |
+| `python -m tools.check_public_safe` / `node tools/check_render.mjs` | Pre-release secret scanner / frontend render regression |
+| `python -m tools.build_exe` / `python -m tools.make_release` | Package desktop build and release archives |
 
-### Environment
-- **OS & Software**: Windows 10 / 11 + licensed **Aspen Plus** (verified on V15; compatible with V11 / V12.1+ layouts).
-- **Session**: Must run in an **interactive local desktop session** at the **same privilege level** as Aspen Plus.
+</details>
 
-### Known Boundaries
-- **Prerequisites**: the standard parameter tables for Pipe sizing and Heat-Exchanger L2 are built in (compact numeric tables from GB/T 17395-2024, GB/T 20801.1-2025 and GB/T 28712.2-2023), so no user-supplied CSVs are required; pump $\text{NPSH}_a$ requires `PBUB` (or manual $p_v$); component mass flows in balance reports require reading all stream compositions.
-- **Piping**: Max **DN1000**; vacuum buckling is an **elastic pre-screen only** (not a formal drawing check; use GB/T 150.3 charts above 300 °C); line friction covers pump suction/discharge circuits only (**no plant-wide hydraulic balance**); GB 50235 pressure testing covers above-ground metallic piping only (**buried, cast-iron, and jacketed piping are not covered**).
-- **Pumps & Units**: Computes $\text{NPSH}_a$ only ($\text{NPSH}_r$ comes from vendor curves); verified under `MET` / `METCBAR` unit sets (`ENG` derived by definition, not yet live-tested).
-
----
+Every directory has its own README; first-time code readers should start with [`app/README.md`](app/README.md).
 
 ## Frequently Asked Questions (FAQ)
 
@@ -143,45 +185,16 @@ Beyond pressure thickness, corrosion allowance, and mill tolerance, Casebook app
 - **Non-converged runs**: Saved with warning banners, isolated from default stats/comparisons, with full error messages preserved.
 </details>
 
----
+## Known Limitations
 
-## Documentation
+- Read-only tool: no edits, re-runs, or saves of the Aspen model, no closed-loop optimization, and no write-back to Aspen
+- Prerequisites: the standard parameter tables for Pipe sizing and Heat-Exchanger L2 are built in (compact numeric tables from GB/T 17395-2024, GB/T 20801.1-2025 and GB/T 28712.2-2023), so no user-supplied CSVs are required; pump $\text{NPSH}_a$ needs `PBUB` output (or manual $p_v$); component mass flows in balance reports need all stream compositions read
+- Piping limits: max **DN1000**; vacuum external-pressure buckling is an **elastic pre-screen only** (not a formal drawing check; use GB/T 150.3 charts above 300 °C); line friction covers only the suction/discharge circuits of the pump (**no plant-wide hydraulic balance**); GB 50235 pressure testing covers above-ground steel / nonferrous piping only (**not buried, cast-iron, or jacketed piping**)
+- Pumps & measured scope: only available $\text{NPSH}_a$ is computed; $\text{NPSH}_r$ must come from vendor curves and be entered in the ledger; COM capture is verified under `MET` / `METCBAR` unit sets, while `ENG` is derived by definition and not yet live-tested
+- Windows 10 / 11 with an interactive local desktop session only; the Aspen Plus COM interface does not exist on other platforms
+- Bundled samples and parameter tables are for demonstration, learning, and calculation logic only; they never replace official standards or engineer review
 
-**For users**: [`docs/install.md`](docs/install.md) (setup & troubleshooting) · [`docs/balance-report.md`](docs/balance-report.md) (balance reports) · three calculation manuals (`docs/casebook-*-calc-manual.docx`, exportable from the UI) · [`docs/README.md`](docs/README.md) (first table of the index)
-
-**For developers**: [`docs/README.md`](docs/README.md) (second table: architecture, sizing plans, API, archives) · [`app/README.md`](app/README.md) · [`docs/conventions.md`](docs/conventions.md) · [`docs/api.md`](docs/api.md)
-
-<details>
-<summary><strong>Expand for Repository Structure & CLI Reference</strong></summary>
-
-```text
-Casebook/
-├── start.cmd            # Windows launcher
-├── requirements.txt     # Python dependencies
-├── app/                 # Core source: aspen (COM), store (SQLite), design, export, api, web, cli
-├── tests/               # pytest regression suite
-├── tools/               # selftest, repair_cases, ui_sweep, check_public_safe, COM probes, packagers
-├── docs/                # Technical docs & three calculation manuals
-├── samples/             # Sanitized offline demo snapshot
-├── datasets/            # Built-in engineering parameter tables (numeric only) + provenance
-└── data/ / model/ / standards/  # [Local only, git-ignored] DB, models, and self-supplied standards
-```
-
-| Command | Description |
-| :--- | :--- |
-| `python -m app.cli --list` / `--read` / `--cases` / `--show N` | Headless CLI to list models, capture, and inspect cases |
-| `python -m tools.selftest [--db data/cases.db]` | Run 1,800+ offline self-tests and DB consistency checks |
-| `python -m pytest tests/ -q` | Run pytest suite (filterable by domain or `-k`) |
-| `python -m tools.repair_cases [--apply]` | Recompute legacy cases offline (dry-run by default) |
-| `python -m tools.balance_report --case N` / `make_pipe_schedule --case N` | Export balance reports or pipe schedule from CLI |
-| `python -m tools.check_public_safe` / `node tools/check_render.mjs` | Pre-release secret scanner / frontend render regression |
-| `python -m tools.build_exe` / `python -m tools.make_release` | Package desktop build and release archives |
-
-</details>
-
----
-
-## Recent Releases
+## Release History
 
 **Latest: [v1.11.1](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.11.1)** (Full history and binaries on [Releases](https://github.com/DonkeyHeng/Casebook/releases))
 
@@ -195,20 +208,22 @@ Casebook/
 - **v1.9.1**: Fixed vacuum design external pressure at 1.0 bar aligned with `-0.1` model codes; unified manual versioning and documentation.
 - **v1.9.0**: Completed piping strength basis—welded pipe $\varphi=0.85$ & GB/T 709 tolerance, temperature-interpolated vacuum modulus (`V16`), liquid static head, manual design pressure, and weld inspection check (`V17`).
 
----
+## Contributing
 
-## Contributing, Contact & Acknowledgements
-
-Issues and Pull Requests are welcome. Please read [`.github/CONTRIBUTING.md`](.github/CONTRIBUTING.md) and [`docs/conventions.md`](docs/conventions.md), keep all gates green (`ruff check .`, `ruff format --check .`, `pytest`, `python -m tools.selftest`, `node tools/check_render.mjs`, plus `tools.check_public_safe`), and **never commit `.apw`/`.bkp` models, copyrighted standards, or `data/`**. Report vulnerabilities privately via [`.github/SECURITY.md`](.github/SECURITY.md).
+Issues and Pull Requests are welcome. Before contributing, read [`.github/CONTRIBUTING.md`](.github/CONTRIBUTING.md) and [`docs/conventions.md`](docs/conventions.md); after changes, keep all gates green (`ruff check .`, `ruff format --check .`, `pytest`, `python -m tools.selftest`, `node tools/check_render.mjs`, plus `tools.check_public_safe`), and **never commit `.apw`/`.bkp` models, copyrighted standards, or `data/`**. Report vulnerabilities privately via [`.github/SECURITY.md`](.github/SECURITY.md).
 
 - **Contact**: QQ `2655972249` / WeChat `User_DonkeyHeng` (GitHub Issues preferred)
-- **License**: [Apache License 2.0](LICENSE)
-- **Acknowledgements**: The molar-flow self-check criterion (v1.7.1) was inspired by [kingsAir/cad-pfd-drafting](https://github.com/kingsAir/cad-pfd-drafting) (criterion only, no code copied). Thanks also to everyone sharing Aspen COM automation insights.
 
----
+## License
 
-## Data & Engineering Disclaimer
+This project is licensed under the [Apache License 2.0](LICENSE): free to use, modify, and redistribute, provided that the copyright and license notices are retained (full text in [`LICENSE`](LICENSE)).
 
-> The built-in parameter tables are public technical values compiled solely to run engineering calculation logic and for learning/exchange. They contain no standard text or copyrighted figures, cannot replace the currently valid official standards, and must not be used as the basis for actual engineering design, construction drawings, or safety verification. Always refer to the officially published, currently valid standards.
+## Acknowledgements
 
-See [`DISCLAIMER.md`](DISCLAIMER.md) and [`datasets/data-manifest.md`](datasets/data-manifest.md) for the full terms, data scope, and merge rules.
+- The molar-flow self-check criterion (v1.7.1) was inspired by [kingsAir/cad-pfd-drafting](https://github.com/kingsAir/cad-pfd-drafting) (criterion only, no code copied). Thanks also to everyone sharing Aspen automation and node-path insights.
+- Aspen Plus and related names are trademarks of Aspen Technology, Inc.; this project is not affiliated with the company and contains none of its software.
+
+## Cost
+
+- The tool is free under the Apache License 2.0; there is no cloud service and no usage fee
+- The only license you must supply is **Aspen Plus** (reading data requires an already-run licensed Aspen model)
