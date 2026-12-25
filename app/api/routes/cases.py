@@ -7,15 +7,17 @@
 
 from __future__ import annotations
 
-import json
-
 from app import component_names
-from app.api.serialize import row_to_dict
+from app.services.cases import CaseService
+from app.services.errors import ServiceError
 from app.store import db, flowsheet, impact
 
 
 class CaseRoutes:
     """工况域的路由与处理。"""
+
+    def _case_service(self) -> CaseService:
+        return CaseService(self.db_path)
 
     def _delete_case(self, raw_id: str) -> None:
         try:
@@ -23,25 +25,10 @@ class CaseRoutes:
         except ValueError:
             self._error("工况 id 必须是整数")
             return
-
-        conn = db.open_db(self.db_path)
         try:
-            case = db.get_case(conn, case_id)
-            if case is None:
-                self._error(f"没有 id={case_id} 的工况", 404)
-                return
-            removed = db.delete_case(conn, case_id)
-            self._json(
-                {
-                    "ok": True,
-                    "deleted": case_id,
-                    "model_name": case["model_name"],
-                    "read_at": case["read_at"],
-                    "removed": removed,
-                }
-            )
-        finally:
-            conn.close()
+            self._json(self._case_service().delete_case(case_id))
+        except ServiceError as exc:
+            self._error(exc.message, exc.status)
 
     def _inherit_sections(self, raw_id: str) -> None:
         """把同模型更早工况保存过的工段边界搬过来,省掉重新拉一遍。
@@ -199,35 +186,16 @@ class CaseRoutes:
         self._json(payload, 200 if ok else 500)
 
     def get_cases(self, m, query):
-        """GET /api/cases —— 工况列表。"""
-        conn = db.open_db(self.db_path)
-        try:
-            self._json([row_to_dict(r) for r in db.list_cases(conn)])
-        finally:
-            conn.close()
+        """GET /api/cases —— 工况列表(带来源标记 source_kind)。"""
+        self._json(self._case_service().list_cases())
 
     def get_case(self, conn, case, m, query):
         """GET /api/cases/{id} —— 单个工况详情(首页仪表盘要用连接条数与焓平衡四态)。"""
-        payload = row_to_dict(case)
-        payload["connection_count"] = len(db.read_connections(conn, int(m["case_id"])))
-        payload["balance_summary"] = db.balance_summary(conn, int(m["case_id"]))
-        for key in (
-            "reasons_json",
-            "status_json",
-            "tear_json",
-            "block_errors",
-            "block_warnings",
-        ):
-            if payload.get(key):
-                try:
-                    payload[key.replace("_json", "")] = json.loads(payload[key])
-                except (TypeError, ValueError):
-                    pass
-        self._json(payload)
+        self._json(self._case_service().case_detail(int(m["case_id"])))
 
     def get_case_streams(self, conn, case, m, query):
         """GET /api/cases/{id}/streams —— 流股表。"""
-        self._json([row_to_dict(r) for r in db.read_streams(conn, int(m["case_id"]))])
+        self._json(self._case_service().get_streams(int(m["case_id"])))
 
     def get_case_composition(self, conn, case, m, query):
         """GET /api/cases/{id}/streams/{流股}/composition —— 按需读单条流股组成。"""
@@ -309,7 +277,7 @@ class CaseRoutes:
 
     def get_case_connections(self, conn, case, m, query):
         """GET /api/cases/{id}/connections —— 设备 ↔ 流股连接关系。"""
-        self._json([row_to_dict(r) for r in db.read_connections(conn, int(m["case_id"]))])
+        self._json(self._case_service().get_connections(int(m["case_id"])))
 
     def get_case_flowsheet(self, conn, case, m, query):
         """GET /api/cases/{id}/flowsheet —— 流程图数据(节点 = 设备,边 = 流股)。"""
@@ -333,13 +301,11 @@ class CaseRoutes:
 
     def get_case_columns(self, conn, case, m, query):
         """GET /api/cases/{id}/columns —— 塔列表。"""
-        self._json([row_to_dict(r) for r in db.list_columns(conn, int(m["case_id"]))])
+        self._json(self._case_service().get_columns(int(m["case_id"])))
 
     def get_case_column_stages(self, conn, case, m, query):
         """GET /api/cases/{id}/columns/{块名} —— 塔逐板剖面。"""
-        self._json(
-            [row_to_dict(r) for r in db.read_column_stages(conn, int(m["case_id"]), m["block"])]
-        )
+        self._json(self._case_service().get_column_stages(int(m["case_id"]), m["block"]))
 
     def delete_case(self, m, query):
         """DELETE /api/cases/{id} —— 删掉一个工况及其明细。"""

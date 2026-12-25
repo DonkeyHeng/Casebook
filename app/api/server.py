@@ -56,6 +56,7 @@ from app.api.routes import (
     PumpRoutes,
 )
 from app.export.workbook import build_workbook  # noqa: F401 —— 自测从这里取
+from app.services.errors import ServiceError
 from app.store import db
 
 # 只读资源(网页、图标)与可写数据(data/)分开:打包成 exe 后前者在临时解包目录,
@@ -237,6 +238,8 @@ class Handler(
             pass
         except BadQuery as exc:  # 查询参数不合法:回 400,不要静默换默认值
             self._error(str(exc))
+        except ServiceError as exc:
+            self._error(exc.message, exc.status)
         except Exception as exc:  # 兜底,别让服务挂掉
             self._error(f"服务器内部错误:{type(exc).__name__}: {exc}", 500)
 
@@ -284,6 +287,8 @@ class Handler(
             self._error(str(exc), exc.status)
         except BadQuery as exc:
             self._error(str(exc))
+        except ServiceError as exc:
+            self._error(exc.message, exc.status)
         except Exception as exc:
             self._error(f"服务器内部错误:{type(exc).__name__}: {exc}", 500)
 
@@ -303,6 +308,8 @@ class Handler(
             pass
         except BadQuery as exc:
             self._error(str(exc))
+        except ServiceError as exc:
+            self._error(exc.message, exc.status)
         except Exception as exc:
             self._error(f"服务器内部错误:{type(exc).__name__}: {exc}", 500)
 

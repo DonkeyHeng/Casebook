@@ -124,8 +124,10 @@ def start(db_path: str, include_composition: bool = False) -> tuple[dict, bool]:
 def _run(db_path: str, include_composition: bool = False) -> None:
     # 延迟导入:没装 pywin32 的机器上服务本身还能起来,只在点按钮时给提示
     try:
-        from app.aspen import connect, reader
-        from app.store import db
+        from app.services.cases import CaseService
+        from app.services.errors import ServiceError
+        from app.services.live import LiveReadService
+        from app.services.sources import SnapshotReadOptions
     except Exception as exc:  # pragma: no cover - 只有环境坏掉才会进来
         _fail(
             f"缺少依赖:{type(exc).__name__}: {exc}\n\n"
@@ -134,14 +136,6 @@ def _run(db_path: str, include_composition: bool = False) -> None:
         return
 
     try:
-        try:
-            session = connect.attach()
-        except connect.AspenNotRunning as exc:
-            # 这句提示已经是人话(Aspen 没开 / 权限不一致 / 在沙箱里)
-            _fail(str(exc))
-            return
-
-        _update(model_path=session.model_path, phase="读取流股")
 
         def on_progress(done: int, total: int, label: str) -> None:
             _update(done=done, total=total, label=str(label))
@@ -150,33 +144,28 @@ def _run(db_path: str, include_composition: bool = False) -> None:
             # 勾了「顺带读组成」时,流股阶段会慢很多,阶段名里说清楚
             _phase(f"{name}(含组成)" if include_composition and name == "读取流股" else name)
 
-        case = reader.read_case(
-            session,
-            include_composition=include_composition,
-            progress=on_progress,
-            on_phase=on_phase,
-        )
-
-        _phase("写入工况库")
-        conn = db.open_db(db_path)
         try:
-            case_id = db.save_case(conn, case)
-        finally:
-            conn.close()
+            result = LiveReadService(CaseService(db_path)).read_and_save(
+                options=SnapshotReadOptions(include_composition=include_composition),
+                progress=on_progress,
+                on_phase=on_phase,
+                on_attached=lambda path: _update(model_path=path, phase="读取流股"),
+            )
+        except ServiceError as exc:
+            _fail(exc.message)
+            return
 
-        conv = case.get("convergence", {})
-        stats = case.get("stats", {})
-        gaps = case.get("unit_gaps") or {}
+        summary = result.summary
         _update(
             state="done",
             phase="完成",
-            case_id=case_id,
-            stream_count=stats.get("stream_count"),
-            block_count=stats.get("block_count"),
-            severity=conv.get("severity", ""),
-            converged=bool(conv.get("converged")),
-            unit_gaps=gaps.get("count", 0),
-            unit_units=gaps.get("units", []),
+            case_id=summary["case_id"],
+            stream_count=summary.get("stream_count"),
+            block_count=summary.get("block_count"),
+            severity=summary.get("severity", ""),
+            converged=bool(summary.get("converged")),
+            unit_gaps=summary.get("unit_gaps", 0),
+            unit_units=summary.get("unit_units", []),
             finished_at=time.time(),
             elapsed_sec=round(time.time() - (_state.get("started_at") or time.time()), 1),
         )
