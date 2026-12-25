@@ -1,18 +1,16 @@
 """工具脚本:塔剖面诊断、示例库安装、设备家族。
 
-用例正文原样搬自 `tools/selftest.py`(迁移到 pytest 时只改了位置)。
+用例由 pytest 与 `tests/_suite.py` 自动发现,无需手工登记清单。
 """
 
 from __future__ import annotations
 
 import shutil
 
+import pytest
+
 from app.store import db
-from tests._harness import (
-    REPO_ROOT,
-    check,
-    check_eq,
-)
+from tests._harness import REPO_ROOT, check, check_eq
 
 
 def test_probe_smoke() -> None:
@@ -175,3 +173,30 @@ def test_block_family() -> None:
         [f["key"] for f in fam.describe()],
         ["column", "heat", "flash", "react", "pump", "turbine", "move", "mix", "other"],
     )
+
+
+def test_selftest_db_only_skips_pytest_and_checks_temp_copy():
+    """--db-only 只做发现核对与临时副本库检查,不重复调 pytest。"""
+    from tools import selftest
+
+    calls = []
+    orig_main = pytest.main
+    pytest.main = lambda *a, **kw: calls.append((a, kw))
+    try:
+        rc = selftest.main(["--db-only", "--db", "samples/case-23-error.db"])
+    finally:
+        pytest.main = orig_main
+    check("--db-only 对样本库应通过", rc == 0)
+    check("--db-only 不应调用 pytest.main", calls == [])
+
+
+def test_selftest_db_only_requires_db_path():
+    """--db-only 不带 --db 时给出明确参数错误退出码 2。"""
+    from tools import selftest
+
+    code = None
+    try:
+        selftest.main(["--db-only"])
+    except SystemExit as exc:
+        code = exc.code
+    check("缺少 --db 时 parser.error 退出码应为 2", code == 2)
