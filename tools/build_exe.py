@@ -130,6 +130,9 @@ def main(argv: list[str] | None = None) -> int:
         f"{ROOT / 'docs' / 'casebook-pipe-calc-manual.docx'}{sep}docs",
         "--add-data",
         f"{ROOT / 'docs' / 'casebook-pump-calc-manual.docx'}{sep}docs",
+        # 显式收集全部 app 子模块:db 拆成子包、services 与未来来源适配器含函数内惰性 import
+        "--collect-submodules",
+        "app",
         "--paths",
         str(ROOT),
         "--distpath",

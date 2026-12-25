@@ -22,6 +22,12 @@ APP = ROOT / "app"
 ASPEN = APP / "aspen"
 READER = ASPEN / "reader.py"
 
+
+def _reader_sources() -> list[Path]:
+    """门面 reader.py 加拆分出的 reader_*.py 实现模块。"""
+    return [READER, *sorted(ASPEN.glob("reader_*.py"))]
+
+
 PLACEHOLDER = "{}"
 
 # 路径里必然出现、但名字不是全大写常量的节点。其余节点名从源码字面量里抽。
@@ -65,19 +71,20 @@ def normalize_path(text: str) -> str:
 
 @lru_cache(maxsize=1)
 def _module_constants() -> dict[str, object]:
-    """读 reader.py 的模块级常量（PV/VISC 候选路径就在那里）。"""
-    tree = ast.parse(READER.read_text(encoding="utf-8"))
+    """读 reader.py 与 reader_*.py 的模块级常量（PV/VISC 候选路径在 reader_fields.py）。"""
     found: dict[str, object] = {}
-    for node in tree.body:
-        if not isinstance(node, ast.Assign) or len(node.targets) != 1:
-            continue
-        target = node.targets[0]
-        if not isinstance(target, ast.Name):
-            continue
-        try:
-            found[target.id] = ast.literal_eval(node.value)
-        except (ValueError, TypeError, SyntaxError):
-            continue
+    for path in _reader_sources():
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in tree.body:
+            if not isinstance(node, ast.Assign) or len(node.targets) != 1:
+                continue
+            target = node.targets[0]
+            if not isinstance(target, ast.Name):
+                continue
+            try:
+                found[target.id] = ast.literal_eval(node.value)
+            except (ValueError, TypeError, SyntaxError):
+                continue
     return found
 
 
@@ -99,7 +106,7 @@ def node_names() -> frozenset[str]:
     names = set(_BASE_NODES)
     for rel in stream_rel_paths():
         names.update(part.lower() for part in rel.split("\\") if part)
-    text = READER.read_text(encoding="utf-8")
+    text = "\n".join(path.read_text(encoding="utf-8") for path in _reader_sources())
     names.update(match.group(1).lower() for match in re.finditer(r'"([A-Z][A-Z0-9_]{1,})"', text))
     return frozenset(names)
 
