@@ -53,7 +53,7 @@ Aspen Plus 的界面适合建模，不适合翻数据：核对流股组成、对
 | --- | --- |
 | 系统 | Windows 10 / 11 |
 | Aspen Plus | 正版 **Aspen Plus**（在 V15 实测，兼容 V11 / V12.1+ 常见节点布局）；需自备许可证 |
-| Python | 3.10 及以上（仅源码运行需要；免安装版不需要） |
+| Python | 3.13 及以上（仅源码运行需要；免安装版不需要） |
 | 依赖 | `pywin32`、`openpyxl`、`python-docx`（源码运行执行 `pip install -r requirements.txt`）；前端零构建，不需要 Node |
 | 会话 | 必须在**本地真实桌面会话**中运行，并与 Aspen Plus 保持**相同的权限级别** |
 | 浏览器 | 现代浏览器（Edge / Chrome）；免安装版内置 WebView2 窗口，不依赖浏览器 |
@@ -65,7 +65,7 @@ Aspen Plus 的界面适合建模，不适合翻数据：核对流股组成、对
 | 使用方式 | 操作步骤 |
 | :--- | :--- |
 | **免安装版（推荐）** | 前往 [Releases](https://github.com/DonkeyHeng/Casebook/releases) 下载 `Casebook-windows-x64.zip`（约 40 MB），解压后双击 `Casebook-Desktop.exe` 即可运行（内置 WebView2 窗口，不依赖浏览器）。 |
-| **源码运行（Python 3.10+）** | 克隆源码后双击根目录 **`start.cmd`** 启动（自动检查依赖并打开窗口，关窗自动退出后台服务）。 |
+| **源码运行（Python 3.13+）** | 克隆源码后双击根目录 **`start.cmd`** 启动（自动检查依赖并打开窗口，关窗自动退出后台服务）。 |
 | **安装排错** | 详见 **[docs/install.md](docs/install.md)**（纯文本版见 [`docs/install-text.txt`](docs/install-text.txt)）。 |
 
 ```bash
@@ -119,7 +119,9 @@ python -m app.api   # 启动后自动打开应用窗口（默认 http://127.0.0.
 Casebook/
 ├── start.cmd            # Windows 一键启动脚本
 ├── requirements.txt     # Python 依赖清单
-├── app/                 # 核心源码：aspen(COM)、store(SQLite)、design(计算)、export(导出)、api、web、cli
+├── pyproject.toml       # ruff lint/format 与 pytest 统一配置
+├── package.json         # 仅声明 "type": "module",供 Node 20+ 原生装载前端 ESM(零 npm 依赖)
+├── app/                 # 核心源码：aspen(COM)、store(SQLite,db 子包)、design(计算)、export(导出)、services(服务层)、api、web、cli
 ├── tests/               # pytest 回归用例集
 ├── tools/               # 自测入口、历史回算、界面巡检、脱敏扫描、字段探针与打包脚本
 ├── docs/                # 技术文档与三册计算说明书
@@ -131,7 +133,7 @@ Casebook/
 | 命令 | 用途 |
 | :--- | :--- |
 | `python -m app.cli --list` / `--read` / `--cases` / `--show N` | 命令行列出模型、读取工况与查看明细 |
-| `python -m tools.selftest [--db data/cases.db]` | 运行 1,800+ 项离线自动化自测与库一致性校验 |
+| `python -m tools.selftest [--db data/cases.db]` | 离线自测统一入口（优先经 pytest 跑全部用例；`--db` 在临时副本上做库一致性只读检查） |
 | `python -m pytest tests/ -q` | pytest 回归测试入口（支持按域或 `-k` 筛选） |
 | `python -m tools.repair_cases [--apply]` | 规则升级后离线回算历史工况（默认 dry-run） |
 | `python -m tools.balance_report --case N` / `make_pipe_schedule --case N` | 命令行导出物能衡算报告 / 管道选型一览表 |

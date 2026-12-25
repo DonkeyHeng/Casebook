@@ -53,7 +53,7 @@ The Aspen Plus interface is built for modeling, not for digging through data: ch
 | --- | --- |
 | OS | Windows 10 / 11 |
 | Aspen Plus | Licensed **Aspen Plus** (verified on V15; compatible with V11 / V12.1+ layouts) |
-| Python | 3.10+ (source runs only; not needed for the Windows bundle) |
+| Python | 3.13+ (source runs only; not needed for the Windows bundle) |
 | Dependencies | `pywin32`, `openpyxl`, `python-docx` (`pip install -r requirements.txt` for source runs); zero-build frontend, no Node required |
 | Session | Must run in an **interactive local desktop session** at the **same privilege level** as Aspen Plus |
 | Browser | A modern browser (Edge / Chrome); the Windows bundle embeds a WebView2 window and needs no browser |
@@ -65,7 +65,7 @@ The Aspen Plus interface is built for modeling, not for digging through data: ch
 | Method | Steps |
 | :--- | :--- |
 | **Windows Bundle (Recommended)** | Download `Casebook-windows-x64.zip` (~40 MB) from [Releases](https://github.com/DonkeyHeng/Casebook/releases), extract, and run `Casebook-Desktop.exe` (native WebView2 window, no browser required). |
-| **From Source (Python 3.10+)** | Clone the repo and double-click **`start.cmd`** (checks dependencies, launches the window, and stops the server on close). |
+| **From Source (Python 3.13+)** | Clone the repo and double-click **`start.cmd`** (checks dependencies, launches the window, and stops the server on close). |
 | **Troubleshooting** | See **[docs/install.md](docs/install.md)** (plain text: [`docs/install-text.txt`](docs/install-text.txt)). |
 
 ```bash
@@ -119,7 +119,9 @@ The repository ships no `data/cases.db` (local databases are not committed); an 
 Casebook/
 ├── start.cmd            # Windows launcher
 ├── requirements.txt     # Python dependencies
-├── app/                 # Core source: aspen (COM), store (SQLite), design, export, api, web, cli
+├── pyproject.toml       # Unified ruff lint/format and pytest configuration
+├── package.json         # Declares "type": "module" for Node 20+ ESM loading (zero npm deps)
+├── app/                 # Core source: aspen (COM), store (SQLite db package), design, export, services, api, web, cli
 ├── tests/               # pytest regression suite
 ├── tools/               # selftest, repair_cases, ui_sweep, check_public_safe, COM probes, packagers
 ├── docs/                # Technical docs & three calculation manuals
@@ -131,7 +133,7 @@ Casebook/
 | Command | Description |
 | :--- | :--- |
 | `python -m app.cli --list` / `--read` / `--cases` / `--show N` | Headless CLI to list models, capture, and inspect cases |
-| `python -m tools.selftest [--db data/cases.db]` | Run 1,800+ offline self-tests and DB consistency checks |
+| `python -m tools.selftest [--db data/cases.db]` | Offline self-test entry (runs full pytest suite when available; `--db` checks a temp copy without touching the source DB) |
 | `python -m pytest tests/ -q` | Run pytest suite (filterable by domain or `-k`) |
 | `python -m tools.repair_cases [--apply]` | Recompute legacy cases offline (dry-run by default) |
 | `python -m tools.balance_report --case N` / `make_pipe_schedule --case N` | Export balance reports or pipe schedule from CLI |

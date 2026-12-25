@@ -14,6 +14,9 @@
 - 目录名用小写 **kebab-case**:`app/`、`tools/`、`samples/`、`docs/`、`standards/`。
   Python 包 / 模块目录例外,用 **snake_case**(`tools/std_transcribe/`)与导入名保持一致。
 - Python 模块与脚本用 **snake_case**:`fill_composition.py`、`read_job.py`。
+- 大模块拆分保持门面路径不变(`reader.py`、`aipack.py`、`store/db/__init__.py`),实现子模块
+  用 `<主题>_<子域>.py`(如 `reader_blocks.py`、`aipack_csv.py`);前端同域拆同级 kebab-case
+  兄弟模块(如 `pipe-base.js`、`pipe-cells.js`),原入口 re-export / 聚合兼容旧引用。
 - 数据与样本文件用小写连字符:`case-23-error.db`、`GBT-17395-2024.pdf`。
 - 标准编号统一写成 `GBT-<号>-<年>.pdf`、`SH-T-<号>-<年>.pdf`、`HG-T-<号>-<年>.文本`。
 - 图标固定三个名字:`assets/app-icon.ico`、`assets/app-icon_256.png`、源图 `assets/icon-source.jpg`。
@@ -24,7 +27,7 @@
 
 | 内容 | 位置 | 说明 |
 | --- | --- | --- |
-| 应用代码 | `app/<层>/` | 六层:aspen(只读 Aspen)、store(本地库)、api(HTTP 与路由)、design(计算与取数适配,纯计算不碰 Aspen)、export(数据 → .docx / .xlsx / zip)、web(前端页面);依赖单向,见 [`app/README.md`](../app/README.md) |
+| 应用代码 | `app/<层>/` | 基础层:aspen(只读 Aspen)、store(本地库,`store/db/` 子包)、design(纯计算)、export(数据 → 文件)、provenance/values 等中性模块;应用服务层 `app/services/`(工况读写、实时读取网关、多来源适配、审批);入口适配层 `api`(HTTP 与路由)、`cli.py`、`web`(前端页面)。依赖单向,见 [`app/README.md`](../app/README.md) |
 | 调试 / 回算脚本 | `tools/` | 一次只有一个职责;不塞进 `app/` |
 | 文档 | `docs/` | kebab-case;新文档必须进 [`docs/README.md`](README.md) 索引 |
 | 公开样本 | `samples/` | 唯一允许入库的 `.db`,必须脱敏,见 [`samples/README.md`](../samples/README.md) |
