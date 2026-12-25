@@ -1,6 +1,6 @@
 """工况库:库内一致性、模型身份与选型台账、λ 口径持久化。
 
-用例正文原样搬自 `tools/selftest.py`(迁移到 pytest 时只改了位置)。
+用例由 pytest 与 `tests/_suite.py` 自动发现,无需手工登记清单。
 """
 
 from __future__ import annotations
@@ -21,9 +21,22 @@ def check_db(db_path: str) -> None:
     名字不叫 test_ 是有意的:它要一个库路径参数,pytest 收不了带必填参数的用例。
     由 `tools/selftest.py --db <库>` 调用。
     """
-    from app.store import db
+    from pathlib import Path
 
-    conn = db.open_db(db_path)
+    from app.store import db
+    from tests._harness import scratch_dir
+
+    source = Path(db_path)
+    if not source.is_file():
+        raise FileNotFoundError(f"工况库不存在:{db_path}")
+    # 在临时副本上跑 open_db(可能触发 schema 迁移),绝不写用户传入的原库
+    scratch = scratch_dir("check-db")
+    copy_path = scratch / source.name
+    import shutil
+
+    shutil.copyfile(source, copy_path)
+
+    conn = db.open_db(str(copy_path))
     try:
         cases = conn.execute("SELECT * FROM cases ORDER BY id").fetchall()
         if not cases:
