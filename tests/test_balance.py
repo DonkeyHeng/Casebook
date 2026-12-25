@@ -1,12 +1,11 @@
 """焓平衡与物料衡算、能量衡算的判定口径。
 
-用例正文原样搬自 `tools/selftest.py`(迁移到 pytest 时只改了位置)。
+用例由 pytest 与 `tests/_suite.py` 自动发现,无需手工登记清单。
 """
 
 from __future__ import annotations
 
 import shutil
-from pathlib import Path
 
 from app.aspen import balance as balance_rules
 from app.design import energy_report as energy_rules
@@ -25,6 +24,7 @@ from tests._harness import (
     check,
     check_close,
     check_eq,
+    scratch_dir,
 )
 
 
@@ -531,7 +531,7 @@ def test_mass_balance() -> None:
 
     # ⑯ 阳性夹具:在样本库副本上删一条进口连接,造出真实的 >0.5% 越界
     #    真实 9 个工况 0 越界,「标红」路径只能这样撞出来(不需要 Aspen)。
-    scratch = Path("data/preview/_selftest-mass.db")
+    scratch = scratch_dir("scratch") / "_selftest-mass.db"
     scratch.parent.mkdir(parents=True, exist_ok=True)
     try:
         shutil.copyfile("samples/case-23-error.db", scratch)

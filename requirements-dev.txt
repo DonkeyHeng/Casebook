@@ -5,7 +5,7 @@
 # 静态检查(CI 里跑 ruff check / ruff format --check)
 ruff>=0.14
 
-# 自测框架(tools/selftest.py 仍可独立跑;tests/ 下的用例用 pytest)
+# 自测框架(tools/selftest.py 有 pytest 时直接全量跑它;无 pytest 时降级并明示跳过项)
 pytest>=8.4
 
 # 只有 tools/build_exe.py 打 exe 时需要;不装不影响任何自测

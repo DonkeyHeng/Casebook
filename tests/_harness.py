@@ -9,6 +9,9 @@
 
 from __future__ import annotations
 
+import atexit
+import shutil
+import tempfile
 from pathlib import Path
 
 # 仓库根:用例要从这里找 samples/、data/ 这些路径。tools/ 与 tests/ 都直接挂在
@@ -17,6 +20,15 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 PASSED: list[str] = []
 FAILED: list[tuple[str, str]] = []
+
+
+def scratch_dir(label: str = "test") -> Path:
+    """创建系统临时目录并登记退出时清理;测试绝不往仓库 data/ 或根目录写临时文件。"""
+    path = Path(tempfile.mkdtemp(prefix=f"casebook-{label}-"))
+    atexit.register(shutil.rmtree, str(path), True)
+    return path
+
+
 SKIPPED: list[str] = []
 
 

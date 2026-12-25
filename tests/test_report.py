@@ -1,12 +1,11 @@
 """衡算报告、物料宽表、波及范围、三个出口的一致性。
 
-用例正文原样搬自 `tools/selftest.py`(迁移到 pytest 时只改了位置)。
+用例由 pytest 与 `tests/_suite.py` 自动发现,无需手工登记清单。
 """
 
 from __future__ import annotations
 
 import shutil
-from pathlib import Path
 
 from app.design import mass_balance as mass_rules
 from app.design import stream_table as stream_rules
@@ -18,6 +17,7 @@ from tests._harness import (
     _mb_conns,
     check,
     check_eq,
+    scratch_dir,
 )
 
 
@@ -120,7 +120,7 @@ def test_report_export() -> None:
     """report_export:数据组装 + .docx 渲染(缺 python-docx 时不算失败)。"""
     from app.export import report as report_export
 
-    scratch = Path("data/preview/_selftest-report.db")
+    scratch = scratch_dir("scratch") / "_selftest-report.db"
     scratch.parent.mkdir(parents=True, exist_ok=True)
     try:
         shutil.copyfile("samples/case-23-error.db", scratch)
@@ -199,7 +199,7 @@ def test_report_picked() -> None:
 
     from app.export import report as report_export
 
-    scratch = Path("data/preview/_selftest-report-picked.db")
+    scratch = scratch_dir("scratch") / "_selftest-report-picked.db"
     scratch.parent.mkdir(parents=True, exist_ok=True)
     try:
         shutil.copyfile("samples/case-23-error.db", scratch)
@@ -298,7 +298,11 @@ def test_export_consistency() -> None:
     if not _Path("data/cases.db").is_file():
         print("  跳过:没有 data/cases.db")
         return
-    conn = db.open_db("data/cases.db")
+    from tests._harness import scratch_dir
+
+    local_copy = scratch_dir("report-local-db") / "cases.db"
+    shutil.copyfile("data/cases.db", local_copy)
+    conn = db.open_db(str(local_copy))
     try:
         best = None
         for row in conn.execute("SELECT id FROM cases"):

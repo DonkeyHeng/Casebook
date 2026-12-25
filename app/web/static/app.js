@@ -383,7 +383,7 @@ function bindEvents() {
   document.getElementById("deleteBtn").addEventListener("click", deleteCurrentCase);
 }
 
-async function init() {
+export async function init() {
   initTheme();
   bindEvents();
   loadAppVersion();   // 本地常量,不联网;失败也不影响主流程
@@ -427,4 +427,7 @@ async function init() {
   await resumeReadIfRunning();
 }
 
-init();
+// 浏览器直接加载时自动启动;测试或宿主以模块导入前设 __CASEBOOK_NO_AUTO_INIT__ = true 可关闭自启。
+if (globalThis.__CASEBOOK_NO_AUTO_INIT__ !== true) {
+  init();
+}

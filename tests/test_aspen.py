@@ -1,6 +1,6 @@
 """读取层:单位表、节点树夹具回放、组成与组分字典。
 
-用例正文原样搬自 `tools/selftest.py`(迁移到 pytest 时只改了位置)。
+用例由 pytest 与 `tests/_suite.py` 自动发现,无需手工登记清单。
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ from tests._harness import (
     check,
     check_close,
     check_eq,
+    scratch_dir,
 )
 from tools import fake_session
 
@@ -76,7 +77,6 @@ def test_fixtures() -> None:
     这些分支用真实工况一次都撞不上(现有 4 份模型都有塔有泵、全单相),
     所以只能造 —— 用假 dict 喂纯函数,或者在副本库上删一条连接。
     """
-    from pathlib import Path
 
     from app.design import block_family as fam
     from app.design import pump as pump_rules
@@ -107,7 +107,7 @@ def test_fixtures() -> None:
     check_eq("夹具③ 未知类型进计数", fam.counts([{"type": "Welding"}]), {"other": 1})
 
     # ④ 泵缺进出口流股:压力取不到、回填不能炸(副本库上真跑一次)
-    scratch = Path("data/preview/_selftest-fixture.db")
+    scratch = scratch_dir("scratch") / "_selftest-fixture.db"
     scratch.parent.mkdir(parents=True, exist_ok=True)
     try:
         conn = db.open_db(str(scratch))
@@ -456,7 +456,7 @@ def test_composition_replace() -> None:
     if not src.is_file():
         check("组成替换: 跳过(仓库里没有内置示例库)", True)
         return
-    tmp = root / "data" / "preview" / "_selftest-comp"
+    tmp = scratch_dir("comp")
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir(parents=True, exist_ok=True)
     shutil.copy2(src, tmp / "c.db")
@@ -636,8 +636,7 @@ def test_component_dict() -> None:
     # .apw 是二进制、没有文本组分段;同目录有同名 .bkp 时必须自动回退到它
     import shutil as _shutil
 
-    root0 = REPO_ROOT
-    sibling = root0 / "data" / "preview" / "_selftest-bkp-apw"
+    sibling = scratch_dir("bkp-apw")
     _shutil.rmtree(sibling, ignore_errors=True)
     sibling.mkdir(parents=True, exist_ok=True)
     try:
@@ -650,10 +649,9 @@ def test_component_dict() -> None:
         _shutil.rmtree(sibling, ignore_errors=True)
 
     # COM 一个 CAS 都读不到时,必须自动翻模型文件(端到端,不需要 Aspen)
-    # 落在 data/preview 下而不是系统临时目录:沙箱对系统 temp 的删除会拒绝(实测 WinError 5)
     import shutil
 
-    tmpdir = REPO_ROOT / "data" / "preview" / "_selftest-bkp"
+    tmpdir = scratch_dir("bkp")
     shutil.rmtree(tmpdir, ignore_errors=True)
     tmpdir.mkdir(parents=True, exist_ok=True)
     try:
@@ -681,7 +679,7 @@ def test_component_dict() -> None:
     if not src.is_file():
         check("组分字典: 表读写跳过(仓库里没有内置示例库)", True)
         return
-    tmp = root / "data" / "preview" / "_selftest-compdict"
+    tmp = scratch_dir("compdict")
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir(parents=True, exist_ok=True)
     shutil.copy2(src, tmp / "c.db")

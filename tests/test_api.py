@@ -1,6 +1,6 @@
 """HTTP 入口:请求体校验、静态路径、路由表。
 
-用例正文原样搬自 `tools/selftest.py`(迁移到 pytest 时只改了位置)。
+用例由 pytest 与 `tests/_suite.py` 自动发现,无需手工登记清单。
 """
 
 from __future__ import annotations
@@ -10,6 +10,7 @@ import shutil
 from tests._harness import (
     REPO_ROOT,
     check,
+    scratch_dir,
 )
 
 
@@ -166,11 +167,16 @@ def test_routes() -> None:
 
     # 只读 GET 全跑一遍:把 {case_id} 换成样本库里的工况,{块名}/{流股} 用真名字
     root = REPO_ROOT
-    sample = root / "samples" / "case-23-error.db"
-    if not sample.is_file():
+    src_sample = root / "samples" / "case-23-error.db"
+    if not src_sample.is_file():
         print("  找不到样本库,跳过实跑")
         return
+    import shutil
     import sqlite3
+
+    # open_db 会做 schema 迁移;先复制到系统临时目录,绝不改写受版本控制的样本库
+    sample = scratch_dir("api-routes") / "sample.db"
+    shutil.copyfile(src_sample, sample)
 
     conn = sqlite3.connect(sample)
     try:

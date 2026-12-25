@@ -6,11 +6,10 @@
 from __future__ import annotations
 
 import math
-from pathlib import Path
 
 from app.design import pump as pump_rules
 from app.design import pump_line, pump_selection
-from tests._harness import check, check_eq
+from tests._harness import check, check_eq, scratch_dir
 
 
 def test_selection_head_decimal_boundaries():
@@ -512,7 +511,6 @@ def test_line_http_roundtrip():
     import json as jsonlib
     import shutil
     import sqlite3
-    import tempfile
     import threading
     import urllib.error
     import urllib.request
@@ -525,7 +523,7 @@ def test_line_http_roundtrip():
     if not sample.is_file():
         print("  找不到样本库,跳过 HTTP 实跑")
         return
-    tmp = Path(tempfile.mkdtemp())
+    tmp = scratch_dir("pump-line")
     db_file = tmp / "case.db"
     shutil.copy(sample, db_file)
     conn = sqlite3.connect(db_file)
