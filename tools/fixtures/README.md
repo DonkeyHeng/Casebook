@@ -2,8 +2,8 @@
 
 > **面向开发者**：本目录为源码/测试/维护脚本，普通软件使用者无需阅读或修改此处内容。
 
-给 `tools/selftest.py` 的 `test_reader_fixture*()` 回放用的**脱敏节点树**。
-它们让 `app/aspen/reader.py` 能在**不装 Aspen、不装 pywin32**的机器上被整链验证:
+给 `tests/test_aspen.py` 的 `test_reader_fixture()` / `test_reader_fixture_real()` 回放用的**脱敏节点树**（pytest 与 `tools/selftest.py` 都会跑到）。
+它们让 Aspen 读取层(`app/aspen/reader.py` 门面及 `reader_*.py` 实现子模块)能在**不装 Aspen、不装 pywin32**的机器上被整链验证:
 从流股表一直查到焓平衡、单位缺口与组分字典。
 
 | 目录 | 来源 | 内容 | 守住什么 |
@@ -101,7 +101,7 @@ EOF
   等于脱敏门禁失效 —— 单份夹具必须远小于 2 MB。
 - **`meta.truncated` 必须是 `false`**。撞到 `--cap` 时脚本会返回非 0 并标记,
   这种夹具是残缺的,reader 会静默读到空值,不要接进用例。
-- **`reader.py` 新增要读的字段,要同步扩 `dump_fixture.py` 的白名单并重采**;
+- **读取层新增要读的字段(`reader_fields.py` 或各 `reader_*.py` 模块),要同步扩 `dump_fixture.py` 的白名单(`STREAM_OUTPUT_KEEP` / `BLOCK_OUTPUT_KEEP` / `BLOCK_INPUT_KEEP`)并重采**;
   `test_reader_fixture_real()` 里有一条"白名单覆盖 reader 依赖字段"的栅栏会先红。
 - **夹具是观测记录,不是真值**。它能证明"结构没漂、换算没断",证明不了"这个读数对";
   读数对不对以 `probe_*.py` 的真机实测为准(见 `docs/aspen-field-map.md`)。

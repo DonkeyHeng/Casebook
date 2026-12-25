@@ -9,7 +9,7 @@
 
 | 内容 | 是什么 | 丢失的后果 |
 | --- | --- | --- |
-| `cases.db` | 全部历史工况：流股、设备、塔板剖面、连接关系、管路与泵的选型记录 | 历史工况全部丢失，只能回 Aspen 重新读取 |
+| `cases.db` | 全部历史工况：流股、设备、塔板剖面、连接关系、管路与泵的选型记录、换热器设计与选型记录、工况来源信息 | 历史工况全部丢失，只能回 Aspen 重新读取 |
 | `config/` | 本机配置：`sections.json`（衡算报告确认过的工段边界，含真实位号）、`piping-classes.json`（管道页「等级表」保存的规则） | 回到默认：工段按设备名自动推草稿，管道等级表为空 |
 
 - **备份**：先停止 Casebook（关闭桌面窗口，或停掉源码模式的服务），把 `cases.db` 与 `config/` 整个复制到别处即可。`cases.db` 是单文件库，没有额外的日志文件。
@@ -49,7 +49,7 @@
 
 | 路径 | 说明 |
 | --- | --- |
-| `cases.db` | SQLite 工况库。主表 `cases` / `streams` / `stream_components` / `components` / `component_cas` / `blocks` / `column_stages` / `connections`；另有 `pipe_run`（两侧管段 L / Σζ / 人工 DN，带版本号）、`pipe_setting`（管道页参数）、`pump_selection`（选型台账）、`pump_design`（旧版兼容） |
+| `cases.db` | SQLite 工况库（共 15 张表，以 `app/store/db/schema.py` 的 `CREATE TABLE` 为准）。主表 `cases` / `streams` / `stream_components` / `components` / `component_cas` / `blocks` / `column_stages` / `connections`；管路与泵 `pipe_run`（两侧管段 L / Σζ / 人工 DN，带版本号）、`pipe_setting`（管道页参数）、`pump_selection`（选型台账）、`pump_design`（旧版兼容）；换热器 `hx_design`（设计输入）、`hx_selection`（选型台账）、`hx_props`（按需读取并缓存的四端流股物性）。`cases` 另含 `model_hash`（模型内容 sha256，老库补列为 NULL 时退回文件名键）与来源列 `source_kind` / `source_json`（见下） |
 | `config/` | `sections.json`（工段边界，含真实位号）与 `piping-classes.json`（管道等级表，导入后才有） |
 | `preview/std/docx/*.csv` | 老位置的三张管路标准表 CSV；没有版本指针时从这里读取（**丢了要重新录入**，见 [`docs/pipe-standards-index.md`](../docs/pipe-standards-index.md)） |
 | `preview/std/versions/<时间戳>/` + `preview/std/current.txt` | 新导入走版本化目录：每次导入一整套 CSV，`current.txt` 指向当前生效版本，避免新旧表混用 |
@@ -59,6 +59,19 @@
 | `preview/dist/` | 发布包：`Casebook-<版本>.zip`、`Casebook-windows-x64.zip`、`Casebook.exe`（`tools/make_release.py` 生成） ✅ 可删，留最新一版即可，历史版本在 GitHub Releases |
 | `probe_topology.txt` | 拓扑 / 焓值探测报告（`tools/probe_topology.bat` 生成） ✅ 可再生 |
 | `server.pid` | 服务启动时写的进程号（`tools/stop.py`、`tools/server_state.py` 用它判断与停服务） ✅ 停服务后即删 |
+
+### `cases.source_kind` / `source_json` 与存储层代码位置
+
+- 存储层位于 `app/store/db/` 子包：`schema.py`（建表、`init_schema` 自动 `ALTER TABLE` 补列与 `open_db`）、
+  `writer.py`（`save_case` 单事务写入）、`queries.py`（流股 / 设备 / 连接等查询）、`components.py` /
+  `pumps.py` / `lines.py` / `heat.py`（各领域读写）；公共接口全部由包门面 `app/store/db/__init__.py`
+  统一导出，外部 `from app.store import db; db.xxx(...)` 用法不变。旧库打开时会自动补齐新表与新列，无需手工迁移。
+- `source_kind`：`TEXT NOT NULL DEFAULT 'aspen_com'`，取值与 `app/provenance.py` 的 `SourceKind` 一致——
+  `aspen_com`（Aspen COM 实时读取）/ `aspen_bkp`（离线 `.bkp` 导入，预留）/ `csv_template` / `xlsx_template`（分层模板导入，预留）。
+  老库补列后默认 `'aspen_com'`。
+- `source_json`：`SourceInfo` 序列化后的 JSON（对应字段 `origin`（来源路径或描述）、`sha256`（内容哈希，可空）、
+  `parser_version`、`warnings` 与 `gaps`（告警与物理缺项清单））；老库或旧记录无 `source_json` 时，
+  `CaseService` 来源查询按 `source_kind` 回填兼容（见 `app/services/cases.py`）。
 
 ### 回算历史工况
 

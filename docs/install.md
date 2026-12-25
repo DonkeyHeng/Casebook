@@ -84,13 +84,13 @@ cd Casebook
 
 ### 3.1 装 Python
 
-到 <https://www.python.org/downloads/windows/> 下载 **Python 3.12 或更新的 64 位安装包**,
+到 <https://www.python.org/downloads/windows/> 下载 **Python 3.13 或更新的 64 位安装包**,
 安装第一屏**务必勾上 `Add python.exe to PATH`**,然后一路下一步。
 
 装完**新开一个**命令行窗口验证:
 
 ```bash
-python --version          # 应该显示 Python 3.1x.x
+python --version          # 应该显示 Python 3.13.x 或更高
 python -m pip --version   # 应该显示 pip 版本
 ```
 
@@ -239,9 +239,9 @@ Windows 包(exe,示例库已经打进程序里):双击 `Casebook.exe` 打开界�
 | 内容 | 位置 | 要不要备份 |
 | --- | --- | --- |
 | 工况库(所有读过的快照) | `data/cases.db` | **要** |
-| 自定义标准表(覆盖/扩展内置表) | `data/preview/std/docx/*.csv`、`data/preview/hx-std/…` | 建议要(内置表本身在程序目录 `datasets/`,无需备份) |
+| 自定义标准表(覆盖/扩展内置表) | 管路:`data/preview/std/versions/` 与指针 `data/preview/std/current.txt`;换热:`data/preview/hx-std/versions/` 与指针 `data/preview/hx-std/active.txt` | 建议要(内置表本身在程序目录 `datasets/`,无需备份;早期无版本指针的旧目录 `std/docx/` 仅作回退读取) |
 | 管道等级表配置 | `data/config/piping-classes.json` | 建议要 |
-| 导出物(Excel / AI 包) | 你自己选的保存位置 | —— |
+| 导出物(Excel / Word / AI 包) | 源码浏览器版:浏览器下载目录;桌面版自动写入 `data/exports/` | —— |
 
 `data/` 整个目录都不入库、不上传,换机器拷走它就行。
 
@@ -287,5 +287,5 @@ Windows 包(exe,示例库已经打进程序里):双击 `Casebook.exe` 打开界�
 
 ### 实现备注
 
-- 旧库升级的加列迁移在 `app/store/db.py` 的 `init_schema`(`ALTER TABLE … ADD COLUMN`),不需要手工改库。
+- 旧库升级的建表与加列迁移在 `app/store/db/schema.py` 的 `init_schema`(`CREATE TABLE IF NOT EXISTS` 与 `ALTER TABLE … ADD COLUMN`,由包门面 `app.store.db` 导出;含 `cases.source_kind` / `source_json` 来源列),不需要手工改库。
 - 改安装步骤时同步 [`install-text.txt`](install-text.txt)(发布包根目录里改名为 `安装说明.txt`)。

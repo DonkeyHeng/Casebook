@@ -95,7 +95,7 @@
 
 ### 5.1 体积流量从哪来(实测澄清)
 
-本工具**不需要自己换算**体积流量:Aspen 直接给操作条件下的体积流量,`reader.py` 已按
+本工具**不需要自己换算**体积流量:Aspen 直接给操作条件下的体积流量,`app/aspen/reader_streams.py`（门面 `reader.py` 导出）已按
 `RES_VOLFLOW` 读取并统一换算为 m³/h(`units.py` 的 `volume_flow`)。现有 4 个工况 **100% 有值**(98/98、121/121)。
 
 实测自洽性检查(2026-11-01):
@@ -572,7 +572,7 @@ PG-0244(真空 DN200)外压筛查 t_min=2.0 mm、实选 4.5 mm。
 
 ### 19.1 非物流剔除 + 真空阈值 95.0 kPa
 
-- **读快照时按类型过滤**:`app/aspen/reader.py::stream_type()` 读 `\Data\Streams\<id>`
+- **读快照时按类型过滤**:`app/aspen/reader_streams.py::stream_type()`（门面 `reader.py` 导出） 读 `\Data\Streams\<id>`
   节点属性 6(实测 `MATERIAL` / `HEAT` / `WORK`),随工况写入 `streams.stream_type`。
   选型侧 `pipe.is_material_stream()` 只放 MATERIAL 进主表 —— 热量流 `Q1`–`Q4` 与功流
   **既不进主表,也不进表末《未选型流股》清单**(它们不是"漏选的管线")。

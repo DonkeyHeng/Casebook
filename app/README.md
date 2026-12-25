@@ -18,7 +18,7 @@ app/
     sources.py      CaseSourceAdapter 协议、SourceRegistry、normalize_snapshot(只补容器不补物理值)
     cases.py        CaseService:短连接读写、来源元数据读写与旧库回填兼容
     live.py         LiveAspenGateway 协议、ComAspenGateway 与 LiveReadService(实时读取→入库)
-  cli.py     命令行入口:list / read / cases / show(不启 HTTP;支持 --json 输出纯 JSON 到 stdout)
+  cli.py     命令行入口:--list / --read / --cases / --show ID 四个 flag(不启 HTTP;支持 --json 让 stdout 只输出 JSON)
   desktop.py 桌面壳入口:内置 WebView2 窗口,导出落到 data/exports/
   aspen/   与 Aspen COM 打交道的唯一地方
     connect.py    附着已打开的 Aspen 实例,把 COM 异常翻成可读的提示
@@ -62,7 +62,8 @@ app/
                     十步里各步的独立函数:相态与目标流速、选 DN(含 DN1000 容差)、
                     设计压力/温度/σ、壁厚与圆整、PN 与等级号
       step_test.py  GB 50235-2010 §8.6 试压压力与屈服校核(纯函数)
-      data.py       标准表门面 + 有状态加载与可变快照(路径、指针、等级表配置、快照刷新都在本模块)
+      data.py       标准表门面 + 有状态加载与可变快照(路径、指针、等级表配置、快照刷新都在本模块;
+                    缺表抛 TablesNotReady,绝不以 0 硬算)
       std_tables.py 纯常量表(壁厚偏差、Y 值、PN/材质代号、DN→外径、R1E 参数等)
       std_csv.py / std_rules.py  纯 CSV 解析/模板校验与纯壁厚/负偏差规则(不碰运行期全局状态)
       overrides.py  人工覆盖(DN,或自定义外径 + 壁厚)与自动选档的合并层:页面、Word/Excel
@@ -102,8 +103,8 @@ app/
       lines.py     两侧管段:按流股读写 pipe_run,保存时带版本号防覆盖
       pumps.py     泵:设计扬程、水力、p_v、选型台账
       pipes.py     管路:一览表、标准表导入、管道等级表、模板下载
-      heat.py      换热器:选型表、设计输入、配置读写(GET/POST)
-      exports.py   Excel / AI 包 / 管道 Word / 衡算报告
+      heat.py      换热器:选型表、详情、设计输入/台账、配置与标准表、EDR 与换热器 Word 导出
+      exports.py   整本/分类 Excel、AI 包、管道 Word、衡算报告(换热导出在 heat.py)
       meta.py      健康检查、版本、读取任务、工况对比、示例库
     serialize.py   行转换与标准表状态(server 与 routes 共用)
     errors.py      请求级异常(BadBody / BadQuery)
@@ -158,7 +159,6 @@ app/
 `export → design/store`、`services → aspen / store / design / export / provenance`、
 `api / cli → services`。`app/values.py`、`app/component_names.py`、`app/provenance.py`
 是中性层,任何层都可依赖;`services` 与未来的 `mcp` 适配层都不依赖 `api` / `http.server`。
-数据没录全时它会直接报 `TablesNotReady`,而不是以 0 计算出一张看似正常的表。
 
 ## 运行
 
@@ -171,8 +171,8 @@ python -m app.cli --cases    # 命令行看已存工况(不用开网页)
 
 ## 修改前的注意事项
 
-1. **判定**只在 `judge()`(实现于 `aspen/reader_convergence.py`,经 `aspen/reader.py` 导出)里改;改完先跑
-   `python -m tools.selftest --db data/cases.db`。
+1. **判定**只在 `judge()`(实现于 `aspen/reader_convergence.py`,经门面 `aspen/reader.py` 导出)里改;改完先跑
+   `python -m tools.selftest --db data/cases.db`(`--db` 只在原库的临时副本上核对,不改原库),再按根目录 `AGENTS.md` 跑五道闸门。
 2. **单位**换算表在 `aspen/units.py`;新增单位同样先跑自测。
 3. **焓平衡**口径在 `aspen/balance.py`(纯函数);同样先跑自测。
 

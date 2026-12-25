@@ -75,9 +75,9 @@
 --------------------------------------------------------
 
  2.1 装 Python
-     到 https://www.python.org/downloads/windows/ 下载 64 位安装包,
+     到 https://www.python.org/downloads/windows/ 下载 Python 3.13 或更新的 64 位安装包,
      安装第一屏一定勾上「Add python.exe to PATH」。
-     装完新开一个命令行窗口,执行 python --version,能显示版本才算成功。
+     装完新开一个命令行窗口,执行 python --version,显示 Python 3.13.x 或更高才算成功。
 
      如果输入 python 弹出的是微软应用商店:
        到「设置 → 应用 → 高级应用设置 → 应用执行别名」,
@@ -156,11 +156,13 @@
 --------------------------------------------------------
 
      data\cases.db                         所有读过的工况(最重要)
-     data\preview\std\docx\*.csv           自定义标准表(覆盖/扩展内置表)
+     data\preview\std\versions\ + current.txt  自定义管路标准表当前版本与指针
+     data\preview\hx-std\versions\ + active.txt 自定义换热器标准表当前版本与指针
      data\config\piping-classes.json       管道等级表配置
 
  这些都在本机,不会上传到任何地方;换电脑把 data 整个拷走就行。
- 导出的 Excel / AI 分析包在你点导出时自己选的位置。
+ 早期旧目录 data\preview\std\docx\ 只在无版本指针时回退读取。
+ 导出的 Excel / Word / AI 包:浏览器版由浏览器下载;桌面版自动落在 data\exports\。
 
 --------------------------------------------------------
  6. 常见问题

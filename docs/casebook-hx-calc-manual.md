@@ -707,7 +707,7 @@ tube_passes, tube_count, area_m2, arrangement
 | `build_design` | 同上 | L1 主流程与判定 |
 | `build_code` | `app/design/heat/model_code.py` | GB/T 151 编码 |
 | `build_row` / `assemble` | `app/design/heat/assemble.py` | 页面与导出共用拼行 |
-| `read_utilities` | `app/aspen/reader.py` | 公用工程节点温度 |
+| `read_utilities` | `app/aspen/reader_blocks.py`（由 `reader.py` 门面导出） | 公用工程节点温度 |
 | `read_stream_hx_props` / `read_hx_props` | 同上 | 四端流股 cp / λ / μ（只读本台） |
 | `get` | `app/api/hx_props.py` | 物性按需读 + 缓存 + 降级 |
 | `parse_series` / `import_standards` | `app/design/heat/standards.py` | 标准表校验与版本化导入 |
