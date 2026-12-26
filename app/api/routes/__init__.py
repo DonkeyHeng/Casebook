@@ -43,7 +43,7 @@ ROUTES: list[Route] = [
     # ---- 元信息:不依赖工况 ----
     route("GET", r"/api/health", "get_health", "健康检查"),
     route("GET", r"/api/version", "get_version", "本地版本号与仓库地址"),
-    route("GET", r"/api/read/status", "get_read_status", "读取进度(前端每 0.5 s 轮询)"),
+    route("GET", r"/api/read/status", "get_read_status", "读取进度(前端每 0.6 s 轮询)"),
     route("POST", r"/api/read", "post_read", "从已打开的 Aspen 读一次(后台线程)"),
     route("POST", r"/api/shutdown", "post_shutdown", "停服务"),
     route("POST", r"/api/update/check", "post_update_check", "手动检查更新(唯一出站请求)"),

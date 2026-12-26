@@ -6,7 +6,7 @@
 浏览器也可能因为等太久而显示转圈/超时。所以拆成两步:
 
     POST /api/read        立刻返回 {state: "running"}
-    GET  /api/read/status 前端每 0.5 s 问一次,直到 state 变成 done / error
+    GET  /api/read/status 前端每 0.6 s 问一次,直到 state 变成 done / error
 
 为什么线程里还要 CoInitialize
 ---------------------------

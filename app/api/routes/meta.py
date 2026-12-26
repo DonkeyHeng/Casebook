@@ -254,7 +254,7 @@ class MetaRoutes:
         )
 
     def get_read_status(self, m, query):
-        """GET /api/read/status —— 读取进度/结果(前端每 0.5 s 问一次)。"""
+        """GET /api/read/status —— 读取进度/结果(前端每 0.6 s 问一次)。"""
         self._json(read_job.snapshot())
 
     def post_read(self, m, query):
