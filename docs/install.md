@@ -29,7 +29,7 @@ python -m app.api          # 浏览器会自动打开 http://127.0.0.1:8000
 | --- | --- | --- |
 | 系统 | **Windows 10 / 11**(唯一支持平台,Aspen 的 COM 只有 Windows 有) | 桌面上能看到「此电脑」 |
 | Aspen Plus | **V15**,你自己的正版许可证(其它版本未验证) | 能正常打开 `.apw` 并算完一次 |
-| Python | **3.10 及以上**(本机实测 3.15) | 命令行里 `python --version` |
+| Python | **3.13 及以上**(本机实测 3.15) | 命令行里 `python --version` |
 | 依赖 | `pywin32`、`openpyxl`(只有这两个) | 见 §3 |
 | 权限 | 能装 Python、能在自己的用户目录写文件(不需要管理员) | —— |
 | 会话 | **真实桌面会话**:远程桌面/服务会话里看不到 Aspen 的 COM 对象 | —— |
@@ -84,13 +84,13 @@ cd Casebook
 
 ### 3.1 装 Python
 
-到 <https://www.python.org/downloads/windows/> 下载 **Python 3.12 或更新的 64 位安装包**,
+到 <https://www.python.org/downloads/windows/> 下载 **Python 3.13 或更新的 64 位安装包**,
 安装第一屏**务必勾上 `Add python.exe to PATH`**,然后一路下一步。
 
 装完**新开一个**命令行窗口验证:
 
 ```bash
-python --version          # 应该显示 Python 3.1x.x
+python --version          # 应该显示 Python 3.13.x 或更高
 python -m pip --version   # 应该显示 pip 版本
 ```
 
@@ -183,7 +183,7 @@ python tools/probe_aspen.py
 
 ## 6. 没有 Aspen 也能先看界面
 
-仓库里带了一份**真实但失败**的工况快照(121 流股 / 77 模块,含两个塔的报错),
+仓库里带了一份**真实的全流程工况快照**(121 流股 / 77 模块,已收敛、部分设备带告警),
 用来演示界面和判定逻辑,不需要 Aspen、不需要许可证。
 
 源码包(有 `samples` 目录):
@@ -200,7 +200,7 @@ Windows 包(exe,示例库已经打进程序里):双击 `Casebook.exe` 打开界�
 .\Casebook.exe --sample
 ```
 
-打开网页就能看到这个工况的流股、设备、问题横幅、流程图与对比页。
+打开网页就能看到这个工况的流股、设备、告警横幅、流程图与对比页。
 细节见 [`samples/README.md`](../samples/README.md)。
 
 ## 7. 管路 / 换热器选型:内置表直接用,要扩展才导入
@@ -239,9 +239,9 @@ Windows 包(exe,示例库已经打进程序里):双击 `Casebook.exe` 打开界�
 | 内容 | 位置 | 要不要备份 |
 | --- | --- | --- |
 | 工况库(所有读过的快照) | `data/cases.db` | **要** |
-| 自定义标准表(覆盖/扩展内置表) | `data/preview/std/docx/*.csv`、`data/preview/hx-std/…` | 建议要(内置表本身在程序目录 `datasets/`,无需备份) |
+| 自定义标准表(覆盖/扩展内置表) | 管路:`data/preview/std/versions/` 与指针 `data/preview/std/current.txt`;换热:`data/preview/hx-std/versions/` 与指针 `data/preview/hx-std/active.txt` | 建议要(内置表本身在程序目录 `datasets/`,无需备份;早期无版本指针的旧目录 `std/docx/` 仅作回退读取) |
 | 管道等级表配置 | `data/config/piping-classes.json` | 建议要 |
-| 导出物(Excel / AI 包) | 你自己选的保存位置 | —— |
+| 导出物(Excel / Word / AI 包) | 源码浏览器版:浏览器下载目录;桌面版自动写入 `data/exports/` | —— |
 
 `data/` 整个目录都不入库、不上传,换机器拷走它就行。
 
@@ -270,6 +270,62 @@ Windows 包(exe,示例库已经打进程序里):双击 `Casebook.exe` 打开界�
 | 想核对下载是否完整 | 命令行执行 `certutil -hashfile <你下载的文件名> SHA256`,与 Release 说明里的 SHA-256 对比 |
 | 点「检查更新」提示检查失败 | 该功能需要访问 GitHub;离线或网络受限时属正常,其余功能不受影响。可手动打开 [Releases](https://github.com/DonkeyHeng/Casebook/releases) 查看 |
 
+## 10. 用 AI 助手接入（MCP Server，可选）
+
+Casebook 自带本地 MCP Server（`stdio` 方式，不开网络端口、不需要联网）。支持 MCP 的 AI 宿主（如 Claude Desktop、Cherry Studio 等）可以直接查询已存工况、跑泵/管道/换热纯计算，并在你确认后实时读取 Aspen、导入文件或导出表格。
+
+**权限边界（默认安全）**：
+- 10 个只读 / 纯计算工具直接调用，不弹确认；查历史工况不碰 Aspen。
+- 4 个有副作用的工具（实时读 Aspen、导出文件写盘、离线导入入库、写选型/边界配置）默认通过宿主弹出确认表单请你同意；拒绝或未确认一律不执行。
+- 若你的 AI 宿主不支持弹出确认表单，可在启动参数里加 `--allow-action <动作>` 单独预授权非破坏动作（如 `aspen.read` 仅实时读不入库、`aspen.read` 与 `case.import_live` 或 `export.files` / `case.import`），多个动作重复写 `--allow-action`。**改配置（`config.write`）不会被 `--allow-action` 放行**，必须每次弹表单同意（只有显式加 `--allow-destructive-actions` 才免表单，慎用）。
+
+### 10.1 源码方式（已装 Python）
+
+先额外安装 MCP 依赖（只装一次，不影响原有依赖）：
+
+```bash
+python -m pip install -r requirements-mcp.txt
+```
+
+在 AI 宿主的 MCP 配置（JSON）里填下面任一种写法（把 `D:\path\to\Casebook` 换成你电脑上的实际解压路径）：
+
+```json
+{
+  "mcpServers": {
+    "casebook": {
+      "command": "python",
+      "args": [
+        "-m", "app.mcp.server",
+        "--db", "D:\\path\\to\\Casebook\\data\\cases.db"
+      ],
+      "cwd": "D:\\path\\to\\Casebook"
+    }
+  }
+}
+```
+
+也可以用桌面入口分流（把上面的 `"args"` 换成 `["-m", "app.desktop", "--mcp", "--db", "D:\\path\\to\\Casebook\\data\\cases.db"]` 即可），效果一样，都不会弹出软件窗口。常用可选参数：
+- `--allow-action aspen.read`：预先允许「只读 Aspen 不入库」，免每次弹窗；其余动作仍按上面规则确认。
+- `--model-path "D:\\models\\my.apw"`：指定实时读取默认附着的模型路径（也可以让 AI 在调用工具时传路径）。
+- `--data-dir "D:\\path\\to\\data"`：指定配置与默认导出目录位置（默认在 `--db` 同级或软件 `data` 目录）。
+
+### 10.2 打包好的 exe 方式（免装 Python）
+
+若你手里的程序包含支持 `--mcp` 的 `Casebook.exe`（2026-12-26 起打包脚本已默认编入 MCP 支持；以对应版本说明为准），直接在宿主配置里指向该 exe：
+
+```json
+{
+  "mcpServers": {
+    "casebook": {
+      "command": "C:\\Tools\\Casebook\\Casebook.exe",
+      "args": ["--mcp", "--allow-action", "aspen.read"]
+    }
+  }
+}
+```
+
+把 `command` 换成你本地实际的 `Casebook.exe` 完整路径即可。带 `--mcp` 启动时它只做后台数据服务，**不会打开浏览器窗口，也不会启动桌面窗口**。若与正在运行的桌面版同时操作，建议错开实时读取 Aspen 的时间。
+
 ---
 
 ## 开发者与维护说明
@@ -287,5 +343,5 @@ Windows 包(exe,示例库已经打进程序里):双击 `Casebook.exe` 打开界�
 
 ### 实现备注
 
-- 旧库升级的加列迁移在 `app/store/db.py` 的 `init_schema`(`ALTER TABLE … ADD COLUMN`),不需要手工改库。
+- 旧库升级的建表与加列迁移在 `app/store/db/schema.py` 的 `init_schema`(`CREATE TABLE IF NOT EXISTS` 与 `ALTER TABLE … ADD COLUMN`,由包门面 `app.store.db` 导出;含 `cases.source_kind` / `source_json` 来源列),不需要手工改库。
 - 改安装步骤时同步 [`install-text.txt`](install-text.txt)(发布包根目录里改名为 `安装说明.txt`)。

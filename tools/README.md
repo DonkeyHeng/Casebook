@@ -26,9 +26,9 @@
 | `column_diag.py` | 塔逐板剖面 + 异常标记(只标记,不给修复建议) | ✅ | 只打印 |
 | `fill_composition.py` | 给已存工况**批量补**流股组成(网页只能一条条点) | ✅ 且必须是同一运行 | 写库 |
 | `balance_report.py` | 批量生成《物料与能量衡算报告》.docx:`python -m tools.balance_report --case 40 [--blocks …] [--families …]`;与网页「衡算报告」页同一套代码 | ❌ | 写 `data/preview/`(或 `--out`) |
-| `selftest.py` | 回归自测的**薄入口**,用例正文在 `tests/`(pytest);判定 / 单位 / 焓平衡 / 管路选型 / 泵 / HTTP,拿真实工况当固定样本;含 `test_reader_fixture()` 用 `fixtures/` 回放整棵 COM 节点树 | ❌ | 只读库 |
+| `selftest.py` | 回归自测的**薄入口**:有 pytest 时经 pytest 跑全量 `tests/`,无 pytest 显式降级;`--db` 在原库临时副本上做库内一致性检查(不迁移/不改原库);加 `--db-only` 跳过重复 pytest(CI 用) | ❌ | 只读原库(临时副本上检查) |
 | `make_pipe_schedule.py` | 命令行生成《管道选型一览表》.docx(与网页导出同一套代码):`python -m tools.make_pipe_schedule --case 55 [--audit] [--out …]` | ❌ | 写 `data/preview/`(或 `--out`) |
-| `check_render.mjs` | 前端渲染回归（315 条）+ 模块依赖静态检查（import 可达、无漏 import）：Node + DOM 桩跑真实前端模块的泵悬浮窗 / 两侧管段 / 流股表 / 首页 / 家族页签 / λ 口径 / 对比页 / 报告勾选 / 缺字段兜底，挡住「模板读 state 缺字段 → 整块静默空白」；`node --check` 查不出这类问题 | ❌ | 只打印 |
+| `check_render.mjs` | 前端回归:自动发现 `app.js` 的 import 图(21 个模块)并做全量静态 import 检查 + vm 渲染断言 + 子进程原生 `import()` 真实 ESM 装载冒烟(共 317 条断言,2026-12-25 实测);新增模块无需手工登记 | ❌ | 只打印 |
 | `repair_cases.py` | 按最新规则 / 单位表回算历史工况,**不用回 Aspen 重读** | ❌ | `--apply` 时写库 |
 | `stop.py` | 按端口停服务:`python tools/stop.py 8000` | ❌ | 停进程 |
 | `server_state.py` | 判断服务是否已在运行(**读 `data/server.pid`,不连端口**);`start.cmd` 用它代替 `connect_ex` 探测 —— 装了网络过滤驱动的机器上连未监听端口要等 2 s | ❌ | 只读 |
@@ -39,10 +39,11 @@
 | `std_transcribe/pdf_page_strip.py` | PDF 指定页裁条带 + 拼图,人工核对“哪一页是哪张表”(可选;需 Poppler) | ❌ | 写 `--out` |
 | `build_exe.py` | 用 PyInstaller 打包：默认单文件浏览器版，`--desktop --onedir` 出桌面壳目录版（需要 `pip install pyinstaller`） | ❌ | 写 `data/preview/{dist,build}` |
 | `make_release.py` | 打源码 zip 与 Windows 桌面 zip 两个发布包，打印大小与 SHA-256 | ❌ | 写 `data/preview/dist` |
-| `make_calc_manuals.py` | 三册《计算说明书》的入口：兼容旧调用，实际转调 md 渲染器。**正文改动请改 `docs/*.md`** | ❌ | 写 `docs/*.docx` |
-| `make_calc_manuals_from_md.py` | 从 `docs/casebook-*-calc-manual.md` 渲染 docx（md 是正文唯一来源），复用排版层；目录是 Word 域，生成后需刷新 | ❌ | 写 `docs/*.docx` |
+| `make_calc_manuals.py` | 三册《计算说明书》的薄入口:转调 `make_calc_manuals_from_md.main`。**正文改动请改 `docs/*.md`** | ❌ | 写 `docs/*.docx` |
+| `make_calc_manuals_from_md.py` | 从 `docs/casebook-*-calc-manual.md` 渲染 docx（md 是正文唯一来源），复用 `manual_layout.py` 排版层；目录是 Word 域，生成后需刷新 | ❌ | 写 `docs/*.docx` |
+| `manual_layout.py` | Word 排版层(封面、目录、字体样式、三线表与内联符号;从原 `make_calc_manuals.py` 抽出,历史死代码 `build_pipe`/`build_pump` 已删) | ❌ | 被渲染器调用 |
 | `calc_manual_math.py` | 说明书公式与上下标符号 → Word 原生公式（OMML，经 pandoc）；正文保持纯文本写法 | ❌ | 只读（渲染器调用） |
-| `manual_facts.py` | 从源码抽「事实基线」：节点路径（含换热 cp / λ 候选）、单位换算系数、真实符号名与边界值，供内容自检比对 | ❌ | 只读 |
+| `manual_facts.py` | 从源码抽「事实基线」(汇总 `reader.py` 与 `reader_*.py` 的节点路径与常量)：节点路径、单位换算系数、真实符号名与边界值，供内容自检比对 | ❌ | 只读 |
 | `manual_appendix_b.py` | 三册附录 B（版本记录）的唯一数据源，条目按 `[管路册]` / `[泵册]` / `[换热册]` / `[两册]` 标注 | ❌ | 只读 |
 | `check_manual_refs.py` | 校验说明书 md 的章节 / 表格交叉引用是否全部落地 | ❌ | 只打印 |
 | `check_manual_content.py` | 内容级自检：路径段、单位系数、符号名与 `app/` 源码逐条比对，抓「句子合法但描述不对」 | ❌ | 只打印 |
@@ -54,7 +55,7 @@
 - 要确认「扬程 / 汽蚀余量 / 蒸气压 能不能直接从 Aspen 读」→ `probe_pump.py --attach --save`
 - 示例库要跟着新字段更新(读的字段变了、示例还是旧的)→ `build_sample.py`,只读重读一份并脱敏
 - 改了判定 / 单位 / 焓平衡口径 → 先跑 `selftest.py`(或 `python -m pytest tests/ -q`);过了再 `repair_cases.py --apply`
-- 改了 `reader.py` 里读的节点路径、或换了 Aspen 版本 → 用 `dump_fixture.py` 重采一份
+- 改了读取层节点路径(`aspen/reader*.py`)、或换了 Aspen 版本 → 用 `dump_fixture.py` 重采一份
   `fixtures/`,再跑 `selftest.py`:夹具会拦住"新路径拼错 / 版本少了一层"这类静默变空
 - 改了 `app/web/static/` 下任意 JS 的渲染逻辑 → `node --check` 查语法,再 `node tools/check_render.mjs` 查静默空白
 - 改了前端 / CSS 且服务已起来 → `python -m tools.ui_sweep`(无头浏览器过 7 页 × 两主题,抓控制台报错);脚本不会自己启动服务,截图不入库

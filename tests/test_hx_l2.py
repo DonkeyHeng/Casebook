@@ -9,10 +9,11 @@
 from __future__ import annotations
 
 import math
+import shutil
 import tempfile
 from pathlib import Path
 
-from tests._harness import SYNTH_TABLES, check, check_close, check_eq, skip
+from tests._harness import SYNTH_TABLES, check, check_close, check_eq, scratch_dir, skip
 
 # ---------------------------------------------------------------- 假 Session
 
@@ -306,7 +307,7 @@ def test_hx_l2_standards_state() -> None:
     """⑤ 缺表降级与导入:missing / partial / ok、模板拒绝、失败不覆盖。"""
     from app.design.heat import standards
 
-    tmp = Path(tempfile.mkdtemp())
+    tmp = scratch_dir("hx-l2")
     try:
         snap = standards.load(tmp)
         check_eq("空目录 → missing", snap.state, "missing")
@@ -386,7 +387,7 @@ def test_hx_l2_standards_state() -> None:
             [text2.splitlines()[0]]
             + [ln for ln in text2.splitlines()[1:] if ln.split(",")[2] == "19"]
         )
-        snap3 = standards.load(tempfile.mkdtemp())  # 空目录
+        snap3 = standards.load(str(scratch_dir("hx-empty")))  # 空目录
         check_eq("空目录仍 missing", snap3.state, "missing")
         rows_only19, _e, _w, _st = standards.parse_series(only19)
         check("单管径解析通过", len(rows_only19) > 0, "解析失败")
@@ -1072,8 +1073,10 @@ def test_hx_l2_degrade_and_export() -> None:
     check("缺表给 A_req", l2["a_req_m2"] == 30.0, str(l2["a_req_m2"]))
     check("缺表给经验范围", bool((l2.get("estimate") or {}).get("cases")), str(l2.get("estimate")))
 
-    # 样本库三页签
-    conn = db.open_db("samples/case-23-error.db")
+    # 样本库三页签(复制到临时目录,避免 open_db 迁移改写受控样本)
+    sample_copy = scratch_dir("hx-edr") / "sample.db"
+    shutil.copyfile("samples/case-23-error.db", sample_copy)
+    conn = db.open_db(sample_copy)
     try:
         cid = conn.execute("SELECT id FROM cases ORDER BY id LIMIT 1").fetchone()[0]
         data = heat_export.build_edr_checklist(conn, cid)
@@ -1253,7 +1256,9 @@ def test_hx_l2_api_detail() -> None:
 
     from app.api import server as srv
 
-    sample = str(Path("samples/case-23-error.db").resolve())
+    sample_copy = scratch_dir("hx-l2-api") / "sample.db"
+    shutil.copyfile("samples/case-23-error.db", sample_copy)
+    sample = str(sample_copy)
     handler_cls = type("HxProbeHandler", (srv.Handler,), {"db_path": sample})
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler_cls)
     base = f"http://127.0.0.1:{httpd.server_address[1]}"

@@ -1,6 +1,6 @@
 """判定:收敛 / 报错 / 空模型怎么判。
 
-用例正文原样搬自 `tools/selftest.py`(迁移到 pytest 时只改了位置)。
+用例由 pytest 与 `tests/_suite.py` 自动发现,无需手工登记清单。
 """
 
 from __future__ import annotations

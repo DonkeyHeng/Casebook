@@ -12,7 +12,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from tests._harness import check, check_close, check_eq
+from tests._harness import check, check_close, check_eq, scratch_dir
 
 
 def _stream(name, t, p=None, m=None, vap=None):
@@ -763,7 +763,7 @@ def test_heat_config_and_store() -> None:
 
     # 落库:hx_design upsert 两次,version 自增。
     # Windows 上 sqlite 连接未完全释放时 TemporaryDirectory 删不掉,改用 mkdtemp 留痕。
-    tmp = tempfile.mkdtemp(prefix="casebook-hx-")
+    tmp = str(scratch_dir("hx-migrate"))
     if True:
         conn = db.open_db(str(Path(tmp, "t.db")))
         check_eq(
@@ -900,7 +900,7 @@ def test_heat_exports_and_config_reset() -> None:
     from app.store import db, heat_config
 
     root = Path(__file__).resolve().parents[1]
-    scratch = Path(tempfile.mkdtemp(prefix="casebook-hx-export-"))
+    scratch = scratch_dir("hx-export")
     sample = scratch / "sample.db"
     shutil.copyfile(root / "samples" / "case-23-error.db", sample)
     conn = db.open_db(sample)
@@ -939,7 +939,7 @@ def test_heat_exports_and_config_reset() -> None:
     finally:
         conn.close()
 
-    cfg_dir = Path(tempfile.mkdtemp(prefix="casebook-hx-cfg-"))
+    cfg_dir = scratch_dir("hx-cfg")
     ok, _msg = heat_config.save_config("fouling", hx_data.FOULING_DEFAULTS, base=cfg_dir)
     check_eq("配置写入成功", ok, True)
     _cfg, source, _warn = heat_config.load_config("fouling", hx_data.FOULING_DEFAULTS, base=cfg_dir)

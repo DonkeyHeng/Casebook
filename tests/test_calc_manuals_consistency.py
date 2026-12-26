@@ -38,7 +38,6 @@ DOCS = {
     "pipe": ROOT / "docs" / "casebook-pipe-calc-manual.md",
     "pump": ROOT / "docs" / "casebook-pump-calc-manual.md",
 }
-SOURCE = ROOT / "tools" / "make_calc_manuals.py"
 
 
 def _read(path: Path) -> str:

@@ -6,6 +6,8 @@
 > 环境:Aspen Plus **V15**(COM 版本号 `41.0`)/ Python 3.15.2 + pywin32
 > 模型:`model\ASPEN 全流程模拟.apw`(32 流股 / 19 模块,已收敛)
 > 原则:**本文所有路径都是 `Tree.FindNode()` 跑出来的,不是查文档猜的。**
+>
+> **代码位置说明(2026-12 拆分后)**:`app/aspen/reader.py` 为只读门面(`read_case` 与全量 re-export),字段路径/常量表在 `reader_fields.py`,节点取值助手在 `reader_nodes.py`,收敛判定 `judge()` 在 `reader_convergence.py`,流股/组成/焓叶节点在 `reader_streams.py`,设备/连接/公用工程/塔剖面在 `reader_blocks.py`,物性/粘度换算在 `reader_props.py`。`reader.py` 的外部导入兼容不变。
 
 ---
 
@@ -527,7 +529,7 @@ unit = u() if callable(u) else u
 * **不是**流股焓、别拿来算平衡的名字:
   `ENTH_CYCLE` / `ENTH_TIME`(循环 / 时间统计,单位空)、
   `L1_ENTH` / `LIQ_ENTH` / `VAP_ENTH`(分相焓,`L2_ENTH` 在纯液相流股上是空节点)。
-* 读取实现:`app/aspen/reader.py` 的 `_enthalpy_leaf()`(自动把目录解析到 `MIXED`)。
+* 读取实现:`app/aspen/reader_streams.py` 的 `_enthalpy_leaf()`(自动把目录解析到 `MIXED`;由门面 `reader.py` 导出)。
 
 ### 12.2 设备连接:`IN_STRMID` 只有塔有,通用来源在流股侧
 
@@ -544,7 +546,7 @@ unit = u() if callable(u) else u
 * 判定"端口字段"的通用办法:**值或元素名等于一条真实流股名**。
   这样 `FCOLD=0104` 会被认出来,而 `CALC_NSHELLS=NO`、`REPORT=REPORT` 这类噪声自动滤掉。
 * 边界流股:没有 `SOURCE` = 进料(4 条),没有 `DESTINATION` = 产品(9 条)。
-* 读取实现:`app/aspen/reader.py` 的 `read_connections()`。
+* 读取实现:`app/aspen/reader_blocks.py` 的 `read_connections()`(由门面 `reader.py` 导出)。
 
 ### 12.3 热负荷单位跟单位集走
 

@@ -2484,3 +2484,33 @@ input:focus-visible {
 .heat-cfg-label { display: block; font-size: 11px; color: var(--muted); }
 .heat-cfg-table input, .heat-cfg-table select { width: 100%; min-width: 84px; }
 .heat-config-actions { display: flex; gap: 8px; margin-top: 10px; }
+
+/* ================================================================
+离线工况导入弹窗(首页「导入离线工况」)
+=============================================================== */
+.import-modal-box { width: min(780px, 100%); }
+.import-pick { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.import-field {
+  display: flex; flex-direction: column; gap: 4px; min-width: 0;
+  font-size: var(--fs-sm); color: var(--muted);
+}
+.import-field input[type="text"],
+.import-field input[type="file"] {
+  width: 100%; min-width: 0; padding: 6px 8px;
+  border: 1px solid var(--line); border-radius: var(--r-sm);
+  background: var(--panel); color: var(--text); font-size: var(--fs-sm);
+}
+.import-check { display: flex; align-items: center; gap: 6px; font-size: var(--fs-sm); color: var(--muted); }
+.import-actions { display: flex; align-items: center; gap: 8px; }
+.import-actions .spacer { flex: 1; }
+.import-preview { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.import-preview .card { margin: 0; min-width: 0; }
+.import-preview .card h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.import-preview .pipe-notice { margin-top: 8px; font-size: var(--fs-sm); line-height: 1.6; }
+.import-list { margin: 8px 0 0; padding-left: 18px; font-size: var(--fs-sm); line-height: 1.6; }
+.import-details { margin-top: 8px; font-size: var(--fs-sm); }
+.import-details summary { cursor: pointer; color: var(--muted); }
+.side-src { color: var(--muted); font-size: var(--fs-xs); }
+@media (max-width: 760px) {
+  .import-pick, .import-preview { grid-template-columns: 1fr; }
+}

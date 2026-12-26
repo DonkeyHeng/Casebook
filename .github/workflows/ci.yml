@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   check:
-    # 3.13 是 ruff.toml 的 target-version。开发机用更新的解释器(本机 3.15),
+    # 3.13 是 pyproject.toml 的 target-version。开发机用更新的解释器(本机 3.15),
     # 这里守住发布面必须兼容的版本与代码风格口径。
     runs-on: windows-latest
     timeout-minutes: 20
@@ -46,9 +46,10 @@ jobs:
           ruff check .
           ruff format --check .
 
-      - name: 自测(不接 Aspen)
+      - name: 自测与用例(不接 Aspen)
         run: |
-          python -m tools.selftest --db samples/case-23-error.db
+          # selftest 默认内部经 pytest 跑全量用例;先 --db-only 核对发现完整性与库副本,再由 pytest 跑全量,避免跑两遍
+          python -m tools.selftest --db samples/case-23-error.db --db-only
           python -m pytest tests/ -q
 
       - uses: actions/setup-node@v4

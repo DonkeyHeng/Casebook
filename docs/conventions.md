@@ -3,7 +3,7 @@
 > **面向开发者**：本文记录实现细节、口径与维护约定，普通软件使用者无需阅读；使用说明见 [docs/README.md](README.md) 第一张表。
 
 > 本文件约束**所有新增文件**。动手前先对一遍第 5 节的检查清单。
-> 最后更新:2026-11-24。
+> 最后更新:2026-12-25。
 
 ## 1. 文件与目录命名
 
@@ -14,6 +14,9 @@
 - 目录名用小写 **kebab-case**:`app/`、`tools/`、`samples/`、`docs/`、`standards/`。
   Python 包 / 模块目录例外,用 **snake_case**(`tools/std_transcribe/`)与导入名保持一致。
 - Python 模块与脚本用 **snake_case**:`fill_composition.py`、`read_job.py`。
+- 大模块拆分保持门面路径不变(`reader.py`、`aipack.py`、`store/db/__init__.py`),实现子模块
+  用 `<主题>_<子域>.py`(如 `reader_blocks.py`、`aipack_csv.py`);前端同域拆同级 kebab-case
+  兄弟模块(如 `pipe-base.js`、`pipe-cells.js`),原入口 re-export / 聚合兼容旧引用。
 - 数据与样本文件用小写连字符:`case-23-error.db`、`GBT-17395-2024.pdf`。
 - 标准编号统一写成 `GBT-<号>-<年>.pdf`、`SH-T-<号>-<年>.pdf`、`HG-T-<号>-<年>.文本`。
 - 图标固定三个名字:`assets/app-icon.ico`、`assets/app-icon_256.png`、源图 `assets/icon-source.jpg`。
@@ -24,7 +27,7 @@
 
 | 内容 | 位置 | 说明 |
 | --- | --- | --- |
-| 应用代码 | `app/<层>/` | 六层:aspen(只读 Aspen)、store(本地库)、api(HTTP 与路由)、design(计算与取数适配,纯计算不碰 Aspen)、export(数据 → .docx / .xlsx / zip)、web(前端页面);依赖单向,见 [`app/README.md`](../app/README.md) |
+| 应用代码 | `app/<层>/` | 基础层:aspen(只读 Aspen)、store(本地库,`store/db/` 子包)、design(纯计算)、export(数据 → 文件)、provenance/values 等中性模块;应用服务层 `app/services/`(工况读写、实时读取网关、多来源适配、审批);入口适配层 `api`(HTTP 与路由)、`cli.py`、`web`(前端页面)。依赖单向,见 [`app/README.md`](../app/README.md) |
 | 调试 / 回算脚本 | `tools/` | 一次只有一个职责;不塞进 `app/` |
 | 文档 | `docs/` | kebab-case;新文档必须进 [`docs/README.md`](README.md) 索引 |
 | 公开样本 | `samples/` | 唯一允许入库的 `.db`,必须脱敏,见 [`samples/README.md`](../samples/README.md) |
@@ -50,12 +53,18 @@
 9. 样本数据(没有 Aspen 也能看)
 10. 数据存在哪里
 11. 文档(链接表)
-12. 项目结构(精简树,只列用户关心的)
-13. 常见问题(Q&A)
+12. 项目结构(精简树,只列用户关心的;命令行工具速查表放本节末尾)
+13. 常见问题 (FAQ)
 14. 已知限制
-15. 参与贡献
-16. 许可证(条款 + 指向 LICENSE)
-17. 致谢(工具与商标声明)
+15. 版本演进(每条注明当时实测数字,属历史记录不改写)
+16. 参与贡献
+17. 许可证(条款 + 指向 LICENSE)
+18. 致谢(工具与商标声明)
+19. 成本
+
+上面 5–19 对应根 README 实际的 15 个二级标题:`## 它解决什么问题` → `## 功能` → `## 环境要求` →
+`## 快速开始` → `## 样本数据` → `## 数据存在哪里` → `## 文档` → `## 项目结构` → `## 常见问题 (FAQ)` →
+`## 已知限制` → `## 版本演进` → `## 参与贡献` → `## 许可证` → `## 致谢` → `## 成本`。
 
 硬规则:
 
@@ -145,14 +154,17 @@ GitHub 首页按 `.github/README.md` → `README.md` → `docs/README.md` 的顺
 
 ### 2.5 口径变更要同步的范围
 
-- 改判定条件、容差、默认流速、壁厚下限、校验码(如新增 `V15`)或导出表结构,必须同时改三处:
-  ① 核心功能详解对应条目 ② 工程口径与适用边界 ③ 相关 FAQ。
-- 代码里已解除的限制必须从上面两处删掉,不许留自相矛盾
-  (例:管径上限从 DN600 扩到 DN1000 后,旧限制不能再写)。
-- 新增命令行参数或 `tools/*.py` → 补「常用命令行工具速查」表;自测用例总数变化 →
-  同步速查表与贡献章节的数字,以 `python -m tools.selftest` 的实际输出为准。
-- 门禁用例总数的唯一事实来源是 `tests/README.md`。方案 / 规划文档只写「带日期的快照」并指向该文件,
-  不复制当前总数,避免同一数字散落多处后各自过期。
+- 改判定条件、容差、默认流速、壁厚下限、校验码或导出表结构,必须同步核对并修改:
+  ① 根 `README.md` 与 `README-en.md` 的 `## 功能`、`## 已知限制` 与相关 `## 快速开始` / `## 数据存在哪里` 段落
+  ② 相关 `## 常见问题 (FAQ)` 与 `docs/` 使用说明 ③ 三册计算说明书中对应正文与代码映射附表
+  (说明书一致性由 `tests/test_calc_manuals_consistency.py` 守住)。
+- 代码里已解除的限制必须从现行说明与根 README 中删掉,不许留自相矛盾
+  (例:管径上限从 DN600 扩到 DN1000 后,旧限制不能再留在现行口径段;历史版本条目除外)。
+- 新增 `app/cli.py` 参数 → 同步 `docs/api.md` 的 CLI 表;新增 `tools/*.py` → 同步根 README「项目结构」节
+  命令表与 `tools/README.md` 脚本表;新增或移动 HTTP 接口 → 同步 `docs/api.md` 总表并在
+  `app/api/routes/__init__.py` 路由表加行。
+- 门禁用例总数的唯一事实来源是 `tests/README.md` 的当前实测值(注明日期与 Python 环境)。
+  `README.md` 贡献段只列闸门命令、不重复写当前总数;方案 / 规划文档只写「带日期的快照」并指向 `tests/README.md`。
 
 ### 2.6 发布前清单
 

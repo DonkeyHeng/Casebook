@@ -1,0 +1,6 @@
+{
+  "name": "casebook-web",
+  "private": true,
+  "description": "标记原生 ES Module,供 Node 直接 import 前端静态模块做渲染回归;零 npm 依赖。",
+  "type": "module"
+}

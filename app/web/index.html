@@ -93,6 +93,7 @@
       <header class="page-head">
         <h2>首页</h2>
         <div class="page-actions">
+          <button id="importBtn" class="btn" title="导入离线工况:已运行 .bkp 或分层 CSV / ZIP / Excel 模板">导入离线工况</button>
           <button id="exportBtn" class="btn" title="导出 Excel:概要、流股、设备、连接、塔剖面">导出 Excel</button>
           <button id="aiPackBtn" class="btn" title="AI 分析包:Markdown 说明 + CSV 数据">AI 分析包</button>
           <button id="deleteBtn" class="btn danger" title="删除工况:含全部明细,不可恢复">删除工况</button>
@@ -656,6 +657,45 @@
   </div>
 
   <div id="chartTip" class="chart-tip hidden"></div>
+
+  <!-- 离线工况导入:已运行 .bkp 或分层 CSV / ZIP / Excel 模板 → 预览 → 确认入库。
+       文件只在本机解析;预览不写库,点「确认导入」才落库并跳到该工况。 -->
+  <div id="importModal" class="pipe-modal hidden" role="dialog" aria-modal="true" aria-labelledby="importTitle">
+    <div class="pipe-modal-box import-modal-box">
+      <header class="panel-head">
+        <h3 id="importTitle">导入离线工况</h3>
+        <button id="importClose" class="close" type="button" title="关闭,不导入">
+          <svg class="ico" aria-hidden="true"><use href="#i-close"/></svg>
+        </button>
+      </header>
+      <p class="pipe-class-hint">
+        支持已运行的 Aspen <code>.bkp</code> 备份,或分层 <code>CSV / ZIP / Excel(.xlsx)</code> 模板。
+        文件只在本机解析;预览通过后点「确认导入」才写入工况库,缺失的物理量保持为空,不补 0。
+      </p>
+      <div class="import-pick">
+        <label class="import-field">
+          <span>选择文件</span>
+          <input id="importFile" type="file" accept=".bkp,.csv,.zip,.xlsx">
+        </label>
+        <label class="import-field">
+          <span>或填本机绝对路径</span>
+          <input id="importPath" type="text" placeholder="例如 D:\...\case.bkp" spellcheck="false" autocomplete="off">
+        </label>
+      </div>
+      <label class="import-check">
+        <input id="importInheritPv" type="checkbox" checked>
+        <span>沿用同名模型历史工况的泵 p_v 手填值</span>
+      </label>
+      <div class="import-actions">
+        <span class="muted" id="importMsg" role="status" aria-live="polite"></span>
+        <span class="spacer"></span>
+        <button id="importPreviewBtn" class="btn primary" type="button">预览解析</button>
+        <button id="importCommitBtn" class="btn primary hidden" type="button">确认导入</button>
+      </div>
+      <div id="importNotice" class="pipe-notice err hidden"></div>
+      <div id="importPreview" class="import-preview hidden"></div>
+    </div>
+  </div>
 
   <!-- 复制选泵提示词后的操作指引:固定右下角,不占布局、不自动消失(里面是照着做的
        步骤,读完自己关)。✕ / Esc / 点空白关闭,和 #updateNote 一个交互口径。 -->

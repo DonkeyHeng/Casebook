@@ -1,6 +1,6 @@
 """管路选型:十步流程、校验项、标准表导入与等级表。
 
-用例正文原样搬自 `tools/selftest.py`(迁移到 pytest 时只改了位置)。
+用例由 pytest 与 `tests/_suite.py` 自动发现,无需手工登记清单。
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ from tests._harness import (
     check,
     check_close,
     check_eq,
+    scratch_dir,
     skip,
 )
 from tools import fake_session
@@ -1080,11 +1081,7 @@ def test_std_import() -> None:
 
     from app.design.pipe import data as pipe_data
 
-    # 临时目录放在 data/preview/ 下(已被 .gitignore 覆盖):系统 Temp 目录在沙箱里
-    # 清理时会 chmod 失败,自测得自己 rmtree
-    tmp_root = REPO_ROOT / "data" / "preview" / "_selftest-std"
-    shutil.rmtree(tmp_root, ignore_errors=True)
-    tmp_root.mkdir(parents=True, exist_ok=True)
+    tmp_root = scratch_dir("std")
 
     names = [s["name"] for s in pipe_data.STD_FILES]
     check_eq(

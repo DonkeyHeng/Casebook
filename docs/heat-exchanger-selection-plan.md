@@ -88,7 +88,7 @@
 
 > **U 单位别名（2026-11-24）**：`HX_UAVD` 在本机 V15 工况里写作 `kcal/hr-sqm-K`（实测 730.868444，= 850 W/(m²·K)）。`units.py` 原先只登记 `kcal/hr-m2-c`，换算静默返回 `None`，工况 73/75 的 8 台 HeatX 设计 U 全空、需求面积算不出。已补 `kcal/hr-sqm-k` 等别名，并把 `hx_u_design_wm2k` 纳入 `reader.unit_gaps` 扫描与 `tools/repair_cases` 回填。
 
-> `aspen-field-map.md` §12.4 已实测过 7 个公用工程成员与四个温度/用量字段，但**代码目前完全没读**（`reader.py` 无 `UTILITY` 关键字）。这是 Phase 1 新增的**公用工程树**依赖；`HX_UA`、`HX_DTLM`、`HX_FMTD`、`HX_UAVD` 也在同一次改造里加读。**V15 已用 `tools/probe_hx.py` 跑通**（见 §2.4）；V11/V12.1 的叶子层数待用对应模型复核。
+> （立项时背景，2026-12-25 注：公用工程树与 `UTILITY_ID` 现已实现于 `app/aspen/reader_blocks.py` 的 `read_utilities()` 等，工况快照已含 `utilities`；`HX_UA` 等读取见 `reader_blocks.py` / `reader_props.py`。下文「代码没读」描述保留 Phase 1 立项时语境。）原立项背景：`aspen-field-map.md` §12.4 已实测过 7 个公用工程成员与四个温度/用量字段，但当时代码完全没读。这是 Phase 1 新增的**公用工程树**依赖；`HX_UA`、`HX_DTLM`、`HX_FMTD`、`HX_UAVD` 也在同一次改造里加读。**V15 已用 `tools/probe_hx.py` 跑通**（见 §2.4）；V11/V12.1 的叶子层数待用对应模型复核。
 
 **公用工程预设库**（`data/config/hx-utility-presets.json`，可编辑；仅在读不到 `UTL_IN_TEMP/OUT_TEMP` 时启用）：
 
@@ -335,22 +335,29 @@ ALTER TABLE blocks ADD COLUMN util_mass_flow_kgh   REAL;  -- UTL_TRATE（管网�
 
 ### 4.1 依赖方向（沿用 `app/README.md` 的单向约束）
 
+现行分层（2026-12-25 更新；具体 AST 断言以 `tests/test_architecture.py` 为准）：
+
 ```
 aspen(read) → values
-design/heat → values(仅单位/常量) + hydraulics(仅 λ/Re)
-store → design/heat(不反向)
-export → design/store
-api → 全部
-web → api
+design/heat → values + design/hydraulics(纯计算)
+store       → design
+export      → design / store
+services    → aspen / store / design / export / provenance
+api / cli   → services(HTTP 入口侧另含按需物性适配 api/hx_props.py)
+web         → api(HTTP)
 ```
 
-`design/heat/` **不 import `app.aspen`**；缺物性由调用方（api 层）先读好再传入，保持离线可测。
+`tests/test_architecture.py` 强制：`services` 不 import `app.api` / `app.web` / `http.server`；`aspen` 不 import
+`app.store` / `app.design` / `app.api`；`provenance.py` / `values.py` / `component_names.py` 不 import 任何 `app.*`；
+`store/db` 与 `services` 内部子模块无循环 import；未来 `app/mcp` 不得 import `app.api` 或 `http.server`。
+
+`design/heat/` **不 import `app.aspen`**；缺物性由调用方先读好再传入（HTTP 入口由 `app/api/hx_props.py` 按需读并写 `hx_props` 缓存），保持离线可测。
 
 ### 4.2 新增文件
 
 | 文件 | 职责 | 关键函数（签名以实现为准，语义冻结） |
 | --- | --- | --- |
-| `app/aspen/reader.py`（改） | 读公用工程树、块的 `UTILITY_ID`、`HX_UA`；Phase 2 读侧物性 | `read_utilities(session) -> dict`；`read_heat_utilities(session, blocks) -> None`；`read_hx_props(session, streams, blocks, connections) -> None` |
+| `app/aspen/` 读取子模块（立项表原写 `app/aspen/reader.py`；现拆在 `reader_blocks.py` / `reader_props.py` / `reader_fields.py`，门面 `reader.py` 统一导出） | 读公用工程树、块的 `UTILITY_ID`、`HX_UA`；Phase 2 读侧物性 | `read_utilities(session) -> dict`；`read_heat_utilities(session, blocks) -> None`；`read_hx_props(session, streams, blocks, connections) -> None` |
 | `app/aspen/units.py`（改） | 新增 `ua`（W/K）与 `viscosity`、`specific_heat`、`conductivity` 量纲 | `convert("ua", …)` 等 |
 | `app/design/heat/__init__.py` | 包入口，导出稳定 API | — |
 | `app/design/heat/params.py` | 侧数据装配、LMTD、面积溯源、设计温压、允许压降、污垢、`U_back`、边界拦截 | `resolve_sides()`、`lmtd()`、`resolve_area()`、`design_pressure()`、`design_temperature()`、`allowable_dp()`、`fouling_factor()`、`u_back()`、`check_boundary()`、`build_case(block, sides, design, props)` |
@@ -359,11 +366,11 @@ web → api
 | `app/design/heat/rating.py`（Phase 2） | 五态判定与检查清单 | `assess(case, geometry) -> {"verdict", "checks", "missing", "warnings"}` |
 | `app/design/heat/data.py` | 污垢表、经验 U 区间、公用工程预设、标准表加载与降级 | `fouling_table()`、`u_reference()`、`utility_presets()`、`standard_snapshot()`、`setup_guide()` |
 | `app/design/heat/prompt.py` | 「复制填写提示词」正文（标准表 + EDR 送审），三处出口同源 | `standards_prompt()`、`edr_prompt()` |
-| `app/store/db.py`（改） | 三张表 + 迁移 + 读写 | `get_hx_design/save_hx_design`、`get_hx_selection/save_hx_selection`、`get_hx_props/put_hx_props` |
+| `app/store/db/`（原表写 `app/store/db.py`，现为子包：`schema.py` 建三张表迁移，`heat.py` 读写，门面导出） | 三张表 + 迁移 + 读写 | 现行实现：`get_hx_design` / `save_hx_design` / `read_hx_design`、`get_hx_selection` / `save_hx_selection` / `read_hx_selection`、`save_hx_props` / `read_hx_props`（选型台账无单行 get，由查询侧组装） |
 | `app/api/routes/heat.py` | 列表、详情、设计输入、台账、标准表、导出 | 见 §4.4 |
 | `app/api/routes/__init__.py`（改） | 路由表加行（唯一入口） | — |
 | `app/export/hx_schedule.py` | 《换热器选型一览表》Word | `build_hx_docx(conn, case_id) -> (bytes, filename)`（仿 `pipe_schedule.build_pipe_docx`） |
-| `app/export/hx_edr.py` | EDR 输入参数清单 xlsx | `build_edr_xlsx(conn, case_id) -> (bytes, filename)` |
+| `app/export/heat.py`（立项表原写 `hx_edr.py`，实现合并进 `heat.py`） | EDR 输入参数清单 xlsx（四页签） | 现行函数：`build_edr_checklist(conn, case_id) -> bytes` |
 | `app/export/workbook.py`（改） | 整本 Excel 增「换热器」页 | — |
 | `app/export/aipack.py`（改） | AI 包增 `heat_exchangers.csv` + `hx_prompt.md` | — |
 | `app/web/static/views/heat.js` | 换热页抽屉：条件、来源徽标、几何候选、台账 | — |
@@ -984,7 +991,7 @@ GB/T 28712.2 的**常用数值表**已二次提取为纯数值 CSV，随仓库�
 
 ## 11. 自测用例规划
 
-新增 `tests/test_hx.py`，接入 `tests/_suite.py` 与 `tools.selftest`；全部离线，不依赖 Aspen。
+新增 `tests/test_*.py`（立项写 `test_hx.py`，实际落地为 `tests/test_heat.py` 与 `tests/test_hx_l2.py`）；**现行规则**：`tests/_suite.py` 按 AST 自动发现所有顶层 `test_*` 函数，pytest 与 `tools.selftest` 自动运行，无需手工登记清单；全部离线，不依赖 Aspen。
 
 | 组 | 编号 | 覆盖点 | 断言要点 |
 | --- | --- | --- | --- |
@@ -1007,8 +1014,8 @@ GB/T 28712.2 的**常用数值表**已二次提取为纯数值 CSV，随仓库�
 | Aspen 交叉 | HX-72~74 | `HX_DTLM` 与自算一致、`HX_UAVD` 与 `U_back` 一致、`HX_EX_*` 全 0 判 shortcut | 52.295 ℃ ±0.1；850 ±1%；`area_basis_hint=shortcut_design` |
 | 公用工程类型 | HX-75~77 | `ELECTRICITY` 拦截、`STEAM` 无温度转预设、`UTL_DUTY` 不参与计算 | 电加热 `UTILITY_NO_TEMP`；`UTL_DUTY=1` 被忽略 |
 - 目标：Phase 1 ≥45 条断言、Phase 2 再 ≥35 条断言（每个用例可含多条断言）；保持原 1252 条全绿。
-- 快照（2026-11-23）：`tests/test_heat.py` 10 组；`tests/test_hx_l2.py` 9 组 90+ 断言，均已在 `tests/_suite.py` 登记；`selftest` 合计 1544 条。当前总数以 `tests/README.md` 为准。
-- 回归要求：`python -m tools.selftest --db data/cases.db`、`node tools/check_render.mjs`、`ruff check`、`ruff format --check` 四道闸门全绿再提交。
+- 快照（2026-11-23）：`tests/test_heat.py` 10 组；`tests/test_hx_l2.py` 9 组 90+ 断言，均已在 `tests/_suite.py` 登记（2026-11-23 时为手工登记；现已改为 AST 自动发现）；`selftest` 合计 1544 条（历史快照）。当前总数以 `tests/README.md` 为准。
+- 回归要求（现行五道闸门，见根目录 `AGENTS.md`）：`ruff check .`、`ruff format --check .`、`python -m tools.selftest --db samples/case-23-error.db --db-only`、`python -m pytest tests/ -q`、`node tools/check_render.mjs` 全绿再提交；本地库一致性另用 `--db data/cases.db`（临时副本，不改原库）核对。
 
 ---
 

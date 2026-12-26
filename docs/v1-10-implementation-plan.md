@@ -38,7 +38,7 @@
 
 | 层 | 落点 | 现在怎么处理 |
 | --- | --- | --- |
-| 读 Aspen | `app/aspen/reader.py`：`CP_STREAM_NODES` / `K_STREAM_NODES` / `_scan_prop()` / `read_stream_hx_props()` | cp 优先 `CPMX\MIXED\{VAPOR\|LIQUID\|TOTAL}`，其次 `CP`、`CPMASS`、裸 `CP`；k 优先 `KMX`，`THK` 排在后面（代码注释已写明"THK 是物性方法名，不是 Output 结果节点"）；摩尔基 cp 用 `MW` 折成质量基，读不到 MW 就留空并记 `unit_gaps` |
+| 读 Aspen | `app/aspen/reader_fields.py`（`CP_STREAM_NODES` / `K_STREAM_NODES` 常量）+ `app/aspen/reader_props.py`（`_scan_prop()` / `read_stream_hx_props()`），均由门面 `reader.py` 导出 | cp 优先 `CPMX\MIXED\{VAPOR\|LIQUID\|TOTAL}`，其次 `CP`、`CPMASS`、裸 `CP`；k 优先 `KMX`，`THK` 排在后面（代码注释已写明"THK 是物性方法名，不是 Output 结果节点"）；摩尔基 cp 用 `MW` 折成质量基，读不到 MW 就留空并记 `unit_gaps` |
 | 缓存/降级 | `app/api/hx_props.py`：`get()` / `_payload()` | 先读 `hx_props` 缓存，不全再 COM 现读；`PropsUnavailable` → `source="unavailable"` + `note`；payload = `{block, source, note, sides, streams, missing, complete}` |
 | 侧物性归整 | `app/design/heat/params.py`：`side_props()` | 输出 `{mu_cp, cp_jkgk, k_wmk, source:{mu,cp,k}, missing:["cp","λ","μ"], notes}`；cp 可由 `cp_from_duty()` 反推（门槛 0.5 kW / 2 K / 单相 2%–98%），反推值记 `source.cp="derived"` |
 | 几何 | `app/design/heat/geometry.py`：`tube_side_flow()` / `shell_side_flow()` / `candidates()` | 缺项写 `"μ"`、`"cp/λ"`、`"密度"`、`"流量/几何"`、`"几何"`；`candidates()` 汇总成 `props_missing: ["hot:cp/λ", ...]` |
@@ -56,7 +56,7 @@
 | 壁厚 | `app/design/pipe/step_wall.py` | `calc_wall_thickness()`、`round_up_wall()`、`design_wall_for_od()`；φ 与 C1 已有 `joint_factor` / `c1_rule` |
 | 结果行 | `app/design/pipe/selection.py: _select_stream()` | 已有 `design_pressure_mpa / gauge_pressure_mpa / design_temp_c / stress_mpa / material / grade_code / t_required_mm / wall_mm / c1_mm / is_vacuum / pressure_source / static_head_mpa` |
 | 校验 | `app/design/pipe/validate.py` | V1–V17（V1 历史校验无产出方、V14 未实现），finding = `{stream, code, level, message, field}` |
-| 参数持久化 | `app/store/db.py: read_pipe_options() / save_pipe_options()` + `pipe_setting.options_json` | 整份 JSON 覆盖，无 schema 迁移成本 |
+| 参数持久化 | `app/store/db/lines.py` 的 `read_pipe_options()` / `save_pipe_options()`（经包门面 `app.store.db` 导出） + `pipe_setting.options_json` | 整份 JSON 覆盖，无 schema 迁移成本 |
 | 前端 | `app/web/static/views/pipe.js`（`PIPE_DEFAULT_PARAMS` / `PIPE_PARAM_FIELDS` / `PIPE_COLUMNS`）、`app/web/index.html`（`#pipeParams`） | 参数条 4 组 fieldset；表 26 列（6 列默认隐藏） |
 | 导出 | `app/export/pipe_schedule.py` | 10 列，`WIDTHS` 合计 16.00 cm；提示集中在 `_check_remark()` |
 

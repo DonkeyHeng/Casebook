@@ -1,177 +1,13 @@
-/* 管道页:按参数实时算的管表(结果不写库,口径在 app/design/pipe.py)
- *
- * 为什么单独一个文件:
- *   1. app.js 已经 2100 行,管道页自带参数状态机与请求防串号逻辑,混进去更难读;
- *   2. 页面依赖的字段与校验码都在这一个文件里,和 app/design/pipe.py 对照着看即可;
- *   3. 只从 lib/core.js 取 esc / fmt / api、从 lib/store.js 取当前工况;
- *      对外只导出 renderPipes() 一个入口,app.js 换掉工况时才叫它。
- *
- * 与后端的约定(接口 GET /api/cases/{id}/pipes):
- *   - 200 → {rows, missing, summary, validation:{findings:[{stream,code,level,message,field}],summary},
- *            options, tables}
- *   - 409 → 标准表没录全,body 里有 error 与 tables(改参数不会让它变好)
- *   - 200 但 tables.ready === false → 只有壁厚序列(T2)缺,表能出、壁厚列是「—」
- */
+/* 管道页主面板:参数条绑定、表格渲染、状态提示、跳转定位与页签入口(常量/单元格/弹窗子模块见 pipe-base / pipe-cells / pipe-modal)。 */
 
+import { PIPE_CODE_TEXT, PIPE_COLUMNS, PIPE_DEBOUNCE_MS, PIPE_DEFAULT_PARAMS, PIPE_MATERIAL_FALLBACK, PIPE_PARAM_FIELDS, pipeFetch, pipeQuery, pipeState } from "./pipe-base.js";
+import { pipeCellHtml, pipeColLabel, pipeFindingMap, pipeOptionsDrift, pipeStreamIndex, pipeVisibleRows } from "./pipe-cells.js";
+import { addPipeClassRow, closePipeClass, collectPipeClass, gradeOptionsHtml, openPipeClass, pipeClassAutoOpened, showPipeClassError } from "./pipe-modal.js";
 import { api, esc, fmt } from "../lib/core.js";
 import { state } from "../lib/store.js";
 import { goToStandards } from "./standards.js";
 import { saveFromUrl } from "../download.js";
 
-/* ------------------------------------------------------------ 常量 */
-
-/* 默认流速必须与 app/design/pipe.py 的 DEFAULT_VELOCITY 一致(定稿口径见 pipe-selection-plan.md §5 第 3 步:
-   液 1.5、气 15、两相 8、泵入口 0.8)。改了那边要同步这里,并改 docs。
-   2026-11-18 §17:压力系数 1.15(原 1.1)、加 0.15 MPa;非优先 DN65/125 已屏蔽。 */
-const PIPE_DEFAULT_PARAMS = {
-  liquid: 1.5, gas: 15, two: 8, pump_inlet: 0.8,
-  factor: 1.15, floor: 1.0, max_dn: 1000, material: "S30408",
-  pipe_type: "auto", weld_joint_factor: null, static_head: 0, design_pressure: null,
-  /* GB 50235-2010 8.6 试压:默认液压、20 ℃、气压未确认、气压不乘温度修正 */
-  test_medium: "auto", test_temp: 20, pneumatic_ok: false, pneumatic_corr: false,
-  test_pressure: null,
-};
-
-/* 推荐流速区间:与 pipe.py 的 VELOCITY_RANGE 同步,只用于 title 提示,不参与计算 */
-const PIPE_VELOCITY_RANGE = {
-  liquid: [1.0, 2.5], gas: [10, 25], two: [5, 10], pump_inlet: [0.5, 1.0],
-};
-
-const PIPE_MATERIAL_FALLBACK = ["S30408", "S31603", "20#", "Q345B"];
-
-const PIPE_PRESSURE_UNITS = {
-  kpa: { label: "kPa", factor: 1000, digits: 2 },
-  mpa: { label: "MPa", factor: 1, digits: 3 },
-  bar: { label: "bar", factor: 10, digits: 3 },
-};
-
-const PIPE_PHASE_TEXT = { liquid: "液体", gas: "气体", two: "气液共存" };
-
-/* 校验码 → 中文名 + 该标在哪一列。列名与 finding.field 对齐(后端已经给 field,
-   这张表只是给人看的说明,不用它决定标哪一格) */
-const PIPE_CODE_TEXT = {
-  V1: "编号口径与 DN 不一致", V2: "实际流速超推荐区间", V3: "所需壁厚超过标准壁厚",
-  V4: "等级号压力不足", V5: "两相按单相流速选型", V6: "真空流股(L1E/PN10配级)",
-  V7: "超出材料使用温度", V8: "泵出口按泵入口流速", V9: "高温未加保温代号",
-  V10: "非标准流水号", V11: "真空 DN≥150 外压失稳需复核", V12: "大口径两相分层流风险",
-  V13: "高压不锈钢升 R1E", V15: "缺/非法操作压力", V16: "外压计算温度超 300 ℃",
-  V17: "焊接管焊缝系数待确认", V18: "无许用应力,试压未修正",
-  V19: "气压超 P_d 0.6 MPa 未确认", V20: "脆性材料严禁气压",
-  V21: "试压超屈服,已降压", V22: "试压最低点超常温 PN",
-};
-
-/* 列定义:group=calc 的列勾选「显示计算过程」才显示 —— 那一组就是每个数字怎么来的 */
-const PIPE_COLUMNS = [
-  { key: "stream", label: "流股", cls: "sticky-col pipe-name" },
-  { key: "temperature", label: "温度 ℃", num: true, digits: 2 },
-  { key: "pressure", label: "压力", num: true },
-  { key: "phase", label: "状态" },
-  { key: "vol_flow", label: "体积流量 m³/h", num: true, digits: 4 },
-  { key: "velocity", label: "流速 m/s", num: true, digits: 2 },
-  { key: "dn", label: "公称直径", num: true, cls: "pipe-answer" },
-  { key: "pump_side", label: "泵段", group: "calc" },
-  { key: "line_l", label: "管长 L m", num: true, group: "calc" },
-  { key: "line_zeta", label: "Σζ", num: true, group: "calc" },
-  { key: "line_mu", label: "μ cP", num: true, digits: 4, group: "calc" },
-  { key: "line_hf", label: "Σhf m", num: true, digits: 3, group: "calc" },
-  { key: "wall_mm", label: "壁厚 mm", num: true, digits: 1 },
-  { key: "material", label: "管材" },
-  { key: "type", label: "类型" },
-  { key: "grade_code", label: "等级号", mono: true },
-  { key: "findings", label: "校验", cls: "pipe-chips" },
-  { key: "warnings", label: "备注" },
-  { key: "od_mm", label: "管外径 mm", num: true, digits: 1, group: "calc" },
-  { key: "design_pressure_mpa", label: "设计压力", num: true, group: "calc" },
-  { key: "calc_pressure_mpa", label: "计算压力（含液柱）", num: true, group: "calc" },
-  { key: "design_temp_c", label: "设计温度 ℃", num: true, digits: 2, group: "calc" },
-  { key: "stress_mpa", label: "许用应力 MPa", num: true, digits: 1, group: "calc" },
-  { key: "t_calc_mm", label: "计算厚度 mm", num: true, digits: 2, group: "calc" },
-  { key: "t_required_mm", label: "加裕量后 mm", num: true, digits: 2, group: "calc" },
-  { key: "min_wall_mm", label: "最小壁厚下限 mm", num: true, digits: 1, group: "calc" },
-  { key: "test_pressure_mpa", label: "试验压力", num: true, group: "calc" },
-  { key: "test_pressure_ratio", label: "温度修正比", num: true, digits: 2, group: "calc" },
-];
-
-const PIPE_DEBOUNCE_MS = 350;
-
-/* ------------------------------------------------------------ 状态 */
-
-const pipeState = {
-  caseId: null,          // 这份结果是哪份工况算的
-  settingsCaseId: null,  // 参数已经从库里按模型取过了吗
-  params: { ...PIPE_DEFAULT_PARAMS },
-  savedParams: { ...PIPE_DEFAULT_PARAMS },
-  view: { unit: "mpa", showCalc: false, onlyBad: false, filter: "" },
-  data: null,            // 接口返回体
-  status: "idle",        // idle / loading / ok / invalid / not-ready / error
-  error: "",
-  tables: null,          // 三张标准表录入状态
-  setup: null,           // 表没录时后端给的补录说明(要哪两份标准、放哪、什么格式)
-  tablesLoading: false,
-  seq: 0,                // 只认最后一次请求
-  timer: null,
-  abort: null,
-  lastQuery: null,
-  drift: null,
-};
-
-/* ------------------------------------------------------------ 请求 */
-
-function pipeQuery(params) {
-  const q = new URLSearchParams();
-  ["liquid", "gas", "two", "pump_inlet", "factor", "floor", "max_dn"].forEach((k) => {
-    if (Number.isFinite(params[k])) q.set(k, String(params[k]));
-  });
-  if (params.material) q.set("material", params.material);
-  if (params.pipe_type === "welded") q.set("pipe_type", "welded");
-  if (Number.isFinite(params.weld_joint_factor)) {
-    q.set("weld_joint_factor", String(params.weld_joint_factor));
-  }
-  if (Number.isFinite(params.static_head) && params.static_head > 0) {
-    q.set("static_head", String(params.static_head));
-  }
-  if (Number.isFinite(params.design_pressure)) {
-    q.set("design_pressure", String(params.design_pressure));
-  }
-  if (params.test_medium && params.test_medium !== "auto") {
-    q.set("test_medium", params.test_medium);
-  }
-  if (Number.isFinite(params.test_temp)) q.set("test_temp", String(params.test_temp));
-  // 两个开关必须显式下发 0/1:不带参数时服务端会沿用已存值,取消勾选就取消不掉
-  q.set("pneumatic_ok", params.pneumatic_ok ? "1" : "0");
-  q.set("pneumatic_corr", params.pneumatic_corr ? "1" : "0");
-  if (Number.isFinite(params.test_pressure)) {
-    q.set("test_pressure", String(params.test_pressure));
-  }
-  return q.toString();
-}
-
-/* 管道接口单独一套:app.js 的 api() 会把非 2xx 的 body 丢掉,
-   而 409 的 body(缺哪张标准表)正是要显示给人的正文。 */
-async function pipeFetch(path, signal) {
-  const res = await fetch(path, { signal });
-  const body = await res.json().catch(() => ({}));
-  return { ok: res.ok, status: res.status, body };
-}
-
-/* ------------------------------------------------------------ 参数面板 */
-
-const PIPE_PARAM_FIELDS = [
-  { id: "ppLiquid", key: "liquid", min: 0.05 },
-  { id: "ppGas", key: "gas", min: 0.5 },
-  { id: "ppTwo", key: "two", min: 0.5 },
-  { id: "ppPumpInlet", key: "pump_inlet", min: 0.05 },
-  { id: "ppFactor", key: "factor", min: 1 },
-  { id: "ppFloor", key: "floor", min: 0 },
-  { id: "ppStaticHead", key: "static_head", min: 0, optional: true },
-  { id: "ppDesignPressure", key: "design_pressure", min: 0.01, optional: true },
-  { id: "ppTestTemp", key: "test_temp", min: 0 },
-  { id: "ppTestPressure", key: "test_pressure", min: 0.01, optional: true },
-];
-
-/* 从面板读参数:留空 → 当场写回默认值(可选项留空 = 不启用);填错 → 标红并返回出错的 key。
-   有错就一个请求都不发 —— 服务端会把认不出的值静默换成默认值(server.py 的 _f()),
-   那样"界面显示 1.5、实际按 15 算"永远查不出来。 */
 function readPipeParamsFromDom() {
   const params = pipeState.params;
   const bad = [];
@@ -245,7 +81,6 @@ function applyPipeParamsToDom() {
   if (unit) unit.value = pipeState.view.unit;
 }
 
-/* 下拉选项尽量来自"服务端有什么":表 B.1 里录了哪些牌号 */
 function fillPipeSelects(tables) {
   const mat = document.getElementById("ppMaterial");
   if (mat) {
@@ -391,144 +226,6 @@ function bindPipeEvents() {
   });
 }
 
-/* ------------------------------------------------------------ 弹窗焦点(共用) */
-
-/* 弹窗的键盘与焦点行为(三个弹窗共用):
-   打开时把焦点移进弹窗、记住是哪个按钮打开的,关闭时还回去。
-   role="dialog" / aria-modal 早就在标记里了,但焦点一直没跟进 ——
-   读屏会继续念遮罩后面的内容,键盘用户 Tab 一圈还在页面底下。 */
-const modalFocus = { trigger: null };
-
-function focusIntoModal(modal) {
-  if (!modal) return;
-  modalFocus.trigger = document.activeElement;
-  const first = modal.querySelector("input:not([type=hidden]), select, textarea")
-    || modal.querySelector("button, [href]");
-  if (first) first.focus();
-}
-
-function restoreModalFocus() {
-  const t = modalFocus.trigger;
-  modalFocus.trigger = null;
-  if (t && typeof t.focus === "function") t.focus();
-}
-
-/* ------------------------------------------------------------ 管道等级表弹窗 */
-
-const PIPE_CLASS_GRADES = ["20#", "Q345A", "Q345B", "S30408", "S31603"];
-
-let pipeClassAutoOpened = false;   // #pipes/class 深链只自动开一次
-let pipeClassGroups = [];          // 表 B.1 的母材类别分组,弹窗里加行时沿用
-
-function openPipeClass() {
-  const modal = document.getElementById("pipeClassModal");
-  if (!modal) return;
-  modal.classList.remove("hidden");
-  showPipeClassError("");
-  focusIntoModal(modal);
-  document.addEventListener("keydown", pipeClassEsc);
-  api("/api/piping-classes").then((data) => {
-    const grades = (data && data.grades) || PIPE_CLASS_GRADES;
-    const codes = (data && data.material_codes) || {};
-    pipeClassGroups = (data && data.groups) || [];
-    const defaultSel = document.getElementById("pipeClassDefault");
-    if (defaultSel) {
-      const defGrade = (data && data.default && data.default.grade) || "";
-      defaultSel.innerHTML = '<option value="">(不指定,走页面上的默认管材)</option>'
-        + gradeOptionsHtml(grades, codes, pipeClassGroups, { current: defGrade });
-      defaultSel.value = defGrade;
-    }
-    const tbody = document.querySelector("#pipeClassTable tbody");
-    if (tbody) tbody.innerHTML = "";
-    ((data && data.rules) || []).forEach((rule) => addPipeClassRow(rule, grades, codes));
-    if (!((data && data.rules) || []).length) addPipeClassRow({}, grades, codes);
-  }).catch((err) => showPipeClassError(`无法读取当前配置:${err.message}`));
-}
-
-function closePipeClass() {
-  const modal = document.getElementById("pipeClassModal");
-  if (modal) modal.classList.add("hidden");
-  document.removeEventListener("keydown", pipeClassEsc);
-  restoreModalFocus();
-}
-
-/* 等级表弹窗补充 Esc 关闭:此前仅标准表导入弹窗支持,本弹窗须点 ✕。 */
-function pipeClassEsc(e) {
-  if (e.key === "Escape") closePipeClass();
-}
-
-function showPipeClassError(text) {
-  const el = document.getElementById("pipeClassError");
-  if (!el) return;
-  if (!text) { el.classList.add("hidden"); el.textContent = ""; return; }
-  el.classList.remove("hidden");
-  el.textContent = text;
-}
-
-/* 牌号选项文案:带上材质类别代号(HG/T 20519.6 的 A–H)。
-   按前缀推断出来的标「推断」—— 等级号末字母会影响成品编号,不能装作是查过表的结论 */
-function gradeLabel(grade, codes) {
-  const info = (codes || {})[grade];
-  if (!info) return grade;
-  // 只有"推断"和"待定"才加注:常规牌号的类别是查表来的,加代号只会把窄窗口里的下拉撑爆
-  if (info.source === "prefix" && info.code) return `${grade} · ${info.code}(推断)`;
-  if (!info.code || info.source === "unknown") return `${grade}(类别待定)`;
-  return grade;
-}
-
-/* 牌号 <option>:有分组就按母材类别 optgroup 排,默认只留钢管(steel=true);
-   已选铸铁牌号补至首位,避免打开弹窗时选择被静默改写。 */
-function gradeOptionsHtml(grades, codes, groups, { current = "", showAll = false } = {}) {
-  const opt = (g) =>
-    `<option value="${esc(g)}"${g === current ? " selected" : ""}>${esc(gradeLabel(g, codes))}</option>`;
-  if (!groups || !groups.length) return (grades || []).map(opt).join("");
-  const visible = groups.filter((g) => showAll || g.steel);
-  const listed = visible.flatMap((g) => g.grades);
-  let html = "";
-  if (current && !listed.includes(current)) {
-    html += `<optgroup label="当前选择">${opt(current)}</optgroup>`;
-  }
-  return html + visible
-    .map((g) => `<optgroup label="${esc(g.label)}">${g.grades.map(opt).join("")}</optgroup>`)
-    .join("");
-}
-
-/* 一行 = 一条规则:前缀(逗号分隔) / 介质(逗号分隔) / 牌号 / 腐蚀裕量 / 说明 */
-function addPipeClassRow(rule, grades, codes, groups) {
-  const tbody = document.querySelector("#pipeClassTable tbody");
-  if (!tbody) return;
-  const list = grades || PIPE_CLASS_GRADES;
-  const tr = document.createElement("tr");
-  tr.innerHTML = `
-    <td><input class="pc-prefix" placeholder="如 CW,CWR" value="${esc((rule.stream_prefix || []).join(","))}"></td>
-    <td><input class="pc-medium" placeholder="如 PL" value="${esc((rule.medium || []).join(","))}"></td>
-    <td><select class="pc-grade">${gradeOptionsHtml(list, codes, groups || pipeClassGroups, {
-      current: rule.grade || "",
-    })}</select></td>
-    <td><input class="pc-c2" type="number" step="0.1" min="0" max="20" value="${rule.corrosion_mm ?? 0}"></td>
-    <td><input class="pc-note" placeholder="可选" value="${esc(rule.note || "")}"></td>
-    <td><button class="btn pc-del" type="button" title="删除本行"><svg class="ico"><use href="#i-close"/></svg></button></td>`;
-  tr.querySelector(".pc-del").addEventListener("click", () => tr.remove());
-  tbody.appendChild(tr);
-}
-
-function collectPipeClass() {
-  const rows = [...document.querySelectorAll("#pipeClassTable tbody tr")];
-  const rules = rows.map((tr) => {
-    const split = (sel) => (tr.querySelector(sel).value || "")
-      .split(/[,,\s]+/).map((s) => s.trim()).filter(Boolean);
-    return {
-      stream_prefix: split(".pc-prefix"),
-      medium: split(".pc-medium").map((s) => s.toUpperCase()),
-      grade: tr.querySelector(".pc-grade").value,
-      corrosion_mm: Number(tr.querySelector(".pc-c2").value || 0),
-      note: tr.querySelector(".pc-note").value.trim(),
-    };
-  }).filter((r) => r.stream_prefix.length || r.medium.length);
-  const defaultGrade = document.getElementById("pipeClassDefault").value;
-  return { rules, default: defaultGrade ? { grade: defaultGrade, corrosion_mm: 0 } : null };
-}
-
 async function savePipeClass() {
   const payload = collectPipeClass();
   const res = await fetch("/api/piping-classes", {
@@ -575,8 +272,6 @@ function onPipeParamInput(evt) {
   pipeState.timer = setTimeout(() => runPipeCalc({ force: true }), PIPE_DEBOUNCE_MS);
 }
 
-/* 管道页参数按模型存储(D19):变更前先预演影响(D20),确认后落库。
-   取消:恢复库中已存参数,避免界面显示未保存值。 */
 async function savePipeParamsWithPreview() {
   const c = state.current;
   if (!c) return;
@@ -687,8 +382,6 @@ async function restorePipeParams(caseId) {
   runPipeCalc({ force: true });
 }
 
-/* ------------------------------------------------------------ 计算 */
-
 async function runPipeCalc({ force = false } = {}) {
   const c = state.current;
   clearTimeout(pipeState.timer);
@@ -744,214 +437,6 @@ async function runPipeCalc({ force = false } = {}) {
   renderPipes();
 }
 
-/* 发出去的口径 vs 服务端回显的口径:不相等说明它没认我们的值 */
-function pipeOptionsDrift(sent, got) {
-  if (!got) return null;
-  const v = got.velocity || {};
-  const pairs = [
-    ["液相", sent.liquid, v.liquid], ["气相", sent.gas, v.gas],
-    ["两相", sent.two, v.two], ["泵入口", sent.pump_inlet, v.pump_inlet],
-    ["系数", sent.factor, got.pressure_factor], ["下限", sent.floor, got.pressure_floor_mpa],
-    ["DN 上限", sent.max_dn, got.max_dn],
-  ];
-  const diff = pairs.filter(([, a, b]) => b !== undefined && Math.abs(Number(a) - Number(b)) > 1e-9);
-  return diff.length ? diff : null;
-}
-
-/* ------------------------------------------------------------ 渲染 */
-
-function pipeStreamIndex() {
-  const map = new Map();
-  (state.streams || []).forEach((s) => map.set(s.name, s));
-  return map;
-}
-
-function pipeFindingMap() {
-  const map = new Map();
-  const v = pipeState.data && pipeState.data.validation;
-  ((v && v.findings) || []).forEach((f) => {
-    if (!map.has(f.stream)) map.set(f.stream, []);
-    map.get(f.stream).push(f);
-  });
-  return map;
-}
-
-/* 实际流速:按选中管子的内径反算,式子与 pipe.py 的 actual_velocity() 相同 */
-function pipeVelocity(row) {
-  if (!row.od_mm || !row.wall_mm || !row.vol_flow_m3h) return null;
-  const id = row.od_mm - 2 * row.wall_mm;
-  if (id <= 0) return null;
-  const area = Math.PI * Math.pow(id / 1000, 2) / 4;
-  return (row.vol_flow_m3h / 3600) / area;
-}
-
-function pipePressure(valueMpa) {
-  if (valueMpa === null || valueMpa === undefined) return "—";
-  const u = PIPE_PRESSURE_UNITS[pipeState.view.unit] || PIPE_PRESSURE_UNITS.kpa;
-  return fmt(valueMpa * u.factor, u.digits);
-}
-
-/* 表头跟单位走:压力 / 设计压力两列写「压力 kPa」「设计压力 MPa」,切换时整列一起变 */
-function pipeUnitLabel() {
-  return (PIPE_PRESSURE_UNITS[pipeState.view.unit] || PIPE_PRESSURE_UNITS.kpa).label;
-}
-
-function pipeColLabel(col) {
-  if (col.key === "pressure" || col.key === "design_pressure_mpa"
-      || col.key === "test_pressure_mpa") {
-    return `${col.label} ${pipeUnitLabel()}`;
-  }
-  return col.label;
-}
-
-/* 设计压力多半被下限钳到 1.0 MPa,不写清会被当成算错 */
-function pipePressureTitle(row) {
-  const bits = [];
-  if (row.vacuum) bits.push("真空流股:内压按最小标准壁厚,外压 0.1 MPa 另行校核");
-  if (row.gauge_pressure_mpa !== null && row.gauge_pressure_mpa !== undefined) {
-    bits.push(`表压 ${pipePressure(row.gauge_pressure_mpa)} ${pipeUnitLabel()}`);
-  }
-  if (row.design_pressure_mpa !== null && row.design_pressure_mpa !== undefined) {
-    bits.push(`设计 ${pipePressure(row.design_pressure_mpa)} ${pipeUnitLabel()}`);
-    if (Math.abs(row.design_pressure_mpa - pipeState.params.floor) < 1e-9) {
-      bits.push(`已钳制至下限 ${fmt(pipeState.params.floor, 2)} MPa`);
-    }
-  }
-  if (row.test_note) bits.push(row.test_note);
-  return bits.join(";");
-}
-
-function pipeFindingChips(list) {
-  if (!list.length) return '<span class="muted">—</span>';
-  return list.map((f) => `<span class="badge ${f.level === "error" ? "err" : "warn"} pipe-chip"`
-    + ` data-stream="${esc(f.stream)}" title="${esc(f.code + " " + f.message)}"`
-    + `>${esc(f.code)}</span>`).join(" ");
-}
-
-function pipeLine(row) {
-  return (pipeState.data && pipeState.data.pump_lines
-    && pipeState.data.pump_lines[row.stream]) || null;
-}
-
-function pipeLineInput(row, field, value, placeholder = "") {
-  const shown = value === null || value === undefined ? "" : value;
-  return `<input class="pipe-line-input" type="number" step="any" inputmode="decimal"
-    data-stream="${esc(row.stream)}" data-field="${field}"
-    value="${esc(shown)}" placeholder="${esc(placeholder)}"
-    aria-label="${esc(field)}">`;
-}
-
-function pipeCellValue(row, col, ctx) {
-  const s = ctx.streams.get(row.stream) || {};
-  const line = pipeLine(row);
-  switch (col.key) {
-    case "stream": return esc(row.stream);
-    case "temperature": return fmt(s.temperature_c, 2);
-    case "pressure": return pipePressure(
-      s.pressure_bar === undefined || s.pressure_bar === null ? null : s.pressure_bar / 10,
-    );
-    case "phase": {
-      const text = PIPE_PHASE_TEXT[row.phase] || "—";
-      const tip = row.phase === "two" ? "气液共存:需专项核算" : "";
-      return `<span class="badge idle" title="${tip}">${text}</span>`;
-    }
-    case "vol_flow": return fmt(row.vol_flow_m3h, 2);
-    case "velocity": return fmt(pipeVelocity(row), 2);
-    case "dn": {
-      if (!line) {
-        if (row.dn !== null && row.dn !== undefined) return `DN${row.dn}`;
-        if (row.spec_source === "custom" && row.od_mm) return `Φ${fmt(row.od_mm, 1)}`;
-        return "—";
-      }
-      const manual = line.dn_source === "manual" || line.dn_source === "custom";
-      const text = line.dn !== null && line.dn !== undefined
-        ? `DN${line.dn}`
-        : (line.dn_source === "custom" && line.od_mm ? `Φ${fmt(line.od_mm, 1)}` : "—");
-      const label = line.dn_source === "custom" ? "自定义" : "人工";
-      return `${text}${manual ? ` <span class="badge warn" title="${label}规格:已冻结,不随管道页参数变化">${label}</span>` : ""}`;
-    }
-    case "pump_side": {
-      if (!line) return '<span class="muted">—</span>';
-      const side = line.role === "discharge" ? "排出" : "吸入";
-      return `<span title="${esc(line.pump || "")}">${side}<span class="muted"> · ${esc(line.pump || "")}</span></span>`;
-    }
-    case "line_l":
-      return line
-        ? pipeLineInput(row, "l_m", line.run && line.run.l_m, "未填")
-        : '<span class="muted">—</span>';
-    case "line_zeta":
-      return line
-        ? pipeLineInput(row, "zeta_sum", line.run && line.run.zeta_sum, "未填")
-        : '<span class="muted">—</span>';
-    case "line_mu":
-      return line
-        ? pipeLineInput(row, "mu_cp", line.run && line.run.mu_cp, fmt(line.mu_cp, 4))
-        : '<span class="muted">—</span>';
-    case "line_hf": {
-      if (!line) return '<span class="muted">—</span>';
-      if (line.hf_m === null || line.hf_m === undefined) {
-        return `<span class="muted" title="${esc((line.missing || []).join("、"))}">缺 ${
-          esc((line.missing || []).slice(0, 2).join("、"))}</span>`;
-      }
-      return `<span title="u=${fmt(line.u_ms, 2)} m/s · Re=${fmt(line.re, 0)} · λ=${fmt(line.lam, 4)}">${fmt(line.hf_m, 3)}</span>`;
-    }
-    case "material": return esc(row.material || "—");
-    case "type": {
-      const t = row.pipe_type || "无缝";
-      const phi = Number.isFinite(row.weld_joint_factor) ? ` · φ=${fmt(row.weld_joint_factor, 2)}` : "";
-      return esc(t) + (t === "焊接" ? `<span class="muted">${phi}</span>` : "");
-    }
-    case "grade_code": return row.grade_code
-      ? `<span class="mono" title="压力代号 + 顺序号 + 材质代号,规则见 docs/pipe-class-codes.md">${esc(row.grade_code)}</span>`
-      : '<span class="badge idle">待确认</span>';
-    case "findings": return pipeFindingChips(ctx.hits.get(row.stream) || []);
-    case "warnings": {
-      const list = row.warnings || [];
-      if (!list.length) return '<span class="muted">—</span>';
-      return `<span title="${esc(list.join("\n"))}">${esc(list[0])}` +
-        (list.length > 1 ? ` <span class="muted">+${list.length - 1}</span>` : "") + "</span>";
-    }
-    case "design_pressure_mpa": return pipePressure(row.design_pressure_mpa);
-    case "calc_pressure_mpa": return pipePressure(row.calc_pressure_mpa);
-    case "test_pressure_mpa": return pipePressure(row.test_pressure_mpa);
-    case "test_pressure_ratio": return fmt(row.test_pressure_ratio, 2);
-    default:
-      return col.num ? fmt(row[col.key], col.digits ?? 2) : esc(row[col.key] ?? "—");
-  }
-}
-
-function pipeCellHtml(row, col, ctx) {
-  const list = (ctx.hits.get(row.stream) || []).filter((f) => f.field === col.key);
-  const overDn = col.key === "dn" && row.dn !== null && row.dn !== undefined
-    && row.dn > pipeState.params.max_dn;
-  const hit = list.some((f) => f.level === "error") ? "hit-err"
-    : (list.length || overDn) ? "hit-warn" : "";
-  const titles = list.map((f) => `${f.code} ${f.message}`);
-  if (overDn) titles.push(`DN${row.dn} 超出本期上限 DN${pipeState.params.max_dn},需专项确认`);
-  if (col.key === "pressure" || col.key === "design_pressure_mpa") {
-    const t = pipePressureTitle(row);
-    if (t) titles.push(t);
-  }
-  if (col.key === "test_pressure_mpa" && row.test_note) titles.push(row.test_note);
-  const cls = [col.cls || "", col.num ? "num" : "", col.mono ? "mono" : "", hit]
-    .filter(Boolean).join(" ");
-  const title = titles.length ? ` title="${esc(titles.join("\n"))}"` : "";
-  return `<td class="${cls}"${title}>${pipeCellValue(row, col, ctx)}</td>`;
-}
-
-function pipeVisibleRows(hits) {
-  const q = pipeState.view.filter.trim().toLowerCase();
-  return ((pipeState.data && pipeState.data.rows) || []).filter((row) => {
-    if (q && !String(row.stream).toLowerCase().includes(q)) return false;
-    if (!pipeState.view.onlyBad) return true;
-    const list = hits.get(row.stream) || [];
-    const overDn = row.dn !== null && row.dn !== undefined && row.dn > pipeState.params.max_dn;
-    return list.length > 0 || overDn;
-  });
-}
-
-/* 泵段那五列只有泵行能改;保存走 /lines/{stream},带 version 做乐观锁。
-   只提交这一行,不动管件 / λ 口径等别的字段 —— 页面不该因为改个 L 就把别的清掉。 */
 async function savePipeLineInput(inp) {
   const data = pipeState.data;
   const line = data && data.pump_lines && data.pump_lines[inp.dataset.stream];
@@ -999,7 +484,6 @@ async function savePipeLineInput(inp) {
   }
 }
 
-/* 表体 + 汇总。返回显示的行数 */
 function drawPipeTable() {
   const data = pipeState.data;
   const thead = document.querySelector("#pipeTable thead");
@@ -1055,10 +539,6 @@ function highlightPipeRow(stream) {
   tr.scrollIntoView({ block: "center" });
 }
 
-/* 从泵面板跳到管道页并高亮这条流股(D9:DN 可跳转)。
-   换页由地址栏驱动;若本来就在管道页,直接高亮。
-   用自定义事件而不是互相 import:pump.js 依赖 pipe.js 的文案工具,
-   反向 import 会成环。 */
 export function gotoPipeStream(stream) {
   const jump = () => highlightPipeRow(stream);
   if (state.page === "pipes") {
@@ -1151,11 +631,10 @@ function renderPipeNotice() {
   el.innerHTML = `<span>${esc(text)}</span>`;
 }
 
-/* 参数条右侧的状态标记:位置固定、文字短,不插横幅也不整表变淡
-   - 只有连续计算超过 400 ms 才出现「更新中…」,避免快速输入时闪一下
-   - 算完显示「已更新」1.6 s 后自动消失 */
 let pipeStatusTimer = null;
+
 let pipeStatusClear = null;
+
 function renderPipeStatus() {
   const el = document.getElementById("pipeStatus");
   if (!el) return;
@@ -1181,7 +660,6 @@ function renderPipeStatus() {
   }
 }
 
-/* 200 但 ready=false:只可能是壁厚序列(T2)没录 —— 表能出、DN 与等级号有效,只有壁厚是「—」 */
 function renderPipeTablesHint() {
   const el = document.getElementById("pipeTablesHint");
   if (!el) return;
@@ -1196,7 +674,6 @@ function renderPipeTablesHint() {
     + '<span class="pipe-setup-cta"><button type="button" class="btn small" data-goto-std="pipe">去首页 › 标准表</button></span>';
 }
 
-/* 409 卡片:三张标准表录入状态 + 下一步。这里要明确说「改参数没用」,并把补录办法列全 */
 function pipeBlockedHtml(message, tables, setup) {
   const t = tables || {};
   const t1 = t.dn_to_od || {};
@@ -1247,7 +724,6 @@ async function loadPipeTableStatus() {
   if (!state.current) renderPipes();
 }
 
-/* 页面入口:进页 / 换工况 / 算完都走这里 */
 export function renderPipes() {
   const empty = document.getElementById("pipeEmpty");
   const c = state.current;
@@ -1322,3 +798,7 @@ export function renderPipes() {
   renderPipeMissing();
   renderPipeFindings();
 }
+
+window.addEventListener("casebook:pipe-jump", (e) => {
+  if (e && e.detail) gotoPipeStream(String(e.detail));
+});

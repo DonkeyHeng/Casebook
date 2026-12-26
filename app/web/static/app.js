@@ -23,6 +23,7 @@ import { state } from "./lib/store.js";
 import { initTheme } from "./lib/ui.js";
 import { bindReportPage } from "./views/report.js";
 import { initPropsGuide } from "./views/props.js";
+import { initImport } from "./views/import.js";
 
 
 /* 所有按钮都只绑定一次 —— 即使库里一条工况都没有,也得能点「读取当前工况」 */
@@ -30,6 +31,7 @@ function bindEvents() {
   initPipePanel();      // 管道页的参数面板与事件(pipe.js)
   initStandards();      // 首页「标准表」卡片 + 统一导入弹窗(views/standards.js)
   initPropsGuide();     // 首页「Aspen 物性组」教程弹窗(views/props.js)
+  initImport();         // 首页「导入离线工况」弹窗(views/import.js)
   installShellHooks();  // 桌面壳里把外链转给系统浏览器(浏览器里什么都不做)
 
   document.getElementById("updateBtn").addEventListener("click", checkForUpdate);
@@ -383,7 +385,7 @@ function bindEvents() {
   document.getElementById("deleteBtn").addEventListener("click", deleteCurrentCase);
 }
 
-async function init() {
+export async function init() {
   initTheme();
   bindEvents();
   loadAppVersion();   // 本地常量,不联网;失败也不影响主流程
@@ -427,4 +429,7 @@ async function init() {
   await resumeReadIfRunning();
 }
 
-init();
+// 浏览器直接加载时自动启动;测试或宿主以模块导入前设 __CASEBOOK_NO_AUTO_INIT__ = true 可关闭自启。
+if (globalThis.__CASEBOOK_NO_AUTO_INIT__ !== true) {
+  init();
+}

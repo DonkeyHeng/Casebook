@@ -6,14 +6,15 @@
    ------------------
    `node --check` 只查语法。原生 JS 前端的模板字符串如果在拼 innerHTML 时
    读到 state 里缺失的字段,异常会让整块区域静默空白 —— 语法完全没问题,
-   页面却是空的。这里把**真实的模块源码**去掉 import/export 与末尾 init()
-   后拼成一段,装进 vm 用 DOM 桩跑一遍纯渲染函数与保存逻辑,把这类空白挡在提交前。
+   页面却是空的。这里从入口 app.js 递归发现真实 ES Module 依赖图,去掉 import/export
+   并用 __CASEBOOK_NO_AUTO_INIT__ 关闭自启后拼装进 vm(DOM 桩跑纯渲染函数与保存逻辑);
+   另在子进程用原生 import() 真装一遍全部模块,核对真实 ESM 导出与自启守卫。
 
    前端现在是 ES Module:入口 `app.js` 只做事件绑定与 init,页面实现在
    `views/`(table / pump / heat / pipe / composition / read / flow / shell / column /
    report / standards / props),共享状态在 `lib/store.js`。vm 不支持 import,所以这里
    按模块顺序拼接并去掉模块语法 —— 跑的还是同一份源码,只是换了装载方式;
-   模块间的 import 可达性由上面的静态检查兜住。管道页(views/pipe.js)进页才拉数据,
+   模块清单自动由 import 图发现,不再需要手工维护。管道页(views/pipe.js)进页才拉数据,
    这里不触发请求,直接用桩 payload 灌进 `pipeState.data` 后调 `renderPipes()`,
    覆盖管表、参数条状态、未选型 / 校验发现两张卡片与缺表拦截卡片。
 
@@ -31,47 +32,79 @@
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
-import { fileURLToPath } from "node:url";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const STATIC = path.join(ROOT, "app", "web", "static");
 
-/* 按依赖顺序拼:工具 → 共享状态 → 界面外壳 → 各视图模块 → 主入口。
-   视图模块之间有少量互相引用（都发生在函数体内），拼接后同处一个作用域，
-   与浏览器里 ES Module 的 live binding 等价；真实模块图由 ui_sweep 兜底。 */
-const MODULES = [
-  path.join(STATIC, "lib", "core.js"),
-  path.join(STATIC, "lib", "store.js"),
-  path.join(STATIC, "lib", "ui.js"),
-  path.join(STATIC, "lib", "tip.js"),
-  path.join(STATIC, "views", "column.js"),
-  path.join(STATIC, "views", "report.js"),
-  path.join(STATIC, "views", "table.js"),
-  path.join(STATIC, "views", "pump.js"),
-  path.join(STATIC, "views", "heat.js"),
-  path.join(STATIC, "views", "composition.js"),
-  path.join(STATIC, "views", "standards.js"),
-  path.join(STATIC, "views", "props.js"),
-  path.join(STATIC, "views", "read.js"),
-  path.join(STATIC, "views", "flow.js"),
-  path.join(STATIC, "views", "pipe.js"),
-  path.join(STATIC, "views", "shell.js"),
-  path.join(STATIC, "download.js"),
-  path.join(STATIC, "app.js"),
-];
+/* 从入口 app.js 递归解析 import ... from / 裸 import 语句,自动得到拓扑顺序(依赖在前)。
+   循环 import 用 DFS 栈标记打断;拼接后的 vm 与浏览器模块共享顶层绑定的行为一致。 */
+function allStaticJs() {
+  const out = [];
+  const walkDir = (dir) => {
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) walkDir(full);
+      else if (ent.isFile() && ent.name.endsWith(".js")) out.push(full);
+    }
+  };
+  walkDir(STATIC);
+  return out.sort();
+}
+const relKey = (f) => path.relative(STATIC, f).split(path.sep).join("/");
+
+function importSpecifiers(src) {
+  const clean = src.replace(/\/\*[\s\S]*?\*\//g, " ");
+  const specs = [];
+  for (const m of clean.matchAll(/import\s*\{[\s\S]*?\}\s*from\s*["']([^"']+)["']/g)) specs.push(m[1]);
+  for (const m of clean.matchAll(/import\s+(?:[\w$]+\s*,\s*)?(?:\*\s+as\s+[\w$]+|[\w$]+)\s+from\s*["']([^"']+)["']/g)) specs.push(m[1]);
+  for (const m of clean.matchAll(/import\s*["']([^"']+)["']/g)) specs.push(m[1]);
+  for (const m of clean.matchAll(/export\s*\{[^}]*\}\s*from\s*["']([^"']+)["']/g)) specs.push(m[1]);
+  return specs;
+}
+function resolveSpec(fromFile, spec) {
+  if (!spec.startsWith(".")) return null;
+  let target = path.resolve(path.dirname(fromFile), spec);
+  if (!target.endsWith(".js")) target += ".js";
+  return target;
+}
+function discoverModules() {
+  const entry = path.join(STATIC, "app.js");
+  const state = new Map();
+  const ordered = [];
+  function visit(file) {
+    const key = path.resolve(file);
+    if (state.get(key) === 2) return;
+    if (state.get(key) === 1) return; // 运行期函数互调的循环 import,不打断拓扑后序
+    if (!fs.existsSync(file)) throw new Error(`模块依赖文件不存在: ${file}`);
+    state.set(key, 1);
+    const src = fs.readFileSync(file, "utf8");
+    for (const spec of importSpecifiers(src)) {
+      const target = resolveSpec(file, spec);
+      if (target) visit(target);
+    }
+    state.set(key, 2);
+    ordered.push(file);
+  }
+  visit(entry);
+  return ordered;
+}
+
+const MODULES = discoverModules();
+const ALL_JS = allStaticJs();
+const reachableSet = new Set(MODULES.map((f) => path.resolve(f)));
+const orphanJs = ALL_JS.filter((f) => !reachableSet.has(path.resolve(f)));
+console.log(`自动发现前端模块:入口可达 ${MODULES.length} 个,static 下共 ${ALL_JS.length} 个` +
+  (orphanJs.length ? `;未被入口引用:${orphanJs.map((f) => relKey(f)).join(", ")}` : ""));
 
 function stripModuleSyntax(src) {
   return src
-    .replace(/^\s*import\s[\s\S]*?from\s+"[^"]*";\s*$/gm, "")
-    .replace(/^export\s+/gm, "");
-}
-
-const appRaw = fs.readFileSync(MODULES[MODULES.length - 1], "utf8");
-// 末尾的 init() 会拉接口、绑定整页事件;这里只需要函数声明本身
-const appHeadless = appRaw.replace(/^init\(\);\s*$/m, "");
-if (appHeadless === appRaw) {
-  console.error("✗ 没找到文件末尾的 init(); —— app.js 结构变了,请同步更新本脚本");
-  process.exit(1);
+    .replace(/^[ \t]*import\s*\{[^}]*\}\s*from\s*["'][^"']+["'][ \t]*;?[ \t]*$/gm, "")
+    .replace(/^[ \t]*import\s+(?:[\w$]+\s*,\s*)?(?:\*\s+as\s+[\w$]+|[\w$]+)\s+from\s*["'][^"']+["'][ \t]*;?[ \t]*$/gm, "")
+    .replace(/^[ \t]*import\s*["'][^"']+["'][ \t]*;?[ \t]*$/gm, "")
+    .replace(/^[ \t]*export\s*\{[^}]*\}(?:\s*from\s*["'][^"']+["'])?[ \t]*;?[ \t]*$/gm, "")
+    .replace(/^[ \t]*export\s+(?=(?:async\s+)?(?:function|const|let|class))/gm, "");
 }
 
 /* ── 模块依赖静态检查 ───────────────────────────────────────────────
@@ -90,35 +123,33 @@ function topDefs(src) {
 }
 
 function checkModuleDeps() {
-  const files = [...MODULES];
-  const sources = new Map(files.map((f) => [path.basename(f), fs.readFileSync(f, "utf8")]));
+  const files = [...ALL_JS]; // static 下全部模块都查,孤儿模块也不漏检
+  const sources = new Map(files.map((f) => [relKey(f), fs.readFileSync(f, "utf8")]));
   const defsByFile = new Map([...sources].map(([f, s]) => [f, topDefs(s)]));
   const allDefs = new Set([...defsByFile.values()].flatMap((d) => [...d]));
-  // installSampleData 已从 app.js 移到 views/shell.js 并导出(空态首屏会直接调它),
-  // 所以不再算"入口私有函数":谁引用它就必须 import,否则这里会报。
   const ENTRY_PRIVATE = new Set(["bindEvents", "init"]);
   const problems = [];
   for (const [file, src] of sources) {
-    // 先剥注释再找引用:注释里提到的函数名不算引用(实测占误报的大头)
     const code = src.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/(?:^|\s)\/\/[^\n]*/g, " ");
-    // 再剥字符串(含跨行模板):class 名、URL 里的词不算引用;${} 内的调用
-    // 走下面的"调用形式"检查,不受影响
     const bare = code
       .replace(/`(?:\\.|[^\\`])*`/gs, "``")
       .replace(/(["'])(?:\\.|(?!\1)[^\\])*\1/g, '""')
-      // 局部 const/let/var/function 定义不是对外部名字的引用,一并抹掉
       .replace(/\b(?:const|let|var|function)\s+[A-Za-z_$][\w$]*/g, "kw");
     const imported = new Set();
-    for (const m of src.matchAll(/import\s*\{([^}]*)\}\s*from\s*"[^"]+"/g)) {
-      const target = path.basename(m[0].match(/from\s*"([^"]+)"/)[1]);
+    for (const m of src.matchAll(/import\s*\{([^}]*)\}\s*from\s*["']([^"']+)["']/g)) {
+      const spec = m[2];
+      const targetAbs = resolveSpec(path.join(STATIC, file), spec);
+      const target = targetAbs ? relKey(targetAbs) : spec;
       const tdefs = defsByFile.get(target);
       for (const raw of m[1].split(",")) {
-        const name = raw.trim().split(/\s+as\s+/)[0].trim();
-        if (!name) continue;
-        imported.add(name);
-        if (!tdefs) problems.push(`${file}: import 的目标 ${target} 不在检查清单里`);
-        else if (!tdefs.has(name))
-          problems.push(`${file}: import { ${name} } — ${target} 里没有这个名字`);
+        const parts = raw.trim().split(/\s+as\s+/);
+        const exported = parts[0] ? parts[0].trim() : "";
+        const local = (parts[1] || parts[0] || "").trim();
+        if (!local) continue;
+        imported.add(local);
+        if (!tdefs) problems.push(`${file}: import 的目标 ${target} 不存在`);
+        else if (!tdefs.has(exported))
+          problems.push(`${file}: import { ${exported} } — ${target} 没有导出这个名字`);
       }
     }
     const own = defsByFile.get(file);
@@ -135,14 +166,14 @@ function checkModuleDeps() {
     for (const p of problems) console.error("  ✗ " + p);
     process.exit(1);
   }
-  console.log("前端模块依赖检查:import 全部可达,无漏 import");
+  console.log(`前端模块依赖检查:${files.length} 个模块 import 全部可达,无漏 import`);
 }
 
 checkModuleDeps();
 
 const headless = [
-  ...MODULES.slice(0, -1).map((file) => stripModuleSyntax(fs.readFileSync(file, "utf8")).trim()),
-  stripModuleSyntax(appHeadless).trim(),
+  "globalThis.__CASEBOOK_NO_AUTO_INIT__ = true;",
+  ...MODULES.map((file) => stripModuleSyntax(fs.readFileSync(file, "utf8")).trim()),
 ].join("\n\n");
 
 let passed = 0;
@@ -1149,10 +1180,15 @@ vm.runInContext('pipeState.view.unit = "mpa"; renderPipes();', ctx);
 
 /* 试压(GB 50235-2010 §8.6):参数条控件 / 读值 / 下发 / 试验压力列 / V21 落点。
    控件查询走 index.html 源码:桩 DOM 对任何 id 都自动建节点,只在桩上断言会假绿。 */
-const pipeJsSrc = fs.readFileSync(path.join(ROOT, "app", "web", "static", "views", "pipe.js"), "utf8");
+const pipeViewsDir = path.join(ROOT, "app", "web", "static", "views");
+const pipeJsSrc = fs.readdirSync(pipeViewsDir)
+  .filter((name) => /^pipe.*\.js$/.test(name))
+  .sort()
+  .map((name) => fs.readFileSync(path.join(pipeViewsDir, name), "utf8"))
+  .join("\n");
 for (const id of ["ppTestMedium", "ppTestTemp", "ppPneumaticOk", "ppPneumaticCorr", "ppTestPressure"]) {
   has(`⑰ 参数条有试压控件 ${id}`, indexHtml, `id="${id}"`);
-  has(`⑰ 试压控件 ${id} 在 pipe.js 里读了`, pipeJsSrc, id);
+  has(`⑰ 试压控件 ${id} 在 pipe 模块里读了`, pipeJsSrc, id);
 }
 has("⑰ 试压数值控件进 PIPE_PARAM_FIELDS", pipeJsSrc, 'id: "ppTestTemp"');
 vm.runInContext(`
@@ -1372,9 +1408,65 @@ vm.runInContext(`
 has("⑱ 老响应按短名兜底", byId("heatL2").innerHTML, "物性缺失:cp、λ");
 ok("⑱ 兜底分支同样不出现 undefined", !byId("heatL2").innerHTML.includes("undefined"));
 
+
+/* 原生 ESM 模块图冒烟:在子进程用真实 import() 装载,Node 的 ESM 链接器会同时校验
+   所有模块的命名导出是否存在;__CASEBOOK_NO_AUTO_INIT__ 保证不启动页面与网络请求。 */
+const esmChildSrc = `
+globalThis.__CASEBOOK_NO_AUTO_INIT__ = true;
+let fetchCalls = 0;
+globalThis.fetch = async () => { fetchCalls += 1; return { ok: true, json: async () => ({}) }; };
+const noop = () => {};
+const elem = () => ({
+  style: {}, dataset: {}, classList: { add: noop, remove: noop, toggle: noop, contains: () => false },
+  children: [], innerHTML: "", textContent: "", value: "", checked: false,
+  addEventListener: noop, removeEventListener: noop, appendChild: noop, setAttribute: noop,
+  removeAttribute: noop, querySelector: () => null, querySelectorAll: () => [], focus: noop, click: noop,
+  getBoundingClientRect: () => ({ left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 }),
+});
+const doc = {
+  documentElement: elem(), body: elem(), getElementById: () => elem(),
+  querySelector: () => null, querySelectorAll: () => [], createElement: elem, createElementNS: elem,
+  addEventListener: noop,
+};
+globalThis.document = doc;
+globalThis.window = globalThis;
+globalThis.location = { hash: "", search: "", href: "http://localhost/" };
+globalThis.localStorage = { getItem: () => null, setItem: noop, removeItem: noop };
+globalThis.matchMedia = () => ({ matches: false, addEventListener: noop, removeEventListener: noop });
+globalThis.addEventListener = noop;
+globalThis.removeEventListener = noop;
+globalThis.requestAnimationFrame = () => 0;
+globalThis.alert = noop; globalThis.confirm = () => true;
+try {
+  const urls = ${JSON.stringify(MODULES.map((f) => pathToFileURL(f).href))};
+  let appMod = null;
+  for (const u of urls) {
+    const m = await import(u);
+    if (u.endsWith("/app.js")) appMod = m;
+  }
+  console.log(JSON.stringify({ ok: true, count: urls.length, fetchCalls, hasInit: Boolean(appMod && typeof appMod.init === "function") }));
+} catch (err) {
+  console.error((err && err.stack) || String(err));
+  process.exit(1);
+}
+`;
+const esmRun = spawnSync(process.execPath, ["--input-type=module", "-e", esmChildSrc], {
+  encoding: "utf8", timeout: 30000,
+});
+let esmInfo = null;
+if (esmRun.status === 0) {
+  try { esmInfo = JSON.parse(esmRun.stdout.trim().split(/\r?\n/).pop()); } catch { esmInfo = null; }
+}
+ok("原生 ESM 模块图真实 import() 全部装载成功", esmRun.status === 0 && Boolean(esmInfo),
+  (esmRun.stderr || esmRun.stdout || "parse error").slice(0, 600));
+ok("原生 ESM 导入不自动 init、不拉网络且导出 init()",
+  Boolean(esmInfo && esmInfo.fetchCalls === 0 && esmInfo.hasInit));
+if (esmInfo) console.log(`原生 ESM 冒烟:${esmInfo.count} 个模块真实 import 通过,0 网络请求`);
+
 console.log(`\n新增覆盖:${passed - basePassed} 条断言(⑥ 流股表 / ⑦ 首页 / ⑧ 家族页签 / ⑨ 常驻区块 / ⑩ λ 口径 / ⑪ 对比页 / ⑫ 报告勾选 / ⑬ 缺字段兜底 / ⑭ 详细参数折叠 / ⑮ 泵面板结构 / ⑯ 换热说明书入口 / ⑰ 管道页 / ⑱ 换热物性缺口)`);
 console.log(`本轮新增:${passed - roundBasePipe} 条断言(⑰ 管道页 / ⑱ 换热 L2 物性缺口,其中 ⑱ 组 ${passed - roundBaseGap} 条)`);
-console.log(`前端渲染最小回归:${passed} 条通过`);
+console.log(`前端渲染与模块装载回归:${passed} 条通过`);
+
 if (failures.length) {
   for (const item of failures) console.error(`  ✗ ${item}`);
   console.error(`✗ ${failures.length} 条不通过`);

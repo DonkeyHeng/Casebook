@@ -19,6 +19,7 @@ from app.api.router import Route, route
 from .cases import CaseRoutes
 from .exports import ExportRoutes
 from .heat import HeatRoutes
+from .imports import ImportRoutes
 from .lines import LineRoutes
 from .meta import MetaRoutes
 from .pipes import PipeRoutes
@@ -30,6 +31,7 @@ __all__ = [
     "CaseRoutes",
     "ExportRoutes",
     "HeatRoutes",
+    "ImportRoutes",
     "LineRoutes",
     "MetaRoutes",
     "PipeRoutes",
@@ -43,7 +45,7 @@ ROUTES: list[Route] = [
     # ---- 元信息:不依赖工况 ----
     route("GET", r"/api/health", "get_health", "健康检查"),
     route("GET", r"/api/version", "get_version", "本地版本号与仓库地址"),
-    route("GET", r"/api/read/status", "get_read_status", "读取进度(前端每 0.5 s 轮询)"),
+    route("GET", r"/api/read/status", "get_read_status", "读取进度(前端每 0.6 s 轮询)"),
     route("POST", r"/api/read", "post_read", "从已打开的 Aspen 读一次(后台线程)"),
     route("POST", r"/api/shutdown", "post_shutdown", "停服务"),
     route("POST", r"/api/update/check", "post_update_check", "手动检查更新(唯一出站请求)"),
@@ -110,6 +112,9 @@ ROUTES: list[Route] = [
         "旧单一 Σhf 归属迁移",
     ),
     route("POST", _CASE + r"/components/cas", "post_case_component_cas", "手填组分 CAS"),
+    # ---- 离线工况导入:已运行 .bkp 与分层 CSV/Excel 模板 ----
+    route("POST", r"/api/import/preview", "post_import_preview", "离线工况导入预览(不写库)"),
+    route("POST", r"/api/import/commit", "post_import_commit", "离线工况导入确认入库"),
     # ---- 换热器:配置(不依赖工况)与按工况写入 ----
     route("GET", r"/api/heat-config", "get_heat_config", "换热器三份配置与来源"),
     route("POST", r"/api/heat-config", "post_heat_config", "保存换热器配置(整体覆盖)"),

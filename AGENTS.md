@@ -14,7 +14,7 @@
   | --- | --- | --- |
   | 1 | 静态检查 | `ruff check .` |
   | 2 | 格式 | `ruff format --check .` |
-  | 3 | 自测(不需要 Aspen) | `python -m tools.selftest --db samples/case-23-error.db` |
+  | 3 | 自测与库检查(不需要 Aspen) | `python -m tools.selftest --db samples/case-23-error.db --db-only` |
   | 4 | 用例 | `python -m pytest tests/ -q` |
   | 5 | 前端渲染回归 | `node tools/check_render.mjs` |
 
@@ -28,25 +28,37 @@
   python -m tools.repair_cases --apply
   ```
 
-  判定规则写在 `app/aspen/reader.py` 顶部与 `tools/selftest.py` 开头,改之前先读。
-  自测网不需要 Aspen,任何人本地都能跑。
+  判定规则写在 `app/aspen/reader_convergence.py` 的 `judge()`(由 `app/aspen/reader.py` 导出)与测试开头,改之前先读。
+  自测网不需要 Aspen;`tools/selftest.py` 有 pytest 时经 pytest 跑全量 `tests/`,
+  `--db` 在原库的临时副本上做一致性检查不改原库,CI 加 `--db-only` 跳过重跑 pytest(用例由紧随其后的 pytest 跑一遍);
+  本机单独跑 `python -m tools.selftest` 仍是全量自测,无 pytest 时才降级跑零 fixture 用例并打印跳过清单。
 - 加 HTTP 接口:**在 `app/api/routes/__init__.py` 的路由表里加一行 + 对应域加一个
   方法**,不要在 `do_GET` / `do_POST` 里加分支。`selftest` 的 `test_routes()` 会逐条
   核对表里的处理函数存在、并把每条只读 GET 实跑一遍。
-- 改了 `reader.py` 里读的**节点路径**(含目录下钻顺序、叶子层数)→ 用
-  `python tools/dump_fixture.py --case <名字>` 重采 `tools/fixtures/` 的节点树夹具,
+- 改了读取层读的**节点路径**(`aspen/reader_fields.py` 路径常量与 `aspen/reader_*.py`
+  下钻顺序、叶子层数)→ 用 `python tools/dump_fixture.py --case <名字>` 重采 `tools/fixtures/` 的节点树夹具,
   再跑 `python -m tools.selftest` 必须全绿。夹具能拦住"路径拼错 / 版本少一层"这类
   静默变空;格式与脱敏约定见 `tools/fixtures/README.md`。
 - `app/aspen/` 只读 Aspen,不调用 Run / Reinit / Save,不要引入写模型的代码路径。
 - **依赖方向是单向的**:`aspen → values`、`design → values`、`store → design`、
-  `export → design/store`、`api → 全部`。`app/values.py` 与 `app/component_names.py`
-  是与层无关的中性层,别让 `aspen` 反过来依赖 `design`。
+  `export → design/store`、`services → aspen / store / design / export / provenance`、
+  `api / cli → services`。`app/values.py`、`app/component_names.py` 与 `app/provenance.py`
+  是与层无关的中性层;`services` 与未来 `mcp` 都不得 import `api`,`aspen` 不得依赖
+  `store / design / services`(`tests/test_architecture.py` 用 AST 守护)。
+- 新增工况来源:实现 `app/services/sources.py` 的 `CaseSourceAdapter` 并注册到 `SourceRegistry`;
+  快照用 `normalize_snapshot` 归一,物理缺项写 `None` 并记 `SourceInfo.gaps` / `warnings`,**绝不补 0**;
+  入库统一走 `CaseService.save_bundle` / `save_snapshot`(单事务回滚),来源写 `cases.source_kind` 与 `cases.source_json`。
+- 副作用审批(写库、覆盖配置、Aspen 实时读取等):共用服务层 `app/services/confirmation.py` 的
+  `ActionAuthorizer`;`ApprovalGrant` 只在进程内传递,绝不作为接口返回值或 JSON 令牌交给模型。
 - 版本号唯一来源是 `app/version.py` 的 `__version__`,`tools/make_release.py` 从它取值;
   发版只改这一处,再同步 git tag 与 README「版本演进」。
-- `ruff.toml` 里豁免的规则是有原因的(函数内 import、魔法值、函数长度与参数数、全局变量、
+- `pyproject.toml` 里豁免的规则是有原因的(函数内 import、魔法值、函数长度与参数数、全局变量、
   `contextlib.suppress`),别当"忘了修"又加回来。
 - 前端是原生 ES Module:相对路径按模块自身解析(`views/x.js` 里要写 `"../lib/core.js"`);
-  `tools/check_render.mjs` 把各模块去掉 import/export 后拼成一段跑,新增模块要同步加进它的清单。
+  根 `package.json` 的 `"type": "module"` 仅供 Node 20+ 按原生 ESM 装载 `.js`(零 npm 依赖)。
+  `app.js` 导出 `init()` 且受 `globalThis.__CASEBOOK_NO_AUTO_INIT__` 开关控制。
+  `tools/check_render.mjs` 从 `app.js` 自动发现 import 图(无需手工清单),保留 vm 行为断言,
+  另做全量静态 import 检查与子进程原生 `import()` 冒烟,新增模块无需改脚本清单。
 - 夹具的三条硬约束(真机踩出来的):`\Data\Streams` / `Blocks` 根目录**不能深挖**,
   否则整棵子树会拖到进程被杀;采集白名单在 `dump_fixture.py` 的 `STREAM_OUTPUT_KEEP` /
   `BLOCK_OUTPUT_KEEP` / `BLOCK_INPUT_KEEP`,reader 读新字段要同步扩;匿名化后根目录 kids
@@ -64,7 +76,7 @@
 
 - **路径全 ASCII**:目录小写 kebab-case、脚本 snake_case、数据 / 样本小写连字符;中文只进内容,不进路径。
 - 放对位置:代码 `app/`、脚本 `tools/`、文档 `docs/`(并进 `docs/README.md` 索引)、样本 `samples/`、标准 `standards/`。
-- 根 README 只写给外部使用者看:固定结构(定位、徽章、醒目说明、功能、环境、快速开始、样本、数据、文档、结构、FAQ、限制、贡献、许可、致谢、成本);**不写**内部待办、开发过程与工具环境细节。
+- 根 README 只写给外部使用者看:固定结构(定位、徽章、醒目说明、解决什么问题、功能、环境、快速开始、样本、数据、文档、结构、FAQ、限制、版本演进、贡献、许可、致谢、成本);**不写**内部待办、开发过程与工具环境细节。
 - 每个顶层目录都要有 README,写清「放什么、能不能删、怎么用」。
 - 提交信息用 `type(scope): 中文摘要`(feat / fix / docs / refactor / chore / style),大改动带正文;不带 `P0` / `P1` 编号。
 - **提交信息是给外部使用者看的**:这个库是公开的,摘要一行说清"改了什么",不写内部过程、不写"教训"、不提对话与当天安排;

@@ -1,100 +1,147 @@
-"""回归自测的入口 —— 不需要 Aspen、不需要网络、不需要 pytest。
+"""回归自测统一入口 —— 不需要 Aspen、不需要网络。
 
-    python -m tools.selftest                  # 只跑纯函数用例(秒级)
-    python -m tools.selftest --db data/cases.db   # 再加"库里每个工况"的一致性检查
-    python -m tools.selftest -v               # 逐条打印通过的用例
+    python -m tools.selftest                  # 跑全部测试(有 pytest 时经 pytest 运行)
+    python -m tools.selftest --db samples/case-23-error.db --db-only  # CI 用:只核对覆盖与库副本
+    python -m tools.selftest --db data/cases.db   # 再加库内结论一致性只读检查
+    python -m tools.selftest -v               # 详细输出
 
-用例本体在 `tests/`(已迁到 pytest,`python -m pytest tests/ -q` 跑同一批);
-这个文件只是薄入口,保留是因为:
-
-* 不装 pytest 的机器也能跑;
-* 输出还是"一行一条用例"的流水,适合贴进交接记录;
-* `--db` 顺手检查一个具体工况库的结论是否与当前规则一致。
-
-为什么要有这套用例
-------------------
-`judge()` 的判定规则和 `balance.py` 的容差口径**没有别的测试网**。实测中被改错过三次:
-  ① 用 `UOSSTAT=1` 判 error —— 把"7 个告警、0 个报错"的样本模型判成"不建议用来算收率";
-  ② 用 `PER_ERROR=1` 判 warning —— 一条理由都写不出来却判了黄;
-  ③ 用撕裂流 `ERR > ERR_TOL` 判 error —— Aspen 控制面板根本没报这个错。
-三次都是"看起来更严格",实际是误报。改动这两处的人(包括 AI)必须能立刻看到行为变了。
-
-三组用例
---------
-1. `judge()`:状态码 + 模块 BLKSTAT + 撕裂流 → ok / warning / error 的边界
-2. `balance.compute()`:热负荷 / 换热器冷侧 / 机械功比值 / 绝热 / 不校验 / 无法校验
-3. `--db`:库里每个工况"存下来的结论"必须等于"现在规则重算的结论"
-   —— 这条不过,说明规则改了但没跑 `python -m tools.repair_cases --apply`
+为什么统一走 pytest
+-------------------
+旧版自测手工维护 `CASES` 与 14 个测试模块名,曾漏掉后来新增的 `test_paths.py`
+以及整份 `test_update_check.py`(17 个 pytest 参数化/fixture 用例),自测仍报绿灯。
+现在开发环境/CI 装有 pytest 时直接以编程方式调 pytest;裸 Python 无 pytest 时才
+降级跑零 fixture 用例,并明确列出跳过项。`--db` 检查在临时副本上执行,不改原库。
 """
 
 from __future__ import annotations
 
 import argparse
-import sys
+import importlib.util
+import shutil
+import tempfile
+from pathlib import Path
+
+
+def run_db_check(db_path: str) -> bool:
+    """在原库的临时副本上跑库内一致性检查;找不到库返回 False 而非静默跳过。"""
+    from tests._harness import FAILED, check
+    from tests.test_store import check_db
+
+    before_failed = len(FAILED)
+    source = Path(db_path)
+    if not source.is_file():
+        check(f"库文件存在:{db_path}", False, "文件不存在")
+        return False
+    tmp_dir = Path(tempfile.mkdtemp(prefix="casebook-dbcheck-"))
+    try:
+        copy_path = tmp_dir / "check.db"
+        shutil.copyfile(source, copy_path)
+        check_db(str(copy_path))
+    except AssertionError as exc:
+        print(f"  ✗ {exc}")
+    except Exception as exc:  # noqa: BLE001 —— 自测入口须汇总后返回非零
+        check(f"库内一致性检查完成:{db_path}", False, f"{type(exc).__name__}: {exc}")
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+    return len(FAILED) == before_failed
+
+
+def _run_fallback(verbose: bool = False) -> bool:
+    """无 pytest 环境的显式降级运行;返回是否通过,并打印所有跳过用例。"""
+    import shutil
+    import tempfile
+
+    from tests._harness import FAILED, PASSED, SKIPPED
+    from tests._suite import discover_specs, fallback_plan
+
+    specs = discover_specs()
+    runnable, unsupported = fallback_plan(specs)
+    print("Casebook 自测(无 pytest 降级模式;完整回归请安装 requirements-dev.txt)")
+    for spec in runnable:
+        tmp_dir = Path(tempfile.mkdtemp(prefix="casebook-fallback-"))
+        try:
+            kwargs = {p: tmp_dir for p in spec.required_params if p == "tmp_path"}
+            spec.fn(**kwargs)
+        except AssertionError as exc:
+            print(f"  ✗ {spec.qualname}: {exc}")
+        except Exception as exc:  # noqa: BLE001 —— 降级运行也要继续跑完其余用例
+            from tests._harness import FAILED as _failed
+
+            _failed.append((f"{spec.qualname} 异常中断", f"{type(exc).__name__}: {exc}"))
+            print(f"  ✗ {spec.qualname} 异常中断:{type(exc).__name__}: {exc}")
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+    print()
+    if unsupported:
+        print(f"⚠ 降级模式跳过 {len(unsupported)} 个依赖 pytest fixture/参数化的测试函数:")
+        for s in unsupported:
+            print(f"  - {s.qualname}({', '.join(s.required_params)})")
+    if FAILED:
+        print(f"✗ {len(FAILED)} 条断言不通过:")
+        for label, detail in FAILED:
+            print(f"  - {label} {detail}")
+        return False
+    suffix = f",跳过 {len(SKIPPED)} 条" if SKIPPED else ""
+    print(f"✓ 降级模式已执行函数全部通过:{len(PASSED)} 条断言{suffix}(另有上述跳过函数)")
+    return True
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="判定 / 焓平衡 / 波及范围的回归自测")
-    parser.add_argument("--db", default="", help="额外检查这个工况库(如 data/cases.db)")
-    parser.add_argument("-v", "--verbose", action="store_true", help="逐条打印通过的用例")
+    parser = argparse.ArgumentParser(description="Casebook 回归自测统一入口")
+    parser.add_argument("--db", default="", help="额外检查这个工况库(原库只读,检查在临时副本进行)")
+    parser.add_argument(
+        "--db-only",
+        action="store_true",
+        help="配合 --db:跳过 pytest/降级用例执行,只做用例发现完整性核对与库临时副本一致性检查",
+    )
+    parser.add_argument("-v", "--verbose", action="store_true", help="详细测试输出")
     args = parser.parse_args(argv)
+    if args.db_only and not args.db:
+        parser.error("--db-only 需配合 --db <库文件> 使用")
 
-    from tests._harness import FAILED, PASSED, SKIPPED
-    from tests._suite import CASES, verify_coverage
-    from tests.test_store import check_db
+    from tests._suite import verify_coverage
 
-    # 清单与 tests/ 对不上就先停:否则会少跑一条用例还一声不响
     problems = verify_coverage()
     if problems:
-        print("用例清单与 tests/ 对不上:")
+        print("测试发现与 tests/ 对不上:")
         for item in problems:
             print(f"  - {item}")
         return 1
 
-    print("Casebook 自测")
-    for name, fn in CASES:
-        print(f"\n[{name}]")
-        try:
-            fn()
-        except AssertionError as exc:
-            print(f"  ✗ {exc}")
-        except Exception as exc:  # noqa: BLE001 —— 用例抛非断言异常(fixture 缺失等)
-            # 也要记成一条不通过并继续跑下一组,否则一条崩掉整趟,后面几十组全不跑。
-            FAILED.append((f"{name} 异常中断", f"{type(exc).__name__}: {exc}"))
-            print(f"  ✗ {name} 异常中断:{type(exc).__name__}: {exc}")
+    if args.db_only:
+        db_ok = run_db_check(args.db)
+        print(
+            "自测覆盖完整性核对通过;"
+            + ("库内一致性检查通过(临时副本)" if db_ok else "库内一致性检查未通过")
+        )
+        return 0 if db_ok else 1
 
-    if args.db:
-        print(f"\n[库内一致性 {args.db}]")
-        try:
-            check_db(args.db)
-        except FileNotFoundError:
-            print("  找不到该库,跳过")
+    ok: bool
+    if importlib.util.find_spec("pytest") is not None:
+        import pytest
 
-    if args.verbose:
-        for label in PASSED:
-            print(f"  ok   {label}")
+        from tests._harness import PASSED
 
-    print()
-    total = len(PASSED) + len(FAILED)
-    if FAILED:
-        print(f"✗ {len(FAILED)} 条不通过(共 {total} 条通过/不通过,另有跳过 {len(SKIPPED)} 条):")
-        for label, detail in FAILED:
-            print(f"  - {label}")
-            if detail:
-                print(f"      {detail}")
-        if SKIPPED:
-            print("\n跳过(本机缺标准表,不算通过也不算失败):")
-            for item in SKIPPED:
-                print(f"  - {item}")
-        return 1
-    if SKIPPED:
-        print(f"✓ 全部通过:{len(PASSED)} 条,跳过 {len(SKIPPED)} 条:")
-        for item in SKIPPED:
-            print(f"  - {item}")
-        return 0
-    print(f"✓ 全部通过:{len(PASSED)} 条")
-    return 0
+        before = len(PASSED)
+        print("Casebook 自测(pytest 全量)")
+        pytest_argv = ["tests/", "-q"] + (["-v"] if args.verbose else [])
+        rc = pytest.main(pytest_argv)
+        harness_delta = len(PASSED) - before
+        db_ok = run_db_check(args.db) if args.db else True
+        ok = rc == 0 and db_ok
+        print(
+            f"pytest 退出码 {rc};harness 断言新增 {harness_delta} 条"
+            + (";库内一致性通过" if args.db and db_ok else "")
+        )
+    else:
+        ok = _run_fallback(verbose=args.verbose)
+        if args.db:
+            ok = run_db_check(args.db) and ok
+
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":
+    import sys
+
     sys.exit(main())

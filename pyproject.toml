@@ -1,12 +1,14 @@
-# ruff / ruff format 配置。
+# ruff / ruff format / pytest 统一配置(原 ruff.toml 已迁入,保持唯一配置入口)。
 # 口径与 2026-11-14 的代码审查一致:line-length 100、target py313。
 # 改这里之前先确认全仓格式化结果一致,免得不同机器格式化出互相打架的 diff。
+
+[tool.ruff]
 line-length = 100
 target-version = "py313"
 # data/ 是运行期产物,不参与检查
 extend-exclude = ["data", "reports", ".venv", "dist", "build"]
 
-[lint]
+[tool.ruff.lint]
 select = ["E", "W", "F", "I", "UP", "B", "SIM", "C4", "RET", "PL"]
 # 下面这些是**与本项目既定写法冲突的风格规则**,不是漏改。逐条写明原因,
 # 免得以后有人以为是"忘了修"又给加回来。
@@ -33,16 +35,21 @@ ignore = [
     "SIM105",
 ]
 
-[lint.per-file-ignores]
+[tool.ruff.lint.per-file-ignores]
 "__init__.py" = ["F401"]
 # 下面这些文件里的长行是**内容**,不是代码:提示词正文、markdown 表格、诊断脚本的
 # 输出文本。拆行会改变复制到剪贴板的提示词、或把表格排版弄乱,所以按内容排版。
+# 标准表纯常量/模板子模块同样含 CSV 模板文本,一并豁免。
 "app/design/pump_prompt.py" = ["E501"]
 "app/design/pipe/prompt.py" = ["E501"]
-"app/design/pipe/data.py" = ["E501"]
+"app/design/pipe/std_tables.py" = ["E501"]
+"app/design/pipe/std_csv.py" = ["E501"]
 "tools/probe_*.py" = ["E501"]
 "tools/column_diag.py" = ["E501"]
 
-[format]
+[tool.ruff.format]
 quote-style = "double"
 indent-style = "space"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

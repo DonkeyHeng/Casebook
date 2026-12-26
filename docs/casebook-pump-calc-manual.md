@@ -567,7 +567,7 @@ pipe_run 只存输入：L、Σζ、管件明细、λ 口径与手填值、ΔZ、
 | 电机建议 | pump_line.py::_motor_suggestion | 分段裕量、效率与功率口径 |
 | 全局常量 | app/values.py | 相态容差、MOTOR_KW 27 档、MOTOR_MARGIN_TIERS 分段裕量、MOTOR_EFF = 0.95；重力加速度 9.80665 定义在 pump.py 与 hydraulics.py（两处同值） |
 | 单位换算表 | app/aspen/units.py::convert | 温度/压力/流量/功率/长度等换算；功率含 kW、W、MW、kJ/hr、kcal/hr、Btu/hr、hp |
-| 粘度换算 | app/aspen/reader.py::_to_cp | cP、mPa·s、Pa·s、kg/(m·s)、poise、lb/(ft·hr)、lb/(ft·s) → cP |
+| 粘度换算 | app/aspen/reader_props.py::_to_cp（由 reader.py 门面导出） | cP、mPa·s、Pa·s、kg/(m·s)、poise、lb/(ft·hr)、lb/(ft·s) → cP |
 
 ## 附录 B　版本记录
 

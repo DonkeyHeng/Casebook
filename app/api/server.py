@@ -50,12 +50,14 @@ from app.api.routes import (
     CaseRoutes,
     ExportRoutes,
     HeatRoutes,
+    ImportRoutes,
     LineRoutes,
     MetaRoutes,
     PipeRoutes,
     PumpRoutes,
 )
 from app.export.workbook import build_workbook  # noqa: F401 —— 自测从这里取
+from app.services.errors import ServiceError
 from app.store import db
 
 # 只读资源(网页、图标)与可写数据(data/)分开:打包成 exe 后前者在临时解包目录,
@@ -153,6 +155,7 @@ class Handler(
     LineRoutes,
     ExportRoutes,
     HeatRoutes,
+    ImportRoutes,
     MetaRoutes,
     BaseHTTPRequestHandler,
 ):
@@ -166,6 +169,8 @@ class Handler(
     # 没有上限时,一个写错的 Content-Length 就能让进程先把内存吃光再报错。
     JSON_BODY_LIMIT = 256 * 1024
     STANDARDS_BODY_LIMIT = 16 * 1024 * 1024
+    # 离线工况导入(上传 .bkp 等)单请求上限:64 MB
+    IMPORT_BODY_LIMIT = 64 * 1024 * 1024
 
     db_path = DEFAULT_DB
 
@@ -237,6 +242,8 @@ class Handler(
             pass
         except BadQuery as exc:  # 查询参数不合法:回 400,不要静默换默认值
             self._error(str(exc))
+        except ServiceError as exc:
+            self._error(exc.message, exc.status)
         except Exception as exc:  # 兜底,别让服务挂掉
             self._error(f"服务器内部错误:{type(exc).__name__}: {exc}", 500)
 
@@ -284,6 +291,8 @@ class Handler(
             self._error(str(exc), exc.status)
         except BadQuery as exc:
             self._error(str(exc))
+        except ServiceError as exc:
+            self._error(exc.message, exc.status)
         except Exception as exc:
             self._error(f"服务器内部错误:{type(exc).__name__}: {exc}", 500)
 
@@ -303,6 +312,8 @@ class Handler(
             pass
         except BadQuery as exc:
             self._error(str(exc))
+        except ServiceError as exc:
+            self._error(exc.message, exc.status)
         except Exception as exc:
             self._error(f"服务器内部错误:{type(exc).__name__}: {exc}", 500)
 
@@ -592,6 +603,7 @@ def _install_sample(db_path: str, alert: bool = True) -> tuple[bool, str]:
         for side in _sqlite_side_files(staging):
             side.unlink(missing_ok=True)
         backup_note = ""
+        sc, bc, sev_label = 0, 0, ""
         try:
             # ① 样例库先抄进临时文件:backup API 给的是提交点一致的副本
             _sqlite_copy(src, staging)
@@ -603,6 +615,21 @@ def _install_sample(db_path: str, alert: bool = True) -> tuple[bool, str]:
                 if alert:
                     _alert(msg)
                 return False, msg
+            ro_conn = sqlite3.connect("file:" + staging.as_posix() + "?mode=ro", uri=True)
+            try:
+                row = ro_conn.execute(
+                    "SELECT stream_count, block_count, severity FROM cases LIMIT 1"
+                ).fetchone()
+            finally:
+                ro_conn.close()
+            if row:
+                sc, bc, sev = row
+                sev_label = {
+                    "ok": "判定正常",
+                    "warning": "含告警",
+                    "error": "含报错",
+                    "empty": "空结果",
+                }.get(sev, str(sev or ""))
             # ③ 原库:同样用 backup API 做一致性备份,不覆盖上一次的
             if dst.is_file():
                 backup = dst.with_name(f"{dst.name}.{stamp}.bak")
@@ -622,7 +649,7 @@ def _install_sample(db_path: str, alert: bool = True) -> tuple[bool, str]:
             if alert:
                 _alert(msg)
             return False, msg
-    msg = f"已装入示例工况:121 流股 / 77 模块,含两个塔的报错{backup_note}"
+    msg = f"已装入示例工况:{sc} 流股 / {bc} 模块({sev_label}){backup_note}"
     _say(msg)
     return True, msg
 

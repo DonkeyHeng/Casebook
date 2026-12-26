@@ -11,17 +11,40 @@ app/
            打包成 exe 后前者在临时解包目录,后者在 exe 旁边
   values.py  与层无关的数值口径:p_v 有效性、摩尔密度→质量密度、电机档位查表
   component_names.py 组分中文名:CAS 号 → 中文名(纯查表,aspen / design / 导出共用)
-  cli.py     命令行入口:list / read / cases / show(不启 HTTP)
-  desktop.py 桌面壳入口:内置 WebView2 窗口,导出落到 data/exports/
+  provenance.py 中性来源元数据:SourceKind(aspen_com / aspen_bkp / csv_template / xlsx_template)与 SourceInfo
+  services/  应用服务层(不依赖 api / web / HTTP):连接生命周期、来源注册、实时读取网关与副作用审批
+    errors.py       ErrorCode 与 ServiceError / ConfirmationRequiredError(各入口统一映射)
+    confirmation.py ActionAuthorizer 与进程内一次性 ApprovalGrant(HMAC + nonce 防重放,不可 JSON 化)
+    sources.py      CaseSourceAdapter 协议、SourceRegistry、normalize_snapshot(只补容器不补物理值)
+    registry.py     默认来源注册表工厂 default_source_registry()(bkp / CSV-ZIP / Excel 适配器惰性装配)
+    bkp_source.py   已运行 Aspen .bkp 离线解析:真实 IDSET/LSET/UNITSET 向量模式((D,U) 单位表换算,已对拍验证) + 旧合成夹具兼容模式;结果段硬闸、judge/mark_empty、balance 自检
+    bkp_unit_table.py Aspen 内置 Unit Table 纯软件常量(量纲 D -> 变体 U 单位字符串,不含模型数据)
+    template_source.py 分层 CSV / ZIP / Excel 模板解析(列白名单与别名换算、不补 0、组成相态映射)
+    offline_import.py  OfflineImportService:preview(HMAC 预览收据)/ commit(sha256 核对 + 单事务入库)
+    cases.py        CaseService:短连接读写、来源元数据读写与旧库回填兼容
+    live.py         LiveAspenGateway 协议、ComAspenGateway 与 LiveReadService(实时读取→入库)
+  cli.py     命令行入口:--list / --read / --cases / --show ID 四个 flag(不启 HTTP;支持 --json 让 stdout 只输出 JSON)
+  desktop.py 桌面壳入口:内置 WebView2 窗口,导出落到 data/exports/;带 `--mcp` 时极早分流到 MCP stdio(不加载 webview / 不启 HTTP)
+  mcp/     MCP Server 适配层(依赖 `requirements-mcp.txt`,不依赖 api / http.server;仅经 services 读写)
+    server.py       MCPServer 工厂(create_server)、CLI 参数解析与 stdio 入口(日志只写 stderr)
+    context.py      ServiceContext 组合根、工具注解、统一 ServiceError 映射(run_safe)与分页助手
+    approvals.py    Resolve + Elicit 表单确认:ConfirmForm、能力判定与 config.write 预授权硬门槛
+    com_worker.py   单 STA 线程 COM 执行器、命名互斥锁 Local\Casebook.AspenLiveRead 与 McpWorkerAspenGateway
+    tools/          query.py(6 只读) / compute.py(3 纯计算) / import_tools.py(离线导入 2 个) /
+                    live_export.py(实时读取、导出、配置写入 3 个),合计 14 个工具
   aspen/   与 Aspen COM 打交道的唯一地方
     connect.py    附着已打开的 Aspen 实例,把 COM 异常翻成可读的提示
-    reader.py     读流股 / 组成 / 设备 / 收敛 / 塔剖面;judge() 是唯一的判定入口
+    reader.py     只读门面(留 read_case 与全量 re-export,保持 reader.xxx 导入兼容)
+    reader_fields.py 字段路径映射与常量;reader_nodes.py COM 节点底层取值助手
+    reader_convergence.py 收敛状态读取与唯一判定入口 judge();reader_streams.py 流股/组成/单位缺口
+    reader_components.py 组分字典元数据;reader_blocks.py 设备/连接/公用工程/塔剖面;reader_props.py 物性与泵参数
     units.py      单位归一(℃ / bar / kg·h⁻¹ / kW);不认识的单位留空并计数
     balance.py    焓平衡自检 ΔH vs 热负荷 / 轴功率(纯函数,可回算)
     bkp_components.py 从模型文件(.bkp / .apw)纯文本解析组分字典与 CAS,不需要 Aspen 在跑
   store/   只碰本地数据,不连 Aspen
-    db.py         SQLite 工况库:cases / streams / stream_components / blocks / column_stages / connections,
-                  以及管路与泵的持久化记录 pipe_run / pipe_setting / pump_selection / pump_design
+    db/           SQLite 工况库子包(__init__.py 门面保持 db.xxx 兼容,内部子模块 import 图无环):
+      schema.py / queries.py / writer.py  表结构迁移、查询与单事务写入(source_kind / source_json 落库)
+      components.py / pumps.py / lines.py / heat.py  组分、泵台账、管段与换热持久化
     flowsheet.py  连接关系 → 流程图数据(纯函数)
     impact.py     报错设备 → 受影响流股(纯函数,分「不可用 / 仅告警」)
     sections_config.py 工段(界区)边界配置读写 data/config/sections.json + 结构校验
@@ -51,10 +74,10 @@ app/
                     十步里各步的独立函数:相态与目标流速、选 DN(含 DN1000 容差)、
                     设计压力/温度/σ、壁厚与圆整、PN 与等级号
       step_test.py  GB 50235-2010 §8.6 试压压力与屈服校核(纯函数)
-      data.py       标准数据表(表 8/9 壁厚偏差、Y 值、PN/材质代号、DN→外径、R1E 参数)
-                    + 运行时加载表 1 / 表 4 / 表 B.1 的 CSV(版本化目录
-                    `data/preview/std/versions/`,老位置 `preview/std/docx/` 兜底,均不入库)
-                    + 管道等级表(用户配置)
+      data.py       标准表门面 + 有状态加载与可变快照(路径、指针、等级表配置、快照刷新都在本模块;
+                    缺表抛 TablesNotReady,绝不以 0 硬算)
+      std_tables.py 纯常量表(壁厚偏差、Y 值、PN/材质代号、DN→外径、R1E 参数等)
+      std_csv.py / std_rules.py  纯 CSV 解析/模板校验与纯壁厚/负偏差规则(不碰运行期全局状态)
       overrides.py  人工覆盖(DN,或自定义外径 + 壁厚)与自动选档的合并层:页面、Word/Excel
                     导出与 validate() 都走它;自动原值另存 auto_dn / auto_od_mm / auto_wall_mm
       validate.py   校验 V1–V22(V1 为历史校验、无产出方;V14 未实现)
@@ -81,7 +104,7 @@ app/
     family_xlsx.py    按设备分类导出 .xlsx(设备页「导出 Excel」)
     workbook.py       整本 Excel(概览 / 流股 / 设备 / 泵 / 连接 / 塔剖面 / 管道计算书)
     heat.py           换热器 EDR 输入清单 .xlsx(四页签,含 EDR物性)
-    aipack.py         分析数据包(Markdown + CSV + JSON → zip)
+    aipack.py         AI 分析包门面(build_zip);实现拆在 aipack_common.py / aipack_csv.py / aipack_readme.py
   api/     HTTP 服务(标准库,零第三方 Web 框架)
     server.py      HTTP 外壳:安全闸、响应、静态文件、查表分发、启停
     __main__.py   让 `python -m app.api` 可执行(转调 server.main)
@@ -92,9 +115,10 @@ app/
       lines.py     两侧管段:按流股读写 pipe_run,保存时带版本号防覆盖
       pumps.py     泵:设计扬程、水力、p_v、选型台账
       pipes.py     管路:一览表、标准表导入、管道等级表、模板下载
-      heat.py      换热器:选型表、设计输入、配置读写(GET/POST)
-      exports.py   Excel / AI 包 / 管道 Word / 衡算报告
+      heat.py      换热器:选型表、详情、设计输入/台账、配置与标准表、EDR 与换热器 Word 导出
+      exports.py   整本/分类 Excel、AI 包、管道 Word、衡算报告(换热导出在 heat.py)
       meta.py      健康检查、版本、读取任务、工况对比、示例库
+      imports.py   离线工况导入:预览与确认入库(JSON 路径或原始字节上传)
     serialize.py   行转换与标准表状态(server 与 routes 共用)
     errors.py      请求级异常(BadBody / BadQuery)
     update_check.py 「检查更新」的版本比对(HEAD 302 → tag);唯一的出站请求,不下载不安装
@@ -103,9 +127,9 @@ app/
     hx_props.py   换热器四端流股物性按需读(cp / λ / μ)并缓存到 hx_props
     window.py     窗口几何记忆(ctypes)
   web/     零构建前端(原生 ES Module):index.html + static/
-    app.js       入口:事件绑定与 init;页面实现在 views/
+    app.js       入口:事件绑定与导出 init();未设 __CASEBOOK_NO_AUTO_INIT__ 时自动启动;页面实现在 views/
     download.js  导出的落盘端:浏览器交给下载栏,桌面壳改由主进程写 data/exports/
-    lib/core.js  请求封装与数字格式化(全部页面共用)
+    lib/core.js  请求封装、数字格式化与来源徽标文案(全部页面共用)
     lib/store.js 共享页面状态(state 是唯一数据源,字段归属表见文件头)
     lib/ui.js    界面外壳公用件:主题、提示条、徽章、判定条
     lib/tip.js   悬停气泡(单例,挂 body 按视口定位,避开表格 overflow 裁切)
@@ -114,13 +138,15 @@ app/
     views/heat.js        换热器悬浮窗:L1 只读结果 + L2 几何初选 + 人工决定
     views/standards.js   首页「标准表」卡片与统一导入弹窗(管路 3 张 + 换热 2 张)
     views/props.js       Aspen 物性组配置教程弹窗(首页卡片与 p_v 浮层共用)
+    views/import.js      首页「导入离线工况」弹窗:选文件/路径、预览面板、确认入库
     views/composition.js 塔剖面详情与流股组成 / CAS 编辑
     views/column.js      塔剖面图(曲线)
     views/report.js      衡算报告页
     views/read.js        读取进度:启动、轮询、完成与错误
     views/flow.js        流程图:布局、缩放、聚焦、导出
     views/shell.js       应用外壳:工况载入、页面路由、首页、更新检查
-    views/pipe.js        管道页:参数条、管表与等级表弹窗(进页才拉数据)
+    views/pipe.js        管道页门面(参数条/管表/状态提示;导出入口)
+    views/pipe-base.js / pipe-cells.js / pipe-modal.js  管道页常量与共享状态、单元格格式、等级表弹窗
     style.css    样式
 ```
 
@@ -131,6 +157,12 @@ app/
 (`tools/balance_report.py`、`tools/make_pipe_schedule.py`):放在 `api/` 里会让
 命令行为了生成一份 Word 把整个 HTTP 服务拖进来。
 
+`services/` 是 HTTP、命令行与 MCP 共用的应用服务层:入库一律经 `CaseService` 短连接事务写入,
+实时 Aspen 读取经 `LiveReadService`(只附着、只读),新来源实现 `CaseSourceAdapter` 注册进
+`SourceRegistry`;离线工况导入(`OfflineImportService`)支持已运行 `.bkp` 与分层 CSV / ZIP / Excel 模板,
+预览不写库、确认时重算 sha256 核对后走同一个 `CaseService.save_bundle`;写库/覆盖配置等副作用由
+`ActionAuthorizer` 做启动预授权或进程内一次性人类审批。
+
 `design/` 的纯计算模块不依赖 `aspen/` 与 `store/`:它们只接收「流股数值 + 配置」并算出一张表。
 例外是 `design/pump_line_context.py`:它在函数内按需 import `store.db`,把 `pipe_run` 与泵读数拼成
 视图,但不写库、不碰 Aspen。衡算相关的纯函数连 `from app.aspen import balance` 都不写 ——
@@ -140,22 +172,24 @@ app/
 反过来 `aspen/` 也不依赖 `design/`:读取层要用的那几条数值口径(p_v 有效性、
 摩尔密度→质量密度、电机档位)放在与层无关的 `app/values.py`,两边都只依赖它。
 依赖方向是单向的:`aspen → values`、`design → values`、`store → design`、
-`export → design/store`、`api → 全部`。
-数据没录全时它会直接报 `TablesNotReady`,而不是以 0 计算出一张看似正常的表。
+`export → design/store`、`services → aspen / store / design / export / provenance`、
+`api / cli / mcp → services`。`app/values.py`、`app/component_names.py`、`app/provenance.py`
+是中性层,任何层都可依赖;`services` 与 `mcp` 适配层都不依赖 `api` / `http.server`。
 
 ## 运行
 
 ```bash
 python -m app.api            # 起服务,浏览器开 http://127.0.0.1:8000
 python -m app.cli --cases    # 命令行看已存工况(不用开网页)
+python -m app.mcp.server     # MCP stdio 服务(需先 pip install -r requirements-mcp.txt)
 ```
 
 前端是原生 HTML/JS/CSS:**改完刷新即生效**;Python 改完**必须重启服务**。
 
 ## 修改前的注意事项
 
-1. **判定**只在 `aspen/reader.py` 的 `judge()` 里改;改完先跑
-   `python -m tools.selftest --db data/cases.db`。
+1. **判定**只在 `judge()`(实现于 `aspen/reader_convergence.py`,经门面 `aspen/reader.py` 导出)里改;改完先跑
+   `python -m tools.selftest --db data/cases.db`(`--db` 只在原库的临时副本上核对,不改原库),再按根目录 `AGENTS.md` 跑五道闸门。
 2. **单位**换算表在 `aspen/units.py`;新增单位同样先跑自测。
 3. **焓平衡**口径在 `aspen/balance.py`(纯函数);同样先跑自测。
 

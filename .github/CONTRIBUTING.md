@@ -16,10 +16,11 @@
 git clone https://github.com/DonkeyHeng/Casebook.git
 cd Casebook
 python -m pip install -r requirements.txt
+python -m pip install -r requirements-dev.txt   # 开发与自测依赖:ruff / pytest / pyinstaller
 ```
 
-- Windows 10 / 11,**Aspen Plus V15**(需自备正版许可证)
-- Python 3.10+
+- Windows 10 / 11,**Aspen Plus V15**(需自备正版许可证;只在实际连 Aspen 读数时需要)
+- Python **3.13+**(运行与 CI 最低 3.13;维护者本机实测 3.15)
 - 只有实际连 Aspen 读数时才需要 Aspen;跑测试、看界面用样本库即可
 
 ## 没有 Aspen 也能跑
@@ -33,18 +34,25 @@ python -m app.api          # 打开 http://127.0.0.1:8000
 
 ## 提交前必须跑的自测
 
+五道闸门与 CI(`.github/workflows/ci.yml`)一一对应,全部不需要 Aspen:
+
 ```bash
-ruff check . && ruff format --check .
-python -m pytest tests/ -q          # 或等价入口 python -m tools.selftest
-node tools/check_render.mjs
+ruff check .                                                      # 1 静态检查(配置在 pyproject.toml)
+ruff format --check .                                             # 2 格式检查
+python -m tools.selftest --db samples/case-23-error.db --db-only  # 3 用例发现完整性 + 样本库临时副本一致性
+python -m pytest tests/ -q                                        # 4 全量离线用例
+node tools/check_render.mjs                                       # 5 前端渲染回归(自动发现 import 图)
 ```
 
-不需要 Aspen。**改了判定规则 / 单位换算 / 焓平衡口径,必须让这几条全绿**,
-否则 PR 会被打回 —— 这三处历史上被改错过三次,判定规则写在
-`app/aspen/reader.py` 顶部,改之前先读。
+**改了判定规则 / 单位换算 / 焓平衡口径,必须让这五条全绿**;判定唯一入口是
+`app/aspen/reader_convergence.py` 的 `judge()`(由门面 `app/aspen/reader.py` 导出),改之前先读。
+口径改动后另按 `AGENTS.md` 在库副本上回算历史工况。
 
-用例正文在 `tests/`(按域分文件),`python -m tools.selftest` 是同一批用例的
-薄入口,输出更接近流水日志,适合贴进交接记录。
+`tests/` 下 `test_*.py` 的顶层 `test_*` 函数由 `tests/_suite.py` 按 AST 自动发现,新增用例无需手工登记清单。
+`tools/selftest.py` 有 pytest 时经 pytest 跑**同一批全量用例**,另加发现完整性核对与可选 `--db` 库一致性检查;
+`--db` 永远在**原库的临时副本**上运行,不改原库;`--db-only` 跳过重复 pytest(供 CI 与第 4 道配合)。
+只有无 pytest 时才降级执行零 fixture / 仅 `tmp_path` 子集并打印跳过清单,不要把降级运行当作全量通过。
+公开提交前另跑 `python -m tools.check_public_safe --all` 脱敏自查。
 
 ## 代码约定
 
@@ -75,10 +83,10 @@ type(scope): 中文摘要
 
 ## PR 检查清单
 
-- [ ] `ruff check .`、`python -m pytest tests/ -q`、`node tools/check_render.mjs` 全绿
-- [ ] `python -m tools.selftest --db data/cases.db` 全绿
+- [ ] 五道闸门全绿:`ruff check .`、`ruff format --check .`、`selftest --db samples/case-23-error.db --db-only`、`pytest tests/ -q`、`node tools/check_render.mjs`
+- [ ] 改过口径或库结构时,另跑 `python -m tools.selftest --db samples/case-23-error.db`(或指定本地库,只在临时副本检查)确认库一致性
 - [ ] `python -m tools.check_public_safe --all` 无高危项(密钥 / 隐私 / 本机路径 / 内网)
 - [ ] 没有新增未忽略的模型 / PDF / 数据库 / 日志
 - [ ] 没有本机绝对路径与个人信息
 - [ ] 改了路径的话,README 目录树、文档互链、脚本默认路径都已同步
-- [ ] 提交信息符合 `type(scope): 摘要` 格式
+- [ ] 提交信息符合 `type(scope): 摘要` 格式;PR 正文写明「参考了什么现成实现 / 为什么不用」

@@ -1,7 +1,7 @@
 """从 docs/*.md 渲染三份《计算说明书》.docx。
 
 md 是这三份说明书的唯一正文源；本脚本只做版式渲染，不再维护第二套正文。
-样式函数复用 make_calc_manuals 的排版层（封面、目录域、页眉页脚、标题、表格）。
+样式函数复用 manual_layout 的排版层（封面、目录域、页眉页脚、标题、表格）。
 
 运行: python -m tools.make_calc_manuals_from_md
 输出: docs/casebook-{pipe,pump,hx}-calc-manual.docx
@@ -19,8 +19,8 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 
 from tools import calc_manual_math as cmm
-from tools import make_calc_manuals as mcm
 from tools import manual_appendix_b as mab
+from tools import manual_layout as mcm
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs"

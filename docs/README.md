@@ -25,8 +25,8 @@
 
 | 文档 | 内容 | 什么时候读 |
 | --- | --- | --- |
-| [`aspen-field-map.md`](aspen-field-map.md) | Aspen Plus COM 的**真实字段路径**（实测版本）。流股、组成、设备、收敛、塔剖面都在这里 | 排错、二次开发、要加新字段之前 |
-| [`api.md`](api.md) | 本地 HTTP 接口参考（读取／对比／导出／组成） | 排错、写集成时 |
+| [`aspen-field-map.md`](aspen-field-map.md) | Aspen Plus COM 的**真实字段路径**（实测版本）与读取层子模块落点（`reader_fields.py` / `reader_streams.py` / `reader_blocks.py` 等）。流股、组成、设备、收敛、塔剖面都在这里 | 排错、二次开发、要加新字段之前 |
+| [`api.md`](api.md) | 本地 HTTP 接口参考：覆盖路由表全部 73 条接口、安全闸与请求体/错误码约定、`python -m app.cli` 参数与 `--json` 契约 | 排错、写脚本或 MCP/外部集成时 |
 | [`conventions.md`](conventions.md) | 文件命名、目录归属、README 与提交信息规范；§5 另含**界面文案与代码注释**准则（术语口径、状态提示字数、注释只写 Why／标准号／边界） | **新建／改名文件之前**，以及写界面文案或加注释之前 |
 | [`ui-style.md`](ui-style.md) | **UI 规范**：颜色 token 三层结构、字号 5 档、圆角 3 档、间距网格、对比度底线、键盘与动效约定 | **改任何样式之前** |
 | [`pipe-class-codes.md`](pipe-class-codes.md) | HG/T 20519.6 管道等级号规则 + 本项目约定（压力代号／顺序号／材质代号／绝热后缀） | 写管路选型代码、核对等级号之前 |
@@ -35,6 +35,8 @@
 | [`heat-exchanger-selection-plan.md`](heat-exchanger-selection-plan.md) | 换热器选型方案（L1 条件与编码、L2 几何初选）：表结构、Aspen 字段映射、计算口径、溯源标签、边界拦截、标准表内置 + 外部覆盖与降级、分两期任务与自测 | 改换热器选型功能、或要判断某台换热器为什么被判「参考／拦截」时 |
 | [`balance-report-plan.md`](balance-report-plan.md) | 衡算报告方案：质量守恒口径（0.5% 容差）、工段（界区）划分规则、能量汇总不重复计数、Word 报告结构 | 改衡算判定或报告格式之前 |
 | [`v1-10-implementation-plan.md`](v1-10-implementation-plan.md) | **v1.10.0 技术实现方案（已落地）**：换热器物性缺口码与 EDR 四页签导出、管路 GB 50235 试压计算；含标准核对、文件清单、边界兜底与测试规划 | 回溯 v1.10.0 口径、或核对试压条款时 |
+| [`mcp-server-plan.md`](mcp-server-plan.md) | MCP Server（stdio 为主）详细设计：**已落地**（2026-12-26）`app/mcp/` 14 工具、蛇形注解、`Resolve`+`Elicit` 多轮审批、STA COM worker 与互斥锁、stdio 与 `--mcp` 入口、PyInstaller 实测；文首列落地状态与原设计差异 | 修改 `app/mcp/`、宿主接入或排查 MCP 审批/打包问题时读（使用侧接入步骤见 `install.md` §10） |
+| [`offline-import-plan.md`](offline-import-plan.md) | 离线 `.bkp` 与分层 CSV/Excel 模板详细设计：字段单位映射、不补 0、收敛告警、`preview_id` 防换文件、单事务入库。**已落地**（服务层 + HTTP 两条路由 + 首页导入弹窗 + `tests/test_offline_import.py`）；`.bkp` `<N>` 标签已真机对拍（量纲 `D` 内的变体号 `U`），**真实 `IDSET`/`LSET`/`UNITSET` 向量解析模式已实现并与在线 COM 对拍一致**（`unit_dict_status="unit_table_com41_verified"`），旧合成解析仅作无 schema 文件的兼容回退；流股焓、泵压降与塔板温压/气液流量/负荷剖面均已离线解析并入库对拍一致；未覆盖项（塔板逐板组成、标况体积流量基准单位等）见文档说明 | 修改离线导入解析器、模板列或 `SourceRegistry` / 来源元数据契约时必读（实现在 `app/services/bkp_source.py` / `bkp_unit_table.py` / `template_source.py` / `offline_import.py`） |
 | [`calc-manual-changelog.md`](calc-manual-changelog.md) | 说明书**修订对照清单**（内部评审记录），逐条列改前／改后与依据 | 追溯某条口径的变更原因时 |
 | [`pipe-standards-index.md`](pipe-standards-index.md) | 管路选型要用的国标表格**页码索引**：表 1／表 4／表 B.1 各在第几页、分页结构与校验方法（常用数值已内置，这里用于补录扩展） | 要录标准数据、或怀疑页码不对时 |
 | [`pipe-standards-extract-prompt.md`](pipe-standards-extract-prompt.md) | **交给 AI 的录入提示词**：要哪几张表、三个 CSV 的文件名与列、格式硬要求、自检办法（用于补录，内置表已覆盖常用数据） | 自己要补标准数据时（整段复制给能看图的 AI） |

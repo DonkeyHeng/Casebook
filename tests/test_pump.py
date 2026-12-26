@@ -1,6 +1,6 @@
 """泵:派生量、p_v 读取与存储、设备表泵列、分类导出。
 
-用例正文原样搬自 `tools/selftest.py`(迁移到 pytest 时只改了位置)。
+用例由 pytest 与 `tests/_suite.py` 自动发现,无需手工登记清单。
 """
 
 from __future__ import annotations
@@ -9,6 +9,7 @@ from app.aspen import reader
 from tests._harness import (
     check,
     check_eq,
+    scratch_dir,
 )
 from tools import fake_session
 
@@ -247,14 +248,13 @@ def test_side_temperatures() -> None:
 def test_family_export() -> None:
     """设备页「导出 Excel」:单分类工作簿的表名/列/NPSHₐ/未知分类报错。"""
     import io
-    from pathlib import Path
 
     import openpyxl
 
     from app.export import family_xlsx as family_export
     from app.store import db
 
-    scratch = Path("data/preview/_selftest-family-export.db")
+    scratch = scratch_dir("scratch") / "_selftest-family-export.db"
     scratch.parent.mkdir(parents=True, exist_ok=True)
     try:
         conn = db.open_db(str(scratch))
@@ -459,7 +459,6 @@ def test_pump_prompt() -> None:
 
 def test_block_columns() -> None:
     """blocks 表:新库建表必须带第二期泵列(老库补列在同一条 _BLOCK_ADDED_COLUMNS 上)。"""
-    from pathlib import Path
 
     from app.store import db
 
@@ -482,9 +481,8 @@ def test_block_columns() -> None:
         "cond_duty_kw",
         "reb_duty_kw",
     }
-    # 不用 TemporaryDirectory:这台机器上沙箱化后的系统临时目录 chmod 会被拒,
-    # 清理阶段会抛 PermissionError。库文件放项目内的 preview 目录(gitignore 覆盖)。
-    scratch = Path("data/preview/_selftest-block-columns.db")
+    # 临时库落在系统临时目录并由 scratch_dir 在退出时清理,不碰仓库 data/。
+    scratch = scratch_dir("scratch") / "_selftest-block-columns.db"
     scratch.parent.mkdir(parents=True, exist_ok=True)
     try:
         conn = db.open_db(str(scratch))
@@ -503,11 +501,10 @@ def test_block_columns() -> None:
 
 def test_pump_pv_store() -> None:
     """pv_bar / pv_source:逐台存、读得回、清得掉,来源分得清。"""
-    from pathlib import Path
 
     from app.store import db
 
-    scratch = Path("data/preview/_selftest-pv.db")
+    scratch = scratch_dir("scratch") / "_selftest-pv.db"
     scratch.parent.mkdir(parents=True, exist_ok=True)
     try:
         conn = db.open_db(str(scratch))
@@ -583,11 +580,10 @@ def test_pump_pv_store() -> None:
 
 def test_pump_pv_inherit() -> None:
     """pv_bar 沿用:只填同模型更早工况的空格子,不覆盖手填值,不跨模型搬。"""
-    from pathlib import Path
 
     from app.store import db
 
-    scratch = Path("data/preview/_selftest-pv-inherit.db")
+    scratch = scratch_dir("scratch") / "_selftest-pv-inherit.db"
     scratch.parent.mkdir(parents=True, exist_ok=True)
     try:
         conn = db.open_db(str(scratch))
@@ -649,14 +645,13 @@ def test_pump_pv_inherit() -> None:
 def test_pump_export_two_phase_npsh() -> None:
     """两相进口:Excel / AI 包 / 工作簿三条导出的 NPSHₐ 都为空。"""
     import io
-    from pathlib import Path
 
     import openpyxl
 
     from app.export import aipack, family_xlsx, workbook
     from app.store import db
 
-    scratch = Path("data/preview/_selftest-two-phase-export.db")
+    scratch = scratch_dir("scratch") / "_selftest-two-phase-export.db"
     scratch.parent.mkdir(parents=True, exist_ok=True)
     try:
         conn = db.open_db(str(scratch))
