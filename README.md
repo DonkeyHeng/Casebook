@@ -66,7 +66,7 @@ Aspen Plus 的界面适合建模，不适合翻数据：核对流股组成、对
 
 | 使用方式 | 操作步骤 |
 | :--- | :--- |
-| **免安装版（推荐）** | 前往 [Releases](https://github.com/DonkeyHeng/Casebook/releases) 下载 `Casebook-windows-x64.zip`（约 40 MB），解压后双击 `Casebook-Desktop.exe` 即可运行（内置 WebView2 窗口，不依赖浏览器）。 |
+| **免安装版（推荐）** | 前往 [Releases](https://github.com/DonkeyHeng/Casebook/releases) 下载 `Casebook-windows-x64.zip`（体积与 SHA-256 以 Release 说明为准），解压后双击 `Casebook-Desktop.exe` 即可运行（内置 WebView2 窗口，不依赖浏览器）。 |
 | **源码运行（Python 3.13+）** | 克隆源码后双击根目录 **`start.cmd`** 启动（自动检查依赖并打开窗口，关窗自动退出后台服务）。 |
 | **安装排错** | 详见 **[docs/install.md](docs/install.md)**（纯文本版见 [`docs/install-text.txt`](docs/install-text.txt)）。 |
 

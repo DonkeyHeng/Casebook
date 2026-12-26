@@ -66,7 +66,7 @@ The Aspen Plus interface is built for modeling, not for digging through data: ch
 
 | Method | Steps |
 | :--- | :--- |
-| **Windows Bundle (Recommended)** | Download `Casebook-windows-x64.zip` (~40 MB) from [Releases](https://github.com/DonkeyHeng/Casebook/releases), extract, and run `Casebook-Desktop.exe` (native WebView2 window, no browser required). |
+| **Windows Bundle (Recommended)** | Download `Casebook-windows-x64.zip` (see release notes for size and SHA-256) from [Releases](https://github.com/DonkeyHeng/Casebook/releases), extract, and run `Casebook-Desktop.exe` (native WebView2 window, no browser required). |
 | **From Source (Python 3.13+)** | Clone the repo and double-click **`start.cmd`** (checks dependencies, launches the window, and stops the server on close). |
 | **Troubleshooting** | See **[docs/install.md](docs/install.md)** (plain text: [`docs/install-text.txt`](docs/install-text.txt)). |
 
