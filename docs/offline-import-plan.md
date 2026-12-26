@@ -4,7 +4,7 @@
 >
 > **落地状态（2026-12-26）**：离线导入已实现并通过离线回归（`tests/test_offline_import.py`，14 个用例）——服务层 `app/services/{template_source,bkp_source,offline_import,registry}.py`、HTTP 路由 `app/api/routes/imports.py`（`POST /api/import/preview`、`POST /api/import/commit`）、首页「导入离线工况」弹窗 `app/web/static/views/import.js`。与本文的两处差异：
 > 1. `default_source_registry()` 落在 `app/services/registry.py`（若放 `sources.py` 会与 `bkp_source` 形成 import 环，被 `tests/test_architecture.py` 拦下）；
-> 2. `.bkp` 的 `<N>` 单位标签字典仍是**合成夹具约定**（`bkp_source._BKP_UNIT_BY_TAG`，`SourceInfo.extra["unit_dict_status"] = "synthetic_unverified"`），§5.2 的真机对拍尚未执行；未知标签一律留 `None` 并记 `unit_tag_unknown`。
+> 2. `.bkp` 的 `<N>` 标签语义已于 2026-12-26 完成真机只读对拍（结论见 §5.1 末「2026-12-26 真机对拍结论」）：`<U>` 是量纲内部的**变体序号**、需与 `IDSET` 的量纲号 `<D>` 配对查 Aspen `Unit Table`，**不存在全局扁平标签字典**；且真实 `.bkp` 采用 `LSET`/`IDSET` 位置向量而非当前解析器假设的 `KEY value <tag>` 行。因此 `_BKP_UNIT_BY_TAG` 与 `unit_dict_status="synthetic_unverified"` 保持未改（当前 `.bkp` 离线适配器**只对合成夹具有效**，真实 `.bkp` 会按子记录重复计流股且物理字段全空，待按真实格式重写后再启用）。
 
 ## 1. 用户目标与不可妥协的纪律
 
@@ -211,6 +211,12 @@
 常见 DSET 记录前缀（本批全文件扫描出现频次前几位，仅 Aspen 固定语法关键字，无位号信息）：`DSET BLOCK RADFRAC`（约 791 行）、`DSET STREAM MATERIAL`（约 690 行）、`DSET BLOCK HEATER`（210）、`DSET BLOCK FLASH`（120）、`DSET BLOCK PUMP`（81）、`DSET BLOCK RSTOIC`（70）、`DSET RUNSTATUS RUNID`（30）等。
 
 **`<N>` 尖括号数字标签的重要诚实声明**：抽样确认 `<N>` 在 DSET 数值区高频出现且常与数值交替，但它究竟是「单位编号（unit set index）」「字段位置标记」还是「格式/表格式代码」——**本次地基阶段仅做文本分布观察，语义尚未验证（未验证）**。因此设计规定：第一阶段解析**绝不**凭猜测把 `<3>` 当成「bar」之类的单位字典硬编码。按下节 5.2 受控对拍实验确认后再写单位映射表。
+
+> **2026-12-26 真机对拍结论（已用真实已运行 `.bkp` + 在线只读 COM 验证，取代上述推测）**：
+> - 本机 COM `Unit Table` 节点下有 155 个量纲子节点，子节点的 `Value` 即量纲编号 `D`（如 `22`=`TEMPERATURE`、`20`=`PRESSURE`、`10`=`MASS-FLOW`、`11`=`MOLE-FLOW`、`12`=`VOLUME-FLOW`），其 `Elements` 按 1-based 顺序的第 `U` 项的 `Name` 就是单位字符串。
+> - `IDSET` 中 `*2` 后面的 `<D>` 正是这个量纲编号 `D`；数据数值后的 `<U>` 正是**该量纲下的变体序号 `U`**，也是输入段 `? SETUP "UNITS-SET" ... UNITSET BASESET = ... ( ... )` 向量第 `D` 位的值。例：温度 `(D=22,U=4)` → `C`，压力 `(D=20,U=5)` → `bar`，质量流量 `(D=10,U=3)` → `kg/hr`，摩尔流量 `(D=11,U=3)` → `kmol/hr`，体积流量 `(D=12,U=3)` → `l/min`。
+> - 数据数值按模型当前单位集以 `(D,U)` 对应的单位存储；用上述查表法取出单位字符串再调 `app/aspen/units.py` 的 `convert(quantity, raw, unit)` 换算，与在线 COM `fetch_converted` 逐流股对拍，温度、压力、质量流量、体积流量、摩尔流量五项全部精确一致（最大相对误差 0；样本规模与内部记录见 gitignore 的 `docs/_internal/`）。
+> - 真实流股摘要向量 `RES_STR`（`@L_997`，展开 `ID_1303`）为 6 元组：温度、压力、质量流量、体积流量、摩尔流量、汽化率（末项无量纲、不带 `<U>`）；流股主记录 `STR_MAIN` 等也是位置向量。由于当前 `bkp_source.py` 解析器按 `TEMP value <tag>` 键值行解析、把每个 `DSET STREAM` 子记录当成一条独立流股，真实 `.bkp` 离线导入仍需按 `IDSET`/`LSET`/`UNITSET` 重写解析器并补齐组分、连接、块结果映射后，才能将 `unit_dict_status` 改为已验证。
 
 ### 5.2 单位字典确认与受控扰动对拍方案（写 `.bkp` 单位映射前必做）
 

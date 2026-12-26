@@ -34,7 +34,7 @@
 - **HTTP / CLI 进程间互斥未接线**：`Local\Casebook.AspenLiveRead` 目前只在 MCP worker 的 `call_exclusive` 内持有；HTTP `read_job.py` 与 CLI 实时读取尚未套同一把命名互斥锁，GUI 与 MCP 同时实时读同一 Aspen 仍需避免。
 - **`Casebook-Desktop.exe`（`--windowed` + pywebview 桌面壳）未在本机打包实测**：本机隔离包目录未安装 `pywebview`，本期仅实测了浏览器版 `Casebook.exe` 的 GUI 与 `--mcp` 双路径；`app/desktop.py --mcp` 源码入口已实测通过（含子进程 stdio 握手与进程内断言未加载 `webview`）。在装有 `pywebview` 的环境执行 `python -m tools.build_exe --desktop` 后即可获得 `Casebook-Desktop.exe --mcp`（入口 `app/desktop.py` 已支持）。
 - **Streamable HTTP、删除工况工具、衡算工具**：均未开放；第一期仍为 stdio + 14 工具。
-- **离线 `.bkp` 单位标签字典未做真机对拍（T8 未验证项）**：`_BKP_UNIT_BY_TAG` 与 `unit_dict_status="synthetic_unverified"` 保持原样。2026-12-26 检查本机只有后台系统服务 `AspenBaseLoadService.exe`（COM 注册 `Apwn.Document.41.0`），没有运行中的 AspenPlus 仿真会话，工作区 `model/` 下也没有真实已运行 `.bkp`，不具备对 `<N>` 单位含义做真实对拍的条件；按纪律未改动映射、未写入任何真实文件名、位号或读数，留待有真实已运行模型时再核对。
+- **离线 `.bkp` 适配器仍只对合成夹具有效（T8 真机对拍已完成，但未改运行映射）**：2026-12-26 晚些时候在本机真实已运行 `.bkp`（非备份文件）与在线 COM 上完成只读对拍，查明 `<U>` 是 `IDSET` 量纲号 `<D>` 对应的 `Unit Table` 量纲内部的变体序号（不存在扁平全局单位字典），且真实 `.bkp` 采用 `LSET`/`IDSET` 位置向量而非当前解析器假设的 `KEY value <tag>` 行（现有 `bkp_source.py` 在真实文件上会把子记录拆成重复流股且物理字段全空）。因此未把 `unit_dict_status` 伪标为已验证（仍 `"synthetic_unverified"`），映射与解析留待按真实格式重写；详见 `docs/offline-import-plan.md` §5.1。全过程未向仓库写入任何真实文件名、位号或读数。
 
 ## 1. 目标、非目标与本次地基阶段已落地地基
 
