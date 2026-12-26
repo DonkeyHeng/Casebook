@@ -28,7 +28,7 @@
 | `balance_report.py` | 批量生成《物料与能量衡算报告》.docx:`python -m tools.balance_report --case 40 [--blocks …] [--families …]`;与网页「衡算报告」页同一套代码 | ❌ | 写 `data/preview/`(或 `--out`) |
 | `selftest.py` | 回归自测的**薄入口**:有 pytest 时经 pytest 跑全量 `tests/`,无 pytest 显式降级;`--db` 在原库临时副本上做库内一致性检查(不迁移/不改原库);加 `--db-only` 跳过重复 pytest(CI 用) | ❌ | 只读原库(临时副本上检查) |
 | `make_pipe_schedule.py` | 命令行生成《管道选型一览表》.docx(与网页导出同一套代码):`python -m tools.make_pipe_schedule --case 55 [--audit] [--out …]` | ❌ | 写 `data/preview/`(或 `--out`) |
-| `check_render.mjs` | 前端回归:自动发现 `app.js` 的 import 图(21 个模块)并做全量静态 import 检查 + vm 渲染断言 + 子进程原生 `import()` 真实 ESM 装载冒烟(共 317 条断言,2026-12-25 实测);新增模块无需手工登记 | ❌ | 只打印 |
+| `check_render.mjs` | 前端回归:自动发现 `app.js` 的 import 图(22 个模块)并做全量静态 import 检查 + vm 渲染断言 + 子进程原生 `import()` 真实 ESM 装载冒烟(共 317 条断言,2026-12-26 实测);新增模块无需手工登记 | ❌ | 只打印 |
 | `repair_cases.py` | 按最新规则 / 单位表回算历史工况,**不用回 Aspen 重读** | ❌ | `--apply` 时写库 |
 | `stop.py` | 按端口停服务:`python tools/stop.py 8000` | ❌ | 停进程 |
 | `server_state.py` | 判断服务是否已在运行(**读 `data/server.pid`,不连端口**);`start.cmd` 用它代替 `connect_ex` 探测 —— 装了网络过滤驱动的机器上连未监听端口要等 2 s | ❌ | 只读 |
@@ -37,7 +37,7 @@
 | `check_public_safe.py` | 提交 / 发布前自检:密钥、隐私、本机路径、内网、误入库;`--all` 连全历史一起查 | ❌ | 只打印 |
 | `std_transcribe/xlsx_to_csv.py` | 标准表转录 xlsx → 导入用 CSV(可选;不改数值,只整理列序与编码) | ❌ | 写 `--out` |
 | `std_transcribe/pdf_page_strip.py` | PDF 指定页裁条带 + 拼图,人工核对“哪一页是哪张表”(可选;需 Poppler) | ❌ | 写 `--out` |
-| `build_exe.py` | 用 PyInstaller 打包：默认单文件浏览器版，`--desktop --onedir` 出桌面壳目录版（需要 `pip install pyinstaller`） | ❌ | 写 `data/preview/{dist,build}` |
+| `build_exe.py` | 用 PyInstaller 打包：默认单文件浏览器版 `Casebook.exe`，`--desktop --onedir` 出桌面壳目录版 `Casebook-Desktop/`；需装 `pyinstaller` 与 `requirements-mcp.txt`（脚本会预检 `mcp` 依赖并把 `--mcp` 支持编入程序） | ❌ | 写 `data/preview/{dist,build}` |
 | `make_release.py` | 打源码 zip 与 Windows 桌面 zip 两个发布包，打印大小与 SHA-256 | ❌ | 写 `data/preview/dist` |
 | `make_calc_manuals.py` | 三册《计算说明书》的薄入口:转调 `make_calc_manuals_from_md.main`。**正文改动请改 `docs/*.md`** | ❌ | 写 `docs/*.docx` |
 | `make_calc_manuals_from_md.py` | 从 `docs/casebook-*-calc-manual.md` 渲染 docx（md 是正文唯一来源），复用 `manual_layout.py` 排版层；目录是 Word 域，生成后需刷新 | ❌ | 写 `docs/*.docx` |

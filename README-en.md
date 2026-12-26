@@ -47,7 +47,7 @@ The Aspen Plus interface is built for modeling, not for digging through data: ch
 | Balance Reports | Infers process battery limits for confirmation, runs two-tier mass balance (battery limit + per block, 0.5% tolerance), and exports standalone Material Balance and Energy Balance `.docx` reports |
 | Exports | 7–8 sheet Excel workbook, family-specific Excel, 10-column Pipe Schedule Word, 15-column Heat-Exchanger Schedule Word, three Calculation Manuals in Word, and AI Analysis Packs (`.zip`) |
 | Standard Tables | Common piping and heat-exchanger parameter tables ship with the repository (`datasets/`) and load at startup; the home-page "Standard Tables" dialog imports same-schema CSVs, overriding matching primary keys and appending new rows without wiping the built-ins, with templates and extraction prompts |
-| MCP Interface (AI Integration) | Local stdio MCP Server exposing 14 tools (10 read-only / pure-compute tools run directly; live read, import, export, and config writes require host confirmation); source runs can optionally install `requirements-mcp.txt`, and packaged `Casebook.exe` supports `--mcp` |
+| MCP Interface (AI Integration) | Local stdio MCP Server exposing 14 tools (10 read-only / pure-compute tools run directly; live read, import, export, and config writes require host confirmation); source runs can optionally install `requirements-mcp.txt`, and the packaged desktop build `Casebook-Desktop.exe` supports `--mcp` (a self-built `Casebook.exe` supports it too) |
 
 ## Requirements
 

@@ -34,10 +34,11 @@
 | `server.log` / `stop.log` | 源码模式的运行日志 |
 | `window.json` | 窗口大小与位置记忆，下次启动自动重建 |
 | `preview/` 下的截图与页图 | 界面验证截图、标准 PDF 页图与解析文本等中间产物（**不含** `preview/std/`、`preview/hx-std/`） |
+| `preview/build/`、`preview/dist/` 里的中间产物 | 打包中间产物（`build/`）、打包前的解压态目录与旧版本 zip；留最新一版的 `Casebook-<版本>.zip` 与 `Casebook-windows-x64.zip` 即可，历史版本可随时从 GitHub Releases 重新下载（仍**不要删** `preview/std/`、`preview/hx-std/`） |
 
 ## 和 `samples/` 的关系
 
-`samples/` 里有一份脱敏后的公开样本（异常工况，含全部流股组成），是全仓库唯一入库的 `.db`。
+`samples/` 里有一份脱敏后的公开样本（已收敛、部分塔带非致命告警，含全部流股组成，判定为 `warning`），是全仓库唯一入库的 `.db`。
 想在不连 Aspen、也不污染本地库的情况下看界面：桌面版首页点 **「载入示例工况（无需 Aspen）」**，
 原库会先备份成 `cases.db.bak`。详见 [`samples/README.md`](../samples/README.md)。
 
@@ -56,7 +57,7 @@
 | `preview/hx-std/docx/*.csv`、`preview/hx-std/versions/<时间戳>/` + `preview/hx-std/active.txt` | 换热器两张标准表，结构与管路一致，指针文件名为 `active.txt` |
 | `preview/` 其它内容 | 界面验证截图（`ui-check/`）、标准 PDF 页图与解析文本、附录解析结果 ✅ 可再生 |
 | `preview/build/` | PyInstaller 中间产物（`tools/build_exe.py` 生成） ✅ 可删，下次打包重建 |
-| `preview/dist/` | 发布包：`Casebook-<版本>.zip`、`Casebook-windows-x64.zip`、`Casebook.exe`（`tools/make_release.py` 生成） ✅ 可删，留最新一版即可，历史版本在 GitHub Releases |
+| `preview/dist/` | 发布产物：`Casebook-<版本>.zip` 与 `Casebook-windows-x64.zip` 由 `tools/make_release.py` 生成（打包前先由 `tools/build_exe.py --desktop --onedir` 生成 `preview/dist/Casebook-Desktop/`）；`Casebook.exe` 是 `build_exe.py` 默认单文件模式的产物，不属于当前标准 Release 资产 ✅ 旧包与中间产物可删，留最新一版两个 zip 即可，历史版本在 GitHub Releases |
 | `probe_topology.txt` | 拓扑 / 焓值探测报告（`tools/probe_topology.bat` 生成） ✅ 可再生 |
 | `server.pid` | 服务启动时写的进程号（`tools/stop.py`、`tools/server_state.py` 用它判断与停服务） ✅ 停服务后即删 |
 
