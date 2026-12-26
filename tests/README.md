@@ -12,7 +12,7 @@ python -m tools.selftest --db samples/case-23-error.db  # 在原库临时副本�
 python -m tools.selftest --db samples/case-23-error.db --db-only  # 只核对用例发现完整性 + 临时副本库一致性(CI 用,不重复跑 pytest)
 ```
 
-2026-12-26 实测（Python 3.15、ruff/pytest/mcp 在 `.venv/pkgs`）：`pytest tests/ -q` **213 passed**；`tools.selftest --db samples/case-23-error.db` 输出 **213 passed / harness 断言新增 2293 条 / 库内一致性通过**（有 pytest 时经 pytest 跑同一批全量用例，harness 断言数指测试函数内部经 `tests/_harness.py` 累计的断言次数）；`--db-only` 模式只跑覆盖完整性核对与临时副本库一致性检查，供 CI 避免重复跑两遍全量 pytest；`node tools/check_render.mjs` **317 条断言通过**（自动发现 `app.js` 可达 22 个模块 + 全量静态 import 检查 + 子进程原生 `import()` 冒烟）。本仓库 CI 用 Python 3.13 与 Node 20（配置口径见 `pyproject.toml`；本地 Node 22 已实测，未在本地单独跑 Node 20 运行时）。
+2026-12-26 实测（Python 3.15、ruff/pytest/mcp 在 `.venv/pkgs`）：`pytest tests/ -q` **215 passed**；`tools.selftest --db samples/case-23-error.db` 输出 **215 passed / harness 断言新增 2321 条 / 库内一致性通过**（有 pytest 时经 pytest 跑同一批全量用例，harness 断言数指测试函数内部经 `tests/_harness.py` 累计的断言次数）；`--db-only` 模式只跑覆盖完整性核对与临时副本库一致性检查，供 CI 避免重复跑两遍全量 pytest；`node tools/check_render.mjs` **317 条断言通过**（自动发现 `app.js` 可达 22 个模块 + 全量静态 import 检查 + 子进程原生 `import()` 冒烟）。本仓库 CI 用 Python 3.13 与 Node 20（配置口径见 `pyproject.toml`；本地 Node 22 已实测，未在本地单独跑 Node 20 运行时）。
 
 ## 文件
 
@@ -37,7 +37,7 @@ python -m tools.selftest --db samples/case-23-error.db --db-only  # 只核对用
 | `test_paths.py` | `app.paths` 的只读资源 / 可写数据目录解析 |
 | `test_update_check.py` | 检查更新:重定向解析、版本比对、失败降级(网络全挡在外部) |
 | `test_services.py` | 服务层与来源契约：`SourceInfo` JSON 往返、`SourceRegistry` 多适配器冲突/未支持码、`normalize_snapshot` 不补 0 与 `utilities` 对象容器校验（拒绝数组，与 COM `read_utilities` 一致）、写库中途失败整批回滚、`CaseService` 来源读取与历史库回填、实时读取 `LiveReadService` 假网关测试（含 dict `utilities` 入库） |
-| `test_offline_import.py` | 离线工况导入（全合成样本，含虚构真实 `IDSET`/`LSET`/`UNITSET` 向量语法）：`.bkp` 硬闸 / 旧合成片段兼容解析；向量模式 `(D,U)` 跨单位变体换算与 `UNITSET` 回退、溢出留 `None`、流股子记录聚合去重、`RPTSTAT` 诱饵不污染 `RSTAT`、带空格引号字符串对齐、`STRM_XY` 组成分片、块功率优先级与 `p_v`/`μ` 回填、`run_user`/`run` 脱敏；分层 CSV / ZIP / Excel 模板；预览-确认 `preview_id` 与 TOCTOU、单事务回滚；HTTP 导入入口 |
+| `test_offline_import.py` | 离线工况导入（全合成样本，含虚构真实 `IDSET`/`LSET`/`UNITSET` 向量语法）：`.bkp` 硬闸 / 旧合成片段兼容解析；向量模式 `(D,U)` 跨单位变体换算与 `UNITSET` 回退、溢出留 `None`、流股子记录聚合去重、`RPTSTAT` 诱饵不污染 `RSTAT`、带空格引号字符串对齐、`STRM_XY` 组成分片、块功率优先级与 `p_v`/`μ` 回填、`run_user`/`run` 脱敏；嵌套 LSET `&`/`#N` 展开、`STR_MAIN` 三项焓与 `m·h` 回退、`RAD_PRO2` 塔板剖面（抗 `RAD_PR2S` 干扰）与泵 `dp_bar`、含塔板逐级 duty 的 `check_db`；分层 CSV / ZIP / Excel 模板；预览-确认 `preview_id` 与 TOCTOU、单事务回滚；HTTP 导入入口 |
 | `test_architecture.py` | AST 单向依赖守护：`services` 不依赖 `api`/`http.server`、`aspen` 不依赖 `store`/`design`/`api`、中性层（`values`/`component_names`/`provenance`）零内部依赖、`store.db` 与 `services` 子模块无环；`app/mcp` 禁止反向依赖 `app/api` / `http.server` 检查 |
 | `test_mcp_server.py` | MCP Server 离线回归（全合成 / 样本库临时副本）：STA worker 线程一致性与 `CoInitializeEx`/`CoUninitialize` 配对、命名互斥并发=1 与超时 503、会话句柄不跨线程；14 工具 schema 与 `readOnlyHint` 注解、10 个自由工具零 elicitation 与分页；`read_aspen_live` accept 单次 / decline / cancel / 无表单能力 / url-only 拒绝、`save=False` 不写库；`config.write` 预授权硬门槛、字符串占位与 nonce 防重放；离线导入 preview/commit、TOCTOU `conflict` 与导出防静默覆盖；三种 `config` payload `extra="forbid"` 与临时数据目录隔离；`python -m app.mcp.server` 与 `app.desktop --mcp` 子进程 stdio 握手 stdout 逐行 `json.loads` |
 | `test_suite.py` | `_suite.py` 自动发现集合与 pytest 收集结果一致（排除自证用例 `test_suite.py` 防无限递归），防漏收集、防误 import `app.web` |

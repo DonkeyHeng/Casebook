@@ -1266,3 +1266,156 @@ def test_bkp_vector_service_preview_commit_sanitized_db() -> None:
         str(tmp) not in str(row[1] or "") and ":\\" not in str(row[1] or ""),
         str(row),
     )
+
+
+def _bkp_enthalpy_stage_fixture() -> str:
+    """含嵌套 LSET(& / #N)、STR_MAIN 焓、RAD_PRO2 塔剖面与泵 dp_bar 的合成夹具(数值全虚构)。"""
+    k_tag = _tag_for(22, "K")
+    atm_tag = _tag_for(20, "atm")
+    c_tag = _tag_for(22, "C")
+    bar_tag = _tag_for(20, "bar")
+    kcal_kg_tag = _tag_for(40, "kcal/kg")
+    kcal_kmol_tag = _tag_for(39, "kcal/kmol")
+    kw_tag = _tag_for(13, "kW")
+    kg_hr_tag = _tag_for(10, "kg/hr")
+    defs = [
+        'MM "41.0" FLAVOR "ASPEN"',
+        "IDSET ID_NCC (COMPONENTS) (FA FB)",
+        "LSET ID_NCC (%ID_NCC)",
+        "IDSET ID_NCCNS (COMPONENTS) (FA FB)",
+        "IDSET ID_TR3 (TRAY_NO) ( #3)",
+        "IDSET ID_BT (PROPERTIES) (31 *2 <22>)",
+        "LSET L_BT (%ID_BT & %ID_TR3)",
+        "IDSET ID_BP (PROPERTIES) (32 *2 <20>)",
+        "LSET L_BP (%ID_BP & %ID_TR3)",
+        "IDSET ID_QK (PROPERTIES) (62 *2 <13>)",
+        "LSET L_BQ (%ID_QK & %ID_TR3)",
+        "IDSET ID_BL (PROPERTIES) (63 *2 <11>)",
+        "LSET L_BL (%ID_BL & %ID_TR3)",
+        "IDSET ID_BV (PROPERTIES) (64 *2 <11>)",
+        "LSET L_BV (%ID_BV & %ID_TR3)",
+        "IDSET ID_IS (PROPERTIES) (123 *5 124 *5 132 *5 1269 *5)",
+        "IDSET ID_P5 (PROPERTIES) (",
+        "7001 *2 <22> 7002 *2 <20> 2002 *2 <39> 41142 *2 <40> 41143 *2 <13>)",
+        "LSET L_SM (%ID_IS %ID_P5)",
+        "LSET L_NEST (%ID_NCCNS & %ID_TR3)",
+        "IDSET ID_DP (PROPERTIES) (183 *2 <75>)",
+        "LSET L_RW (%ID_DP)",
+        "IDSET ST6 (PROPERTIES) (125 *1 126 *1 127 *1 128 *1 129 *1 130 *1)",
+        "LSET ST6 (%ST6)",
+        "? SETUP " + r'"UNITS-SET" SYNTH ? \ UNITSET BASESET = TEST ' + _uset_vector(),
+    ]
+    s1_main = " ".join(
+        [
+            "DSET STREAM MATERIAL S1 STR_MAIN @L_SM (",
+            "C1 C2 MIXED NRTL",
+            f"350.0 <{k_tag}> 2.0 <{atm_tag}>",
+            f"-100.0 <{kcal_kmol_tag}> -2.0 <{kcal_kg_tag}> -30.0 <{kw_tag}>",
+            ")",
+        ]
+    )
+    s1_res = " ".join(
+        [
+            "DSET STREAM MATERIAL S1 RES_STR @L_R6 (",
+            f"350.0 <{k_tag}> 2.0 <{atm_tag}>",
+            f"100.0 <{kg_hr_tag}> 1.0 <3> 1.0 <3>",
+            "0.0 )",
+        ]
+    )
+    s2_main = " ".join(
+        [
+            "DSET STREAM MATERIAL S2 STR_MAIN @L_SM (",
+            "C2 C1 MIXED NRTL",
+            f"273.15 <{k_tag}> 1.0 <{atm_tag}>",
+            f"-50.0 <{kcal_kmol_tag}> -2.0 <{kcal_kg_tag}> * <{kw_tag}>",
+            ")",
+        ]
+    )
+    s2_res = s1_res.replace("S1 RES_STR", "S2 RES_STR")
+    data = [
+        s1_main,
+        s1_res,
+        s2_main,
+        s2_res,
+        "DSET BLOCK RADFRAC C1 BLKSTAT @BLKSTAT (0 0)",
+        "DSET BLOCK RADFRAC C1 BLKIN @BLKIN (1 S1)",
+        "DSET BLOCK RADFRAC C1 BLKOUT @BLKOUT (1 S2)",
+        f"DSET BLOCK RADFRAC C1 RAD_PRO2 @L_BT (80.0 <{c_tag}> 90.0 <{c_tag}> 100.0 <{c_tag}>)",
+        f"DSET BLOCK RADFRAC C1 RAD_PRO2 @L_BP (1.2 <{bar_tag}> 1.3 <{bar_tag}> 1.4 <{bar_tag}>)",
+        f"DSET BLOCK RADFRAC C1 RAD_PRO2 @L_BQ (-100.0 <{kw_tag}> 0.0 <{kw_tag}> 200.0 <{kw_tag}>)",
+        "DSET BLOCK RADFRAC C1 RAD_PRO2 @L_BL (50.0 <3> 40.0 <3> 30.0 <3>)",
+        "DSET BLOCK RADFRAC C1 RAD_PRO2 @L_BV (10.0 <3> 20.0 <3> 30.0 <3>)",
+        f"DSET BLOCK RADFRAC C1 RAD_PR2S @L_BT (111.0 <{c_tag}> 222.0 <{c_tag}> 333.0 <{c_tag}>)",
+        "DSET BLOCK PUMP P1 BLKSTAT @BLKSTAT (0 0)",
+        f"DSET BLOCK PUMP P1 RES_W @L_RW (2.5 <{bar_tag}>)",
+        "DSET RUN-STATUS OLDSTAT @ST6 (1 0 2 2 0 0)",
+        "DSET CONVERGENCE NOTE (0)",
+    ]
+    # R6 的 IDSET/LSET 定义放在 defs 中(DSET 引用之前)
+    extra_defs = [
+        "IDSET R6 (PROPERTIES) (",
+        "7001 *2 <22> 7002 *2 <20> 8103 *2 <10> 204 *2 <12> 8101 *2 <11> 7003 *2 )",
+        "LSET R6 (%R6)",
+        "LSET L_R6 (%R6)",
+    ]
+    return "\n".join(defs[:19] + extra_defs + defs[19:] + data) + "\n"
+
+
+def test_bkp_vector_enthalpy_and_lset_nested_expansion() -> None:
+    tmp = scratch_dir("bkp-enth")
+    path = _write(tmp / "synthetic_enth.bkp", _bkp_enthalpy_stage_fixture())
+    bundle = AspenBkpSourceAdapter().read(path)
+    streams = {s["name"]: s for s in bundle.snapshot["streams"]}
+    s1, s2 = streams["S1"], streams["S2"]
+
+    # -2.0 kcal/kg * 4.1868 = -8.3736 kJ/kg;-100 kcal/kmol * 4.1868 = -418.68 kJ/kmol
+    check_close("LSET嵌套展开: S1 质量焓按 kcal/kg 换算 kJ/kg", s1["enthalpy_kjkg"], -8.3736, 1e-9)
+    check_close(
+        "LSET嵌套展开: S1 摩尔焓按 kcal/kmol 换算 kJ/kmol", s1["enthalpy_kjkmol"], -418.68, 1e-9
+    )
+    check_close("LSET嵌套展开: S1 能量流直取 HMX_FLOW=-30 kW", s1["enthalpy_flow_kw"], -30.0, 1e-9)
+    check_eq("STR_MAIN 提取 SOURCE 上下游", (s1["source"], s1["destination"]), ("C1", "C2"))
+    check_close(
+        "LSET #3 模板重复与括号嵌套长度对齐: S2 质量流量 100", s2["mass_flow_kgh"], 100.0, 1e-9
+    )
+    check_close("S2 质量焓换算", s2["enthalpy_kjkg"], -8.3736, 1e-9)
+    check_close(
+        "HMX_FLOW 溢出时按质量焓×质量流量/3600 回退能量流",
+        s2["enthalpy_flow_kw"],
+        -8.3736 * 100.0 / 3600.0,
+        1e-12,
+    )
+
+
+def test_bkp_vector_column_stages_pump_dp_and_check_db() -> None:
+    from tests.test_store import check_db
+
+    tmp = scratch_dir("bkp-stages")
+    path = _write(tmp / "synthetic_stages.bkp", _bkp_enthalpy_stage_fixture())
+    bundle = AspenBkpSourceAdapter().read(path)
+    snap = bundle.snapshot
+    blocks = {b["name"]: b for b in snap["blocks"]}
+
+    check_eq("塔剖面: columns 只含 1 座 RadFrac 塔", [c["block"] for c in snap["columns"]], ["C1"])
+    stages = snap["columns"][0]["stages"]
+    check_eq("塔剖面: 板数与 ID_TR3 的 #3 一致", len(stages), 3)
+    check_eq("塔剖面: 板序号 1..3", [r["stage"] for r in stages], [1, 2, 3])
+    check_close("塔剖面: 第 1 板温度", stages[0]["temperature_c"], 80.0, 1e-9)
+    check_close(
+        "塔剖面: 末板温度(优先 RAD_PRO2 而非干扰 RAD_PR2S)",
+        stages[-1]["temperature_c"],
+        100.0,
+        1e-9,
+    )
+    check_close("塔剖面: 第 2 板压力换算 bar", stages[1]["pressure_bar"], 1.3, 1e-9)
+    check_close("塔剖面: 液相流量原值", stages[0]["liq_flow"], 50.0, 1e-12)
+    check_close("塔剖面: 气相流量原值", stages[1]["vap_flow"], 20.0, 1e-12)
+    check_close("塔剖面: 首板冷凝 duty(kW)", stages[0]["duty_kw"], -100.0, 1e-9)
+    check_close("塔块顶温取首板温度", blocks["C1"]["top_temp_c"], 80.0, 1e-9)
+    check_close("塔块底温取末板温度", blocks["C1"]["bottom_temp_c"], 100.0, 1e-9)
+    check_close("泵 IN_PRES 映射 dp_bar 压升", blocks["P1"]["dp_bar"], 2.5, 1e-9)
+
+    svc = _service(tmp)
+    pv = svc.preview(str(path))
+    svc.commit(str(path), pv.preview_id, inherit_pv=False)
+    check_db(str(tmp / "cases.db"))

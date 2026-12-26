@@ -13,13 +13,15 @@
   数值本身按模型当前单位集以该单位存储。**不存在脱离量纲的全局 `<N> → 单位` 字典**
   (`<3>` 在不同量纲下分别是 K / atm / kg/hr 等)。
 * 两条解析路径按文件自带 schema 分流(不混用):
-  - **真实向量模式**(含 `IDSET`/`LSET` 定义):按流式顺序展开 `LSET`/`IDSET` 字段表,
-    解析 `RES_STR` 六项标量、`STRM_XY` 组成(X/Y/MASSFLOW 分片)、`STRM_UPP` 泡点压力与粘度、
-    `BLKIN`/`BLKOUT` 连接、`BLKSTAT`/`BLKMSG` 设备状态与消息,以及 `IDSET` 属性编号对应的运行状态码;
+  - **真实向量模式**(含 `IDSET`/`LSET` 定义):按流式顺序展开 `LSET`/`IDSET` 字段表(含括号分组、
+    嵌套引用、`&` 模板重复与 `#N` 序号模板),解析 `RES_STR` 六项标量、`STR_MAIN` 混合流股焓与源汇、
+    `STRM_XY` 组成(X/Y/MASSFLOW 分片)、`STRM_UPP` 泡点压力与粘度、`RAD_PRO2`/`RAD_PR2S` 塔板温压/
+    气液流量/板负荷剖面、`BLKIN`/`BLKOUT` 连接、`BLKSTAT`/`BLKMSG` 设备状态与消息、泵压升
+    (`IN_PRES`→`dp_bar`)与设备主结果,以及属性编号对应的运行状态码;
     单位按 `(量纲 D, 变体 U)` 查 `bkp_unit_table`(Aspen 内置 `Unit Table` 纯常量)并用
     `app.aspen.units.convert` 换算到 canonical 单位。该路径已用在线只读 COM `reader.read_case`
-    做黄金对拍,`unit_dict_status="unit_table_com41_verified"`。塔板剖面与 `PER_ERROR`
-    字符串索引序列不在本模式解析范围内(`judge()` 判定不使用 `PER_ERROR`),记缺口/告警说明。
+    做黄金对拍,`unit_dict_status="unit_table_com41_verified"`。塔板逐板组成与换热器 L1 物性缓存
+    不在本模式展开;`PER_ERROR` 字符串索引序列不参与 `judge()` 判定故不解析。
   - **合成夹具兼容模式**(无 `IDSET`/`LSET` 定义):沿用早期 `TEMP value <tag>` 键值行解析器,
     `_BKP_UNIT_BY_TAG` 仅作**合成测试夹具约定**,`unit_dict_status="synthetic_unverified"`。
 * 结果段硬闸:缺 `DSET STREAM` 或缺 `DSET BLOCK` 一律 422 拒绝,不导入空壳工况。
@@ -754,7 +756,24 @@ _VEC_BLOCK_RULES: tuple[tuple[str, str, int, int | None, frozenset[str] | None],
     ("head_m", "length", 30119, 33, frozenset({"RES_W"})),  # HEAD_CAL
     ("flow_m3h", "volume_flow", 19, 12, frozenset({"RES_W"})),  # VFLOW
     ("pump_eff", "fraction", 21, None, frozenset({"RES_W"})),  # CEFF
+    ("dp_bar", "pressure", 183, 75, frozenset({"RES_W"})),  # IN_PRES(实测为泵压升 ΔP,非进口压力)
 )
+
+# STR_MAIN 混合流股焓字段:key -> (canonical 字段, quantity)
+_VEC_STREAM_ENTHALPY_PROPS: dict[int, tuple[str, str]] = {
+    41142: ("enthalpy_kjkg", "enthalpy"),  # HMX_MASS(MIXED)
+    2002: ("enthalpy_kjkmol", "enthalpy_molar"),  # HMX(MIXED)
+    41143: ("enthalpy_flow_kw", "energy_flow"),  # HMX_FLOW(MIXED)
+}
+
+# 塔板剖面 RAD_PRO2/RAD_PR2S 中按 key 提取的逐板数组:board key -> (字段, quantity 或 None 表示原值)
+_VEC_STAGE_ARRAY_PROPS: dict[int, tuple[str, str | None]] = {
+    31: ("temperature_c", "temperature"),  # B_TEMP
+    32: ("pressure_bar", "pressure"),  # B_PRES
+    63: ("liq_flow", None),  # LIQ_FLOW(COM 读取器按原值 float 保存)
+    64: ("vap_flow", None),  # VAP_FLOW(同上)
+    62: ("duty_kw", "power"),  # DUTY -> kW
+}
 
 # judge() 实际使用的运行状态属性 ID(rcpropnu.dat 官方名);PER_ERROR 不参与判定故不解析。
 _VEC_CODE_BY_PROP: dict[int, str] = {
@@ -847,33 +866,106 @@ def _idset_items(inner: str) -> list[dict[str, Any]]:
     return out
 
 
+_LSET_MAX_ITEMS = 200_000
+
+
+def _expand_idset_items(name: str, idsets: dict[str, str]) -> list[dict[str, Any]] | None:
+    inner = _idset_inner(idsets[name])
+    toks = inner.split()
+    # `(TRAY_NO) ( #45)` / `(NPOINT) (#6)` 这类纯计数模板表示 N 个序号槽位
+    if len(toks) == 1 and toks[0].startswith("#") and toks[0][1:].isdigit():
+        count = int(toks[0][1:])
+        if count < 1 or count > _LSET_MAX_ITEMS:
+            return None
+        return [{"key": None, "star": None, "dim": None} for _ in range(count)]
+    return _idset_items(inner)
+
+
+def _parse_lset_seq(
+    toks: list[str],
+    pos: int,
+    stop_at_paren: bool,
+    lsets: dict[str, str],
+    idsets: dict[str, str],
+    depth: int,
+) -> tuple[list[dict[str, Any]] | None, int]:
+    if depth > 20:
+        return None, pos
+
+    def parse_atom(p: int) -> tuple[list[dict[str, Any]] | None, int]:
+        if p >= len(toks):
+            return None, p
+        t = toks[p]
+        if t == "(":
+            return _parse_lset_seq(toks, p + 1, True, lsets, idsets, depth + 1)
+        if t in (")", "&"):
+            return None, p
+        nm = t[1:] if t.startswith("%") else t
+        if nm in idsets:
+            return _expand_idset_items(nm, idsets), p + 1
+        if nm in lsets:
+            body = lsets[nm]
+            sub_body = body[body.index("(") + 1 : body.rindex(")")]
+            sub_toks = re.findall(r"[()]|[^\s()]+", sub_body)
+            res, end_p = _parse_lset_seq(sub_toks, 0, False, lsets, idsets, depth + 1)
+            if end_p < len(sub_toks):
+                return None, p + 1
+            return res, p + 1
+        return None, p + 1
+
+    items: list[dict[str, Any]] = []
+    while pos < len(toks):
+        t = toks[pos]
+        if t == ")":
+            if stop_at_paren:
+                return items, pos + 1
+            pos += 1
+            continue
+        if t == "&":
+            return None, pos
+        lhs, pos = parse_atom(pos)
+        if lhs is None:
+            return None, pos
+        while pos < len(toks) and toks[pos] == "&":
+            rhs, new_pos = parse_atom(pos + 1)
+            if rhs is None or not lhs or not rhs or len(rhs) * len(lhs) > _LSET_MAX_ITEMS:
+                return None, new_pos
+            repeated: list[dict[str, Any]] = []
+            for _ in rhs:
+                repeated.extend(lhs)
+            lhs = repeated
+            pos = new_pos
+        items.extend(lhs)
+        if len(items) > _LSET_MAX_ITEMS:
+            return None, pos
+    if stop_at_paren:
+        return None, pos
+    return items, pos
+
+
 def _exp_lset(
     name: str,
     lsets: dict[str, str],
     idsets: dict[str, str],
     depth: int = 0,
 ) -> list[dict[str, Any]] | None:
-    """展开扁平 LSET 引用表;含嵌套括号时返回 None(调用方按 len 对齐校验,绝不猜位置)。"""
-    if depth > 15 or name not in lsets:
+    """按 LSET 递归语法展开字段表:``%REF`` 引用、括号分组、空格并列、``A & B`` 模板重复。
+
+    ``A & B`` 是把模板 A 按 B 的元素数重复展开(如 ``%ID_NCCNS & %ID_1316`` 把 18 组分
+    按 5 个组成属性重复 5 次得 90 槽位;``%ID_495 & %ID_494`` 把板温属性按 ``#45``
+    板数模板重复 45 次)。``&`` 优先级高于空格并列。无法展开或超长时返回 None,
+    调用方仍按 ``len(ex) == len(vals)`` 严格对齐,绝不猜位置。
+    """
+    if depth > 20 or name not in lsets:
         return None
     s = lsets[name]
-    body = s[s.index("(") + 1 : s.rindex(")")].strip()
-    if "(" in body:
+    if "(" not in s or ")" not in s:
         return None
-    out: list[dict[str, Any]] = []
-    for tok in body.split():
-        if tok in ("&",) or not tok.startswith("%"):
-            continue
-        ref = tok[1:]
-        if ref in idsets:
-            out.extend(_idset_items(_idset_inner(idsets[ref])))
-        elif ref in lsets:
-            sub = _exp_lset(ref, lsets, idsets, depth + 1)
-            if sub is None:
-                return None
-            out.extend(sub)
-        else:
-            return None
+    body = s[s.index("(") + 1 : s.rindex(")")]
+    toks = re.findall(r"[()]|[^\s()]+", body)
+    out, end_pos = _parse_lset_seq(toks, 0, False, lsets, idsets, depth)
+    if out is None or end_pos < len(toks):
+        return None
     return out
 
 
@@ -1026,6 +1118,8 @@ def _read_vector_bkp_bundle(
             "enthalpy_kjkmol": None,
             "enthalpy_flow_kw": None,
             "composition": [],
+            "source": "",
+            "destination": "",
             "raw": {},
         }
         _pbub_liq = None
@@ -1054,6 +1148,37 @@ def _read_vector_bkp_bundle(
                 _gap(gaps, {"code": "vector_layout_mismatch", "stream": sname, "record": "RES_STR"})
         else:
             _gap(gaps, {"code": "stream_summary_missing", "stream": sname})
+
+        if "STR_MAIN" in subd:
+            # STR_MAIN 展开长度与数值数对齐时提取混合流股焓(HMX/HMX_MASS/HMX_FLOW)与源汇位号
+            _st_ex, _st_inner = subd["STR_MAIN"][1], subd["STR_MAIN"][2]
+            _st_vals = _split_val_tags(_st_inner)
+            if _st_ex and len(_st_ex) == len(_st_vals):
+                for item, (vt, tag) in zip(_st_ex, _st_vals, strict=True):
+                    k = item["key"]
+                    if k in _VEC_STREAM_ENTHALPY_PROPS:
+                        fld, qty = _VEC_STREAM_ENTHALPY_PROPS[k]
+                        if s[fld] is None:
+                            raw_v = _numf(vt)
+                            lbl_u = (
+                                unit_label(
+                                    item["dim"], _unit_variant_for(item["dim"], tag, unitset)
+                                )
+                                if item["dim"] is not None
+                                else None
+                            )
+                            s[fld] = _convert_vec(qty, raw_v, lbl_u, fld, gaps, ug_count, ug_units)
+                    elif k in (123, 124):
+                        fld2 = "source" if k == 123 else "destination"
+                        sv = _unquote(vt).strip()
+                        if sv and sv != "*" and fld2 not in s.get("raw", {}):
+                            s[fld2] = sv
+        if (
+            s["enthalpy_flow_kw"] is None
+            and s["enthalpy_kjkg"] is not None
+            and s["mass_flow_kgh"] is not None
+        ):
+            s["enthalpy_flow_kw"] = s["enthalpy_kjkg"] * s["mass_flow_kgh"] / 3600.0
 
         if ncc and "STRM_XY" in subd:
             vals = [_numf(vt) for vt, _ in _split_val_tags(subd["STRM_XY"][2])]
@@ -1141,6 +1266,9 @@ def _read_vector_bkp_bundle(
             "flow_m3h",
             "pump_eff",
             "nstage",
+            "dp_bar",
+            "top_temp_c",
+            "bottom_temp_c",
         ):
             b[col] = None
         # 展开并按对齐长度过滤后的子记录缓存,供优先级规则多次查询
@@ -1195,7 +1323,72 @@ def _read_vector_bkp_bundle(
                     break
                 if found_v:
                     break
+
+        # 逐级剖面数组(RAD_PRO2 / RAD_PR2S 中每个子记录展开后同一 key 重复):31=B_TEMP 等
+        series: dict[int, list[tuple[float | None, int | None, int | None]]] = {}
+        for sub, pairs in aligned:
+            if sub not in ("RAD_PRO2", "RAD_PR2S"):
+                continue
+            keys_only = {p[0]["key"] for p in pairs}
+            if len(keys_only) != 1:
+                continue
+            key0 = next(iter(keys_only))
+            spec_s = _VEC_STAGE_ARRAY_PROPS.get(key0) if isinstance(key0, int) else None
+            if spec_s is None:
+                continue
+            # 优先 RAD_PRO2, RAD_PR2S 仅在该 key 还没有数组时补充
+            if key0 in series and sub != "RAD_PRO2":
+                continue
+            if key0 in series and sub == "RAD_PRO2" and any(v[0] is not None for v in series[key0]):
+                continue
+            arr_v: list[tuple[float | None, int | None, int | None]] = []
+            for it, (vt, tag) in pairs:
+                arr_v.append((_numf(vt), tag, it["dim"]))
+            series[key0] = arr_v
+        t_series = series.get(31) or []
+        if t_series:
+            conv_t = [
+                _convert_vec(
+                    "temperature",
+                    rv,
+                    unit_label(dim, _unit_variant_for(dim, tg, unitset)) if dim else None,
+                    "stage_temp_c",
+                    gaps,
+                    ug_count,
+                    ug_units,
+                )
+                for rv, tg, dim in t_series
+            ]
+            nonnull_t = [x for x in conv_t if x is not None]
+            if nonnull_t:
+                b["top_temp_c"] = conv_t[0]
+                b["bottom_temp_c"] = conv_t[-1]
+        b["_series"] = series
         blocks.append(b)
+
+    # 组装塔类逐板剖面 columns(与 COM read_column_profiles 输出结构一致)
+    columns: list[dict[str, Any]] = []
+    for b in blocks:
+        series = b.pop("_series", {})
+        if (b.get("type") or "") not in balance_rules.COLUMN_TYPES or not (series.get(31) or []):
+            continue
+        n_st = len(series[31])
+        st_rows: list[dict[str, Any]] = []
+        for i in range(n_st):
+            row_s: dict[str, Any] = {"stage": i + 1}
+            for key_p, (fld_s, qty_s) in _VEC_STAGE_ARRAY_PROPS.items():
+                arr_s = series.get(key_p) or []
+                if i >= len(arr_s):
+                    row_s[fld_s] = None
+                    continue
+                rv, tg, dim = arr_s[i]
+                if qty_s is None:
+                    row_s[fld_s] = rv
+                else:
+                    lbl_u = unit_label(dim, _unit_variant_for(dim, tg, unitset)) if dim else None
+                    row_s[fld_s] = _convert_vec(qty_s, rv, lbl_u, fld_s, gaps, ug_count, ug_units)
+            st_rows.append(row_s)
+        columns.append({"block": b["name"], "type": b.get("type"), "stages": st_rows})
 
     stream_names = set(stream_by_name)
     block_names = {b["name"] for b in blocks}
@@ -1298,14 +1491,14 @@ def _read_vector_bkp_bundle(
         s.pop("_pbub_liq", None)
         s.pop("_mu_liq", None)
         s.pop("_mu_vap", None)
-    # 塔对 balance.compute 无需 stages 即可处理无塔剖面场景(check_db 同样只在有 stages 时注入)
-    bal_res = balance_rules.compute(streams, blocks, valid_conns)
+    stages_by_block = {col["block"]: col["stages"] for col in columns if col.get("stages")}
+    bal_res = balance_rules.compute(streams, blocks, valid_conns, stages=stages_by_block)
     for b in blocks:
         b["balance"] = bal_res.get(b["name"])
 
-    _gap(gaps, {"code": "column_profiles_not_parsed", "field": "columns"})
     warnings.append(
-        "离线 .bkp 已解析流股与设备结果/连接/判据状态码;塔板剖面未展开,可在 Aspen 在线补读。"
+        "离线 .bkp 已解析流股标量/组成/焓、设备结果与压降、塔板温压与负荷剖面、连接与判据状态码;"
+        "塔板组成剖面与换热器 L1 物性缓存未展开,可在 Aspen 在线补读。"
     )
     if len(gaps) >= MAX_GAP_ENTRIES:
         warnings.append(f"缺失项记录超过 {MAX_GAP_ENTRIES} 条,已截断")
@@ -1336,7 +1529,7 @@ def _read_vector_bkp_bundle(
             "streams": streams,
             "blocks": blocks,
             "utilities": {},
-            "columns": [],
+            "columns": columns,
             "connections": valid_conns,
             "components": all_components,
             "component_meta": meta_list,
