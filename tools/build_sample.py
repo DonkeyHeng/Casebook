@@ -13,8 +13,8 @@
 脱敏(见 AGENTS.md §4)
 ----------------------
 * `run_user` → `user`
-* `model_path` / `model_name` → 只留文件名,不带目录
-* `model_hash` → 清空:示例是可移植快照,带上本机内容哈希会被认成"另一个模型"
+* `model_path` / `model_name` / `source_json.origin` → 只留文件名,不带目录
+* `model_hash` / `source_json.sha256` → 清空:示例是可移植快照,带上本机内容哈希会被认成"另一个模型"
 其余是真实读数,不改(含组分字典 `components` 里的 CAS)。
 
 只读:不调用 Run / Reinit / Save。
@@ -23,6 +23,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sqlite3
 import sys
@@ -75,7 +76,10 @@ def build_from_db(src_path: str, src_case: int, out: Path, new_id: int) -> dict:
     """
     out.unlink(missing_ok=True)
     dst = db.open_db(str(out))
-    src = sqlite3.connect(src_path)
+    # 源库只读打开:调用方桌面服务可能正开着同一个库,绝不能因取数去写原库
+    src = sqlite3.connect(
+        f"file:{Path(src_path).resolve().as_posix()}?mode=ro", uri=True, timeout=30
+    )
     src.row_factory = sqlite3.Row
     try:
         case = src.execute("SELECT * FROM cases WHERE id=?", (src_case,)).fetchone()
@@ -90,6 +94,18 @@ def build_from_db(src_path: str, src_case: int, out: Path, new_id: int) -> dict:
         row["model_name"] = model or row.get("model_name")
         if row.get("run_user"):
             row["run_user"] = "user"
+        # source_json.origin 同样保存了模型完整路径,必须一并收敛到文件名并去掉哈希
+        if row.get("source_json"):
+            try:
+                meta = json.loads(row["source_json"])
+            except (TypeError, ValueError):
+                meta = None
+            if isinstance(meta, dict):
+                meta["origin"] = model
+                meta["sha256"] = None
+                row["source_json"] = json.dumps(meta, ensure_ascii=False)
+            else:
+                row["source_json"] = None
         # 示例库是**可移植快照**:别带走本机模型内容的哈希。否则同一份示例在别人机器上
         # 会按哈希认成"另一个模型",手填 CAS / 选型台账全都对不上(退回文件名身份才是原意)。
         if "model_hash" in row:

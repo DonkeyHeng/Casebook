@@ -200,3 +200,74 @@ def test_selftest_db_only_requires_db_path():
     except SystemExit as exc:
         code = exc.code
     check("缺少 --db 时 parser.error 退出码应为 2", code == 2)
+
+
+def test_build_sample_from_db_sanitizes_metadata() -> None:
+    """--from-db 复制样本库时清除路径/用户名/哈希(含 source_json.origin),源库只读不改。"""
+    import json
+
+    from app.provenance import SourceInfo, SourceKind
+    from app.services.cases import CaseService
+    from app.services.sources import SnapshotBundle
+    from tests._harness import scratch_dir
+    from tools import build_sample
+
+    tmp = scratch_dir("sample-sanitize")
+    personal_dir = tmp / "personal_folder_marker"
+    personal_dir.mkdir(parents=True, exist_ok=True)
+    model_file = personal_dir / "demo-model.bkp"
+    model_file.write_text("synthetic model for hashing", encoding="ascii")
+
+    snap = {
+        "model": {"path": str(model_file), "name": model_file.name, "read_at": "2026-12-26"},
+        "convergence": {"severity": "warning", "converged": True, "reasons": [], "codes": {}},
+        "streams": [{"name": "S1", "temperature_c": 30.0}],
+        "blocks": [],
+        "connections": [],
+        "component_meta": [],
+        "columns": [],
+        "stats": {"stream_count": 1, "block_count": 0},
+    }
+    src_db = tmp / "src.db"
+    src_info = SourceInfo(kind=SourceKind.ASPEN_BKP, origin=str(model_file), sha256="ab" * 32)
+    saved = CaseService(src_db).save_bundle(SnapshotBundle(snap, src_info))
+    src_case_id = saved["case_id"] if isinstance(saved, dict) else saved.case_id
+
+    import sqlite3
+
+    rw = sqlite3.connect(str(src_db))
+    try:
+        rw.execute("UPDATE cases SET run_user=? WHERE id=?", ("test_person_name", src_case_id))
+        rw.commit()
+    finally:
+        rw.close()
+
+    out_db = tmp / "out.db"
+    build_sample.build_from_db(str(src_db), src_case_id, out_db, 23)
+
+    ro = sqlite3.connect(f"file:{out_db.as_posix()}?mode=ro", uri=True)
+    try:
+        row = ro.execute(
+            "SELECT id, model_path, model_name, run_user, model_hash, source_json FROM cases"
+        ).fetchone()
+    finally:
+        ro.close()
+    check_eq("样本脱敏: id 固定为指定编号", row[0], 23)
+    check_eq("样本脱敏: model_path 只留文件名", row[1], model_file.name)
+    check_eq("样本脱敏: model_name 同步文件名", row[2], model_file.name)
+    check_eq("样本脱敏: run_user 替换为 user", row[3], "user")
+    check_eq("样本脱敏: model_hash 清空", row[4], None)
+    meta = json.loads(row[5])
+    check_eq("样本脱敏: source_json.origin 只留文件名", meta["origin"], model_file.name)
+    check_eq("样本脱敏: source_json.sha256 清空", meta["sha256"], None)
+    check("样本脱敏: 库内不含源目录名", "personal_folder_marker" not in row[5])
+
+    src_row = sqlite3.connect(f"file:{src_db.as_posix()}?mode=ro", uri=True)
+    try:
+        orig_mp, orig_user = src_row.execute(
+            "SELECT model_path, run_user FROM cases WHERE id=?", (src_case_id,)
+        ).fetchone()
+    finally:
+        src_row.close()
+    check_eq("样本脱敏: 源库 model_path 未被改写", orig_mp, str(model_file))
+    check_eq("样本脱敏: 源库 run_user 未被改写", orig_user, "test_person_name")

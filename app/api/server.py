@@ -603,6 +603,7 @@ def _install_sample(db_path: str, alert: bool = True) -> tuple[bool, str]:
         for side in _sqlite_side_files(staging):
             side.unlink(missing_ok=True)
         backup_note = ""
+        sc, bc, sev_label = 0, 0, ""
         try:
             # ① 样例库先抄进临时文件:backup API 给的是提交点一致的副本
             _sqlite_copy(src, staging)
@@ -614,6 +615,21 @@ def _install_sample(db_path: str, alert: bool = True) -> tuple[bool, str]:
                 if alert:
                     _alert(msg)
                 return False, msg
+            ro_conn = sqlite3.connect("file:" + staging.as_posix() + "?mode=ro", uri=True)
+            try:
+                row = ro_conn.execute(
+                    "SELECT stream_count, block_count, severity FROM cases LIMIT 1"
+                ).fetchone()
+            finally:
+                ro_conn.close()
+            if row:
+                sc, bc, sev = row
+                sev_label = {
+                    "ok": "判定正常",
+                    "warning": "含告警",
+                    "error": "含报错",
+                    "empty": "空结果",
+                }.get(sev, str(sev or ""))
             # ③ 原库:同样用 backup API 做一致性备份,不覆盖上一次的
             if dst.is_file():
                 backup = dst.with_name(f"{dst.name}.{stamp}.bak")
@@ -633,7 +649,7 @@ def _install_sample(db_path: str, alert: bool = True) -> tuple[bool, str]:
             if alert:
                 _alert(msg)
             return False, msg
-    msg = f"已装入示例工况:121 流股 / 77 模块,含两个塔的报错{backup_note}"
+    msg = f"已装入示例工况:{sc} 流股 / {bc} 模块({sev_label}){backup_note}"
     _say(msg)
     return True, msg
 

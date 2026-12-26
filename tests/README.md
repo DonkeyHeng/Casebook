@@ -12,7 +12,7 @@ python -m tools.selftest --db samples/case-23-error.db  # 在原库临时副本�
 python -m tools.selftest --db samples/case-23-error.db --db-only  # 只核对用例发现完整性 + 临时副本库一致性(CI 用,不重复跑 pytest)
 ```
 
-2026-12-26 实测（Python 3.15、ruff/pytest/mcp 在 `.venv/pkgs`）：`pytest tests/ -q` **209 passed**；`tools.selftest --db samples/case-23-error.db` 输出 **209 passed / harness 断言新增 2243 条 / 库内一致性通过**（有 pytest 时经 pytest 跑同一批全量用例，harness 断言数指测试函数内部经 `tests/_harness.py` 累计的断言次数）；`--db-only` 模式只跑覆盖完整性核对与临时副本库一致性检查，供 CI 避免重复跑两遍全量 pytest；`node tools/check_render.mjs` **317 条断言通过**（自动发现 `app.js` 可达 22 个模块 + 全量静态 import 检查 + 子进程原生 `import()` 冒烟）。本仓库 CI 用 Python 3.13 与 Node 20（配置口径见 `pyproject.toml`；本地 Node 22 已实测，未在本地单独跑 Node 20 运行时）。
+2026-12-26 实测（Python 3.15、ruff/pytest/mcp 在 `.venv/pkgs`）：`pytest tests/ -q` **210 passed**；`tools.selftest --db samples/case-23-error.db` 输出 **210 passed / harness 断言新增 2254 条 / 库内一致性通过**（有 pytest 时经 pytest 跑同一批全量用例，harness 断言数指测试函数内部经 `tests/_harness.py` 累计的断言次数）；`--db-only` 模式只跑覆盖完整性核对与临时副本库一致性检查，供 CI 避免重复跑两遍全量 pytest；`node tools/check_render.mjs` **317 条断言通过**（自动发现 `app.js` 可达 22 个模块 + 全量静态 import 检查 + 子进程原生 `import()` 冒烟）。本仓库 CI 用 Python 3.13 与 Node 20（配置口径见 `pyproject.toml`；本地 Node 22 已实测，未在本地单独跑 Node 20 运行时）。
 
 ## 文件
 
@@ -33,7 +33,7 @@ python -m tools.selftest --db samples/case-23-error.db --db-only  # 只核对用
 | `test_calc_manuals_consistency.py` | 计算说明书与 `app/design` 常量、多册公共阈值的一致性；复用 `tools/check_manual_refs.py` 检查全部交叉引用死链（管路 / 泵 / 换热三册）；`manual_facts` 事实抽取覆盖 `reader.py` 与 `reader_*.py` |
 | `test_api.py` | HTTP 路由、请求校验、只读 GET 实跑 |
 | `test_store.py` | SQLite 表结构、模型身份、旧库迁移与库一致性（在传入库 / 样本库的临时副本上跑 `open_db` 迁移，不写原库） |
-| `test_tools.py` | 设备家族、塔剖面诊断、探针离线冒烟、示例库安装 |
+| `test_tools.py` | 设备家族、塔剖面诊断、探针离线冒烟、示例库安装、`build_sample --from-db` 复制脱敏（`model_path`/`run_user`/`source_json.origin`/哈希清理且源库只读不改） |
 | `test_paths.py` | `app.paths` 的只读资源 / 可写数据目录解析 |
 | `test_update_check.py` | 检查更新:重定向解析、版本比对、失败降级(网络全挡在外部) |
 | `test_services.py` | 服务层与来源契约：`SourceInfo` JSON 往返、`SourceRegistry` 多适配器冲突/未支持码、`normalize_snapshot` 不补 0 与 `utilities` 对象容器校验（拒绝数组，与 COM `read_utilities` 一致）、写库中途失败整批回滚、`CaseService` 来源读取与历史库回填、实时读取 `LiveReadService` 假网关测试（含 dict `utilities` 入库） |

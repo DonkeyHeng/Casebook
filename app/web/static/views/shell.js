@@ -231,7 +231,7 @@ export function renderHome() {
         ${state.emptyIsError ? "" : `
         <div class="empty-actions">
           <button id="loadSampleBtn" class="btn primary" type="button">载入示例工况(无需 Aspen)</button>
-          <span class="muted">121 流股 / 77 模块异常工况样本;当前库先备份为 <code>cases.db.bak</code></span>
+          <span class="muted">内置示例工况样本;当前库先备份为 <code>cases.db.bak</code></span>
         </div>`}
       </section>`;
     const sampleBtn = document.getElementById("loadSampleBtn");
