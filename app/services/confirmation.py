@@ -45,6 +45,12 @@ class ApprovalGrant:
     nonce: str
     signature: str
 
+    def __reduce__(self):
+        raise TypeError("ApprovalGrant 只在进程内使用，禁止 pickle / 序列化")
+
+    def __reduce_ex__(self, protocol):
+        raise TypeError("ApprovalGrant 只在进程内使用，禁止 pickle / 序列化")
+
 
 class ActionAuthorizer:
     """线程安全的副作用授权器(预授权动作集 + 人类审批 capability)。"""

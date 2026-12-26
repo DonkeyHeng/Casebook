@@ -1,6 +1,10 @@
 # 离线工况导入详细设计（已运行 .bkp 与分层 CSV/Excel 模板）
 
-> **面向开发者**：本文是下一阶段「离线工况导入」的**详细设计契约与实测依据**。本次地基阶段（2026-12-25）**只落地契约层与存储来源字段**（`app/provenance.py`、`SourceRegistry` / `CaseSourceAdapter`、`CaseService.save_bundle`、`cases.source_kind` / `source_json` 迁移与 `CaseService` 测试），**尚未编写 `.bkp` 或 CSV/Excel 解析器的生产代码**。文档导航见 [`docs/README.md`](README.md)「二、架构设计与开发归档」。
+> **面向开发者**：本文是「离线工况导入」的**详细设计契约与实测依据**。文档导航见 [`docs/README.md`](README.md)「二、架构设计与开发归档」。
+>
+> **落地状态（2026-12-26）**：离线导入已实现并通过离线回归（`tests/test_offline_import.py`，14 个用例）——服务层 `app/services/{template_source,bkp_source,offline_import,registry}.py`、HTTP 路由 `app/api/routes/imports.py`（`POST /api/import/preview`、`POST /api/import/commit`）、首页「导入离线工况」弹窗 `app/web/static/views/import.js`。与本文的两处差异：
+> 1. `default_source_registry()` 落在 `app/services/registry.py`（若放 `sources.py` 会与 `bkp_source` 形成 import 环，被 `tests/test_architecture.py` 拦下）；
+> 2. `.bkp` 的 `<N>` 单位标签字典仍是**合成夹具约定**（`bkp_source._BKP_UNIT_BY_TAG`，`SourceInfo.extra["unit_dict_status"] = "synthetic_unverified"`），§5.2 的真机对拍尚未执行；未知标签一律留 `None` 并记 `unit_tag_unknown`。
 
 ## 1. 用户目标与不可妥协的纪律
 
@@ -37,7 +41,7 @@
   - `register(adapter, *, replace=False)`：同 `SourceKind` 重复注册且未 `replace=True` 抛 `ValueError`；
   - `adapter(kind)`：未注册抛 `ServiceError(SOURCE_UNSUPPORTED, status=501)`；
   - `resolve(path)`：遍历所有已注册适配器的 `supports(path)`——0 个匹配返回 415 `SOURCE_UNSUPPORTED`、多个同时匹配返回 409 `conflict`（防路由歧义）、`supports` 内部抛异常包装为 422 `SOURCE_INVALID`。已实测多适配器冲突与未支持文件分支。
-- 默认注册表工厂（下一阶段在 `app/services/sources.py` 增补 `default_source_registry()`，不在 import 时强拉重型依赖）：
+- 默认注册表工厂（实际落点为 `app/services/registry.py` 的 `default_source_registry()`；不在 import 时强拉重型依赖）：
   ```python
   def default_source_registry() -> SourceRegistry:
       reg = SourceRegistry()
@@ -342,7 +346,7 @@ file path ──► SourceRegistry.resolve(path)  (选适配器)
 1. **先跑受控对拍实验（§5.2）**：在 `tools/` 写一个不入库原始读数的本机对拍脚本（只输出匿名统计与差异计数到控制台），标定 `<N>` 标签语义与 `.bkp` 单位映射字典、组分编号字典与 `DSET RUNSTATUS` 字段映射；把结论以**规则与合成片段**形式固化进本文 §5 附录（附实测对拍日期与误差统计，不写位号与原值）。同时用一条本机 COM 对拍确认 `pressure_bar` 列口径与 `reader_convergence.mark_empty` 覆盖分支。
 2. 实现 `app/services/template_source.py`（`CsvTemplateSourceAdapter` + `XlsxTemplateSourceAdapter` 共用 `validate_and_build_bundle(tables, meta, source_kind)`），先写测试再接线。导入 `SourceInfo.kind` 精确区分 `csv_template`（含 CSV 的 zip）与 `xlsx_template`。
 3. 实现 `app/services/bkp_source.py`（流式状态机 + 硬闸 + 组分字典映射 + 单位字典换算 + `judge`/`mark_empty`），`SourceInfo.kind = SourceKind.ASPEN_BKP`，`parser_version` 取 `app/version.py` 的 `__version__`（不改版本号本身）。
-4. 在 `app/services/sources.py` 增 `default_source_registry()`；实现 `app/services/offline_import.py` 的 `OfflineImportService`（preview/commit/TOCTOU 哈希核对/`SourceRegistry` 注入）。
+4. 增 `default_source_registry()`（最终放在 `app/services/registry.py`，原因见文首落地状态）；实现 `app/services/offline_import.py` 的 `OfflineImportService`（preview/commit/TOCTOU 哈希核对/`SourceRegistry` 注入）。
 5. 下一阶段再接 HTTP 两条路由（路由表 + 原字节 body 临时文件落盘清理 + 前端导入预览弹窗与来源徽标）与 MCP 的 `preview_offline_import` / `commit_offline_import` 工具。
 6. 全部离线测试通过后跑五道闸门 + `tools.check_public_safe --all` + 本机真实 `.bkp` 批量导入对拍（25 个文件只汇报聚合：多少个硬闸拒绝、多少个成功解析、字段对拍一致率；聚合统计可写进 PR/文档，但不写文件名与工艺数字）。
 

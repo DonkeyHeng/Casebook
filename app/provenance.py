@@ -9,8 +9,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
+
+
+def utc_now_iso() -> str:
+    """当前 UTC 时间的 ISO 字符串(秒精度),导入时间戳统一用它。"""
+    return datetime.now(UTC).isoformat(timespec="seconds")
 
 
 class SourceKind(StrEnum):
@@ -38,23 +44,29 @@ class SourceInfo:
     * `kind`: 来源类别,入库到 `cases.source_kind`;
     * `origin`: 来源说明(如文件名或 Aspen 会话描述),不保证跨机器可用;
     * `sha256`: 来源文件字节哈希,仅用于溯源与去重参考,**不参与**同模型判定;
+    * `imported_at`: 导入/构造时间(ISO 字符串,空值时自动填当前 UTC 时间);
     * `parser_version`: 离线解析器版本,便于以后识别解析口径变化;
-    * `warnings` / `gaps`: 导入期非致命告警与缺失字段说明(缺失绝不补 0)。
+    * `warnings` / `gaps`: 导入期非致命告警与缺失字段说明(缺失绝不补 0);
+    * `extra`: 附加的 JSON 安全元数据(如 `notes`、`topology_hash`)。
     """
 
     kind: SourceKind | str = SourceKind.ASPEN_COM
     origin: str = ""
     sha256: str | None = None
+    imported_at: str = ""
     parser_version: str | None = None
     warnings: tuple[str, ...] = field(default_factory=tuple)
     gaps: tuple[dict[str, Any], ...] = field(default_factory=tuple)
+    extra: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         kind = coerce_source_kind(self.kind)
         object.__setattr__(self, "kind", kind)
         object.__setattr__(self, "origin", str(self.origin or ""))
+        object.__setattr__(self, "imported_at", str(self.imported_at or "") or utc_now_iso())
         object.__setattr__(self, "warnings", tuple(str(w) for w in self.warnings or ()))
         object.__setattr__(self, "gaps", tuple(dict(g) for g in self.gaps or ()))
+        object.__setattr__(self, "extra", dict(self.extra or {}))
 
     @classmethod
     def com(cls, origin: str = "") -> SourceInfo:
@@ -70,9 +82,11 @@ class SourceInfo:
             kind=coerce_source_kind(data.get("kind")),
             origin=str(data.get("origin") or ""),
             sha256=data.get("sha256"),
+            imported_at=str(data.get("imported_at") or ""),
             parser_version=data.get("parser_version"),
             warnings=tuple(data.get("warnings") or ()),
             gaps=tuple(data.get("gaps") or ()),
+            extra=dict(data.get("extra") or {}),
         )
 
     def as_dict(self) -> dict[str, Any]:
@@ -81,7 +95,9 @@ class SourceInfo:
             "kind": self.kind.value,
             "origin": self.origin,
             "sha256": self.sha256,
+            "imported_at": self.imported_at,
             "parser_version": self.parser_version,
             "warnings": list(self.warnings),
             "gaps": [dict(g) for g in self.gaps],
+            "extra": dict(self.extra),
         }

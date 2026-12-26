@@ -39,6 +39,7 @@ class SnapshotReadOptions:
 
     include_composition: bool = False
     include_profiles: bool = True
+    extra: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

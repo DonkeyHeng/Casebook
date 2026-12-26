@@ -13,7 +13,7 @@ import { quitShell } from "../download.js";
 import { renderFlow } from "./flow.js";
 import { closeDataDrawers } from "./pump.js";
 import { fillCompareSelects, renderTable, resetTableScroll, setTab } from "./table.js";
-import { api, apiDelete, apiPost, esc, writeInit } from "../lib/core.js";
+import { api, apiDelete, apiPost, esc, sourceLabel, writeInit } from "../lib/core.js";
 import { renderPipes } from "./pipe.js";
 import { state } from "../lib/store.js";
 import { SEVERITY, badge, clearNotice, renderBanner, showNotice, withBusy } from "../lib/ui.js";
@@ -188,9 +188,13 @@ export function setCaseInfo() {
   const s = SEVERITY[c.severity] || SEVERITY.warning;
   const conn = c.connection_count;
   // 侧栏宽 220px:状态一行,数字分行,避免「连接」折行。
+  const src = c.source_kind && c.source_kind !== "aspen_com"
+    ? `<div class="side-src" title="工况来源">${esc(sourceLabel(c.source_kind))}</div>`
+    : "";
   el.innerHTML = `<span class="badge ${s.cls}">${s.text}</span>`
     + `<div>${c.stream_count} 流股 · ${c.block_count} 设备</div>`
-    + (conn ? `<div>${conn} 连接</div>` : "");
+    + (conn ? `<div>${conn} 连接</div>` : "")
+    + src;
 }
 
 export function balanceCounts() {
@@ -199,6 +203,17 @@ export function balanceCounts() {
     if (b.balance_state && counts[b.balance_state] !== undefined) counts[b.balance_state] += 1;
   });
   return counts;
+}
+
+/* 离线导入来源的告警与缺失项摘要;COM 读取没有这两类信息时返回空串 */
+function importSummary(c) {
+  const src = c.source && typeof c.source === "object" ? c.source : {};
+  const warnings = Array.isArray(src.warnings) ? src.warnings.length : 0;
+  const gaps = Array.isArray(src.gaps) ? src.gaps.length : 0;
+  if (!warnings && !gaps) return "";
+  const tip = (Array.isArray(src.warnings) ? src.warnings.slice(0, 5) : []).join("\n");
+  return `<div class="kv"><span>导入提示</span><span title="${esc(tip)}">${
+    warnings ? `${warnings} 条告警` : "无告警"} · ${gaps ? `${gaps} 项缺失` : "无缺失"}</span></div>`;
 }
 
 /* 首页仪表盘:工况信息 + 规模 + 判定 + 焓平衡 + 异常模块 */
@@ -239,9 +254,11 @@ export function renderHome() {
     <section class="card">
       <h3>当前工况</h3>
       ${kv("模型", `<span title="${esc(c.model_path || "")}">${esc(c.model_name || "-")}</span>`)}
+      ${kv("来源", `<span class="badge idle">${esc(sourceLabel(c.source_kind))}</span>`)}
       ${kv("读取时间", esc(c.read_at || "-"))}
       ${kv("运行 ID", esc(c.run_id || "-"))}
       ${kv("读取耗时", c.elapsed_sec ? `${c.elapsed_sec} s` : "-")}
+      ${importSummary(c)}
     </section>
 
     <section class="card">

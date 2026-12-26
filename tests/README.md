@@ -12,7 +12,7 @@ python -m tools.selftest --db samples/case-23-error.db  # 在原库临时副本�
 python -m tools.selftest --db samples/case-23-error.db --db-only  # 只核对用例发现完整性 + 临时副本库一致性(CI 用,不重复跑 pytest)
 ```
 
-2026-12-25 实测（Python 3.15、ruff/pytest 在 `.venv/pkgs`）：`pytest tests/ -q` **183 passed**；`tools.selftest --db samples/case-23-error.db` 输出 **183 passed / harness 断言新增 2063 条 / 库内一致性通过**（有 pytest 时经 pytest 跑同一批全量用例，harness 断言数指测试函数内部经 `tests/_harness.py` 累计的断言次数）；`--db-only` 模式只跑覆盖完整性核对与临时副本库一致性检查，供 CI 避免重复跑两遍全量 pytest；`node tools/check_render.mjs` **317 条断言通过**（自动发现 `app.js` 可达 21 个模块 + 全量静态 import 检查 + 子进程原生 `import()` 冒烟）。本仓库 CI 用 Python 3.13 与 Node 20（配置口径见 `pyproject.toml`；本地 Node 22 已实测，未在本地单独跑 Node 20 运行时）。
+2026-12-26 实测（Python 3.15、ruff/pytest 在 `.venv/pkgs`）：`pytest tests/ -q` **197 passed**；`tools.selftest --db samples/case-23-error.db` 输出 **197 passed / harness 断言新增 2218 条 / 库内一致性通过**（有 pytest 时经 pytest 跑同一批全量用例，harness 断言数指测试函数内部经 `tests/_harness.py` 累计的断言次数）；`--db-only` 模式只跑覆盖完整性核对与临时副本库一致性检查，供 CI 避免重复跑两遍全量 pytest；`node tools/check_render.mjs` **317 条断言通过**（自动发现 `app.js` 可达 22 个模块 + 全量静态 import 检查 + 子进程原生 `import()` 冒烟）。本仓库 CI 用 Python 3.13 与 Node 20（配置口径见 `pyproject.toml`；本地 Node 22 已实测，未在本地单独跑 Node 20 运行时）。
 
 ## 文件
 
@@ -37,6 +37,7 @@ python -m tools.selftest --db samples/case-23-error.db --db-only  # 只核对用
 | `test_paths.py` | `app.paths` 的只读资源 / 可写数据目录解析 |
 | `test_update_check.py` | 检查更新:重定向解析、版本比对、失败降级(网络全挡在外部) |
 | `test_services.py` | 服务层与来源契约：`SourceInfo` JSON 往返、`SourceRegistry` 多适配器冲突/未支持码、`normalize_snapshot` 不补 0、写库中途失败整批回滚、`CaseService` 来源读取与历史库回填、实时读取 `LiveReadService` 假网关测试 |
+| `test_offline_import.py` | 离线工况导入（全合成样本）：`.bkp` 硬闸 / 合成片段解析与单位换算 / 收敛判定；分层 CSV / ZIP / Excel 模板的编码、列别名与冲突、不补 0、范围校验、组成相态映射；预览-确认 `preview_id` 与 TOCTOU、单事务回滚、来源持久化；`/api/import/preview` 与 `/api/import/commit` HTTP 入口（原始字节上传、临时文件清理、错误包络与体量上限） |
 | `test_architecture.py` | AST 单向依赖守护：`services` 不依赖 `api`/`http.server`、`aspen` 不依赖 `store`/`design`/`api`、中性层（`values`/`component_names`/`provenance`）零内部依赖、`store.db` 与 `services` 子模块无环；预留 `app/mcp` 禁止反向依赖 `app/api` 检查 |
 | `test_suite.py` | `_suite.py` 自动发现集合与 pytest 收集结果一致（排除自证用例 `test_suite.py` 防无限递归），防漏收集、防误 import `app.web` |
 

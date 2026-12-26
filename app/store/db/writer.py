@@ -139,10 +139,10 @@ INSERT INTO cases (model_path, model_name, model_hash, read_at, run_id,
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 """,
         (
-            model.get("path"),
+            model.get("path") or "",
             model.get("name"),
             model_hash,
-            model.get("read_at"),
+            model.get("read_at") or "",
             run.get("RUNID"),
             run.get("ITDATE"),
             run.get("USER"),

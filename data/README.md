@@ -67,10 +67,11 @@
   `pumps.py` / `lines.py` / `heat.py`（各领域读写）；公共接口全部由包门面 `app/store/db/__init__.py`
   统一导出，外部 `from app.store import db; db.xxx(...)` 用法不变。旧库打开时会自动补齐新表与新列，无需手工迁移。
 - `source_kind`：`TEXT NOT NULL DEFAULT 'aspen_com'`，取值与 `app/provenance.py` 的 `SourceKind` 一致——
-  `aspen_com`（Aspen COM 实时读取）/ `aspen_bkp`（离线 `.bkp` 导入，预留）/ `csv_template` / `xlsx_template`（分层模板导入，预留）。
+  `aspen_com`（Aspen COM 实时读取）/ `aspen_bkp`（离线 `.bkp` 导入）/ `csv_template` / `xlsx_template`（分层 CSV/ZIP 与 Excel 模板导入）。
   老库补列后默认 `'aspen_com'`。
-- `source_json`：`SourceInfo` 序列化后的 JSON（对应字段 `origin`（来源路径或描述）、`sha256`（内容哈希，可空）、
-  `parser_version`、`warnings` 与 `gaps`（告警与物理缺项清单））；老库或旧记录无 `source_json` 时，
+- `source_json`：`SourceInfo` 序列化后的 JSON（对应字段 `origin`（来源路径或描述）、`sha256`（来源文件内容哈希，可空）、
+  `imported_at`（导入时间，UTC ISO 字符串）、`parser_version`、`warnings` 与 `gaps`（告警与物理缺项清单）、
+  `extra`（JSON 安全附加信息，如模板 `notes` 与拓扑指纹 `topology_hash`））；老库或旧记录无 `source_json` 时，
   `CaseService` 来源查询按 `source_kind` 回填兼容（见 `app/services/cases.py`）。
 
 ### 回算历史工况

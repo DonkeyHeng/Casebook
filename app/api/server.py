@@ -50,6 +50,7 @@ from app.api.routes import (
     CaseRoutes,
     ExportRoutes,
     HeatRoutes,
+    ImportRoutes,
     LineRoutes,
     MetaRoutes,
     PipeRoutes,
@@ -154,6 +155,7 @@ class Handler(
     LineRoutes,
     ExportRoutes,
     HeatRoutes,
+    ImportRoutes,
     MetaRoutes,
     BaseHTTPRequestHandler,
 ):
@@ -167,6 +169,8 @@ class Handler(
     # 没有上限时,一个写错的 Content-Length 就能让进程先把内存吃光再报错。
     JSON_BODY_LIMIT = 256 * 1024
     STANDARDS_BODY_LIMIT = 16 * 1024 * 1024
+    # 离线工况导入(上传 .bkp 等)单请求上限:64 MB
+    IMPORT_BODY_LIMIT = 64 * 1024 * 1024
 
     db_path = DEFAULT_DB
 

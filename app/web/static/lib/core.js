@@ -74,3 +74,15 @@ export function fmtDelta(value, digits = 2) {
   const sign = value > 0 ? "+" : "";
   return sign + fmt(value, digits);
 }
+
+/* 工况来源徽标文案:页面与导入预览共用一份,不在各处各写一套。 */
+export const SOURCE_LABELS = {
+  aspen_com: "Aspen 实时读取",
+  aspen_bkp: "Aspen .bkp 导入",
+  csv_template: "CSV 模板导入",
+  xlsx_template: "Excel 模板导入",
+};
+
+export function sourceLabel(kind) {
+  return SOURCE_LABELS[kind] || SOURCE_LABELS.aspen_com;
+}

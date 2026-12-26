@@ -7,7 +7,7 @@
 
 ## 接口一览
 
-截至 2026-12-25 按代码清点，`app/api/routes/__init__.py` 中 `ROUTES`（45 条）与 `CASE_ROUTES`（26 条）共 **71 条**接口，
+截至 2026-12-25 按代码清点，`app/api/routes/__init__.py` 中 `ROUTES`（47 条）与 `CASE_ROUTES`（26 条）共 **73 条**接口，
 下表四组完整覆盖、无遗漏（含方法、路径与处理函数；运行期 `test_routes()` 也会核对表中 handler 均真实存在）。
 新增接口只在对应域模块加方法、在 `ROUTES` 或 `CASE_ROUTES` 加一行，不要在 `do_GET` / `do_POST` / `do_DELETE` 里加分支。
 
@@ -91,7 +91,7 @@
 | GET | `/api/cases/{case_id}/heat-edr.xlsx` | 换热器 EDR 输入参数清单 Excel（四页签，含 `EDR物性`） | `heat.py:get_export_heat_edr_xlsx` |
 | GET | `/api/cases/{case_id}/heat.docx` | 换热器选型一览表 Word（15 列） | `heat.py:get_export_heat_docx` |
 
-### 4. 工况明细写入与删除（15 条，`ROUTES` 中的工况写操作）
+### 4. 工况写入、离线导入与删除（17 条，`ROUTES` 中的写操作）
 
 工况级 POST / DELETE 在 `ROUTES` 表中匹配；处理器内部自行校验工况 id 与请求体，副作用授权与错误语义见服务层。
 
@@ -112,6 +112,9 @@
 | POST | `/api/cases/{case_id}/components/cas` | **手填组分 CAS**（body `{component, cas}`，`cas` 为空表示清除）；按模型身份保存，只补空缺、不覆盖 Aspen 读到的 CAS | `meta.py:post_case_component_cas` |
 | POST | `/api/cases/{case_id}/heat/{block}/design` | 保存单台换热器 L1/L2 设计输入 | `heat.py:post_heat_design` |
 | POST | `/api/cases/{case_id}/heat/{block}/selection` | 保存单台换热器人工选型台账 | `heat.py:post_heat_selection` |
+| POST | `/api/import/preview` | **离线工况导入预览**（不写库）：已运行 `.bkp` 或分层 CSV / ZIP / Excel 模板解析 → 返回 `preview_id`、计数、收敛判定、告警与缺失项（见下文专节） | `imports.py:post_import_preview` |
+| POST | `/api/import/commit` | **确认离线导入**：核对文件 sha256 与预览收据一致后单事务入库；预览后文件被改返回 409 `conflict` | `imports.py:post_import_commit` |
+
 ## 流股组成 `/api/cases/{id}/streams/{流股}/composition`
 
 `components` 每项带 `component`(Aspen 原名)/ `x_liq` / `y_vap` / `cas` / `cn`:
@@ -191,6 +194,22 @@ POST /api/pipe-standards
 写入时先在 `data/preview/std/versions/` 下拼出一整套 CSV 试加载,通过后原子改 `data/preview/std/current.txt` 指针
 (失败整单不写、旧指针不动),随后立即替换内存里的表,下一次 `/api/cases/{case_id}/pipes` 就用新数据(不用重启服务)。
 没有 `current.txt` 时读取侧回退旧目录 `data/preview/std/docx/`。
+
+## 离线工况导入 `/api/import/preview`、`/api/import/commit`
+
+解析与入库都在 `app/services/offline_import.py`（`OfflineImportService`）与两个适配器里，路由只做 HTTP I/O 与临时文件清理。
+
+请求体两种形态（不用 Python 3.13 已删除的 `cgi`）：
+
+| 形态 | 请求 | 说明 |
+| --- | --- | --- |
+| JSON 本机路径 | `{"path": "D:/.../x.bkp", "options": {...}}` | 预览返回 `preview_id`；确认再传 `{"path", "preview_id", "inherit_pv": true}` |
+| 原始字节上传 | `Content-Type: application/octet-stream` + `X-Casebook-Filename`（URL 编码，后缀限 `.bkp/.csv/.zip/.xlsx`） | 服务端流式写入系统临时文件、请求结束即删；确认时把同一份文件连同 `X-Casebook-Preview-Id`（可选 `X-Casebook-Inherit-Pv: 0/1`）再传一次 |
+
+- 请求体上限 `IMPORT_BODY_LIMIT = 64 MB`（与标准表 16 MB、普通 JSON 256 KB 分开），超出回 413。
+- 成功响应带 `"ok": true`；失败响应为 `ServiceError.as_dict()`（`{"ok": false, "error": {"code", "message", "details"}}`）：415 `source_unsupported`（文件类型/头嗅探不符）、422 `source_invalid` / `validation_error`（解析与校验失败、空文件、超限）、409 `conflict`（`preview_id` 过期/被改、预览后文件被修改/删除、收据已使用）。
+- 预览不写库；`preview_id` 是进程内 HMAC 预览收据（服务重启失效），确认入库成功后一次性作废。
+- 支持来源：`aspen_bkp`（已运行 `.bkp` 文本备份，`DSET STREAM` / `DSET BLOCK` 缺失直接 422）、`csv_template`（单 `.csv` 或含 `meta.csv` + `streams.csv` 的 `.zip`）、`xlsx_template`（含 `meta` + `streams` 工作表的 `.xlsx`）。
 
 ## 使用注意
 
@@ -286,10 +305,14 @@ CLI 是**扁平 flag 组合**而非子命令（如 `python -m app.cli --cases --
 | `app/api/routes/heat.py` | 换热器选型表、详情、设计输入/台账、配置与标准表、EDR 与换热器 Word 导出 |
 | `app/api/routes/exports.py` | 整本/分类 Excel、AI 包、管道 Word、衡算报告（换热导出在 `heat.py`） |
 | `app/api/routes/meta.py` | 健康检查、版本、读取任务、工况对比、示例库、说明书 Word、关机与检查更新 |
+| `app/api/routes/imports.py` | 离线工况导入：`/api/import/preview` 与 `/api/import/commit`（JSON 路径或原始字节上传） |
 | `app/api/update_check.py` | 手动检查更新的版本比对与网络降级 |
 | `app/api/read_job.py` | 读取后台任务(进度 / 状态机) |
 | `app/api/composition.py` | 组成按需读与缓存 |
 | `app/api/hx_props.py` | 换热器四端流股物性按需读与 `hx_props` 缓存 |
 | `app/services/cases.py` | 服务层工况读写与来源元数据（HTTP 与 CLI 共用） |
+| `app/services/offline_import.py` | 离线导入预览-确认流水线、`preview_id` 收据、TOCTOU 哈希核对与拓扑指纹 |
+| `app/services/bkp_source.py` | 已运行 `.bkp` 离线解析适配器（流式状态机、硬闸、`judge`/`mark_empty`） |
+| `app/services/template_source.py` | 分层 CSV / ZIP / Excel 模板适配器（列白名单与别名换算、组成相态映射） |
 | `app/cli.py` | 命令行入口（`python -m app.cli`） |
 | `app/export/aipack.py` | AI 分析包门面（实现拆在 `aipack_common.py` / `aipack_csv.py` / `aipack_readme.py`） |

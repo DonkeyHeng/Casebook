@@ -16,6 +16,10 @@ app/
     errors.py       ErrorCode 与 ServiceError / ConfirmationRequiredError(各入口统一映射)
     confirmation.py ActionAuthorizer 与进程内一次性 ApprovalGrant(HMAC + nonce 防重放,不可 JSON 化)
     sources.py      CaseSourceAdapter 协议、SourceRegistry、normalize_snapshot(只补容器不补物理值)
+    registry.py     默认来源注册表工厂 default_source_registry()(bkp / CSV-ZIP / Excel 适配器惰性装配)
+    bkp_source.py   已运行 Aspen .bkp 离线解析(流式状态机、结果段硬闸、judge/mark_empty;单位标签字典待真机对拍)
+    template_source.py 分层 CSV / ZIP / Excel 模板解析(列白名单与别名换算、不补 0、组成相态映射)
+    offline_import.py  OfflineImportService:preview(HMAC 预览收据)/ commit(sha256 核对 + 单事务入库)
     cases.py        CaseService:短连接读写、来源元数据读写与旧库回填兼容
     live.py         LiveAspenGateway 协议、ComAspenGateway 与 LiveReadService(实时读取→入库)
   cli.py     命令行入口:--list / --read / --cases / --show ID 四个 flag(不启 HTTP;支持 --json 让 stdout 只输出 JSON)
@@ -106,6 +110,7 @@ app/
       heat.py      换热器:选型表、详情、设计输入/台账、配置与标准表、EDR 与换热器 Word 导出
       exports.py   整本/分类 Excel、AI 包、管道 Word、衡算报告(换热导出在 heat.py)
       meta.py      健康检查、版本、读取任务、工况对比、示例库
+      imports.py   离线工况导入:预览与确认入库(JSON 路径或原始字节上传)
     serialize.py   行转换与标准表状态(server 与 routes 共用)
     errors.py      请求级异常(BadBody / BadQuery)
     update_check.py 「检查更新」的版本比对(HEAD 302 → tag);唯一的出站请求,不下载不安装
@@ -116,7 +121,7 @@ app/
   web/     零构建前端(原生 ES Module):index.html + static/
     app.js       入口:事件绑定与导出 init();未设 __CASEBOOK_NO_AUTO_INIT__ 时自动启动;页面实现在 views/
     download.js  导出的落盘端:浏览器交给下载栏,桌面壳改由主进程写 data/exports/
-    lib/core.js  请求封装与数字格式化(全部页面共用)
+    lib/core.js  请求封装、数字格式化与来源徽标文案(全部页面共用)
     lib/store.js 共享页面状态(state 是唯一数据源,字段归属表见文件头)
     lib/ui.js    界面外壳公用件:主题、提示条、徽章、判定条
     lib/tip.js   悬停气泡(单例,挂 body 按视口定位,避开表格 overflow 裁切)
@@ -125,6 +130,7 @@ app/
     views/heat.js        换热器悬浮窗:L1 只读结果 + L2 几何初选 + 人工决定
     views/standards.js   首页「标准表」卡片与统一导入弹窗(管路 3 张 + 换热 2 张)
     views/props.js       Aspen 物性组配置教程弹窗(首页卡片与 p_v 浮层共用)
+    views/import.js      首页「导入离线工况」弹窗:选文件/路径、预览面板、确认入库
     views/composition.js 塔剖面详情与流股组成 / CAS 编辑
     views/column.js      塔剖面图(曲线)
     views/report.js      衡算报告页
@@ -145,7 +151,9 @@ app/
 
 `services/` 是 HTTP、命令行与未来 MCP 共用的应用服务层:入库一律经 `CaseService` 短连接事务写入,
 实时 Aspen 读取经 `LiveReadService`(只附着、只读),新来源实现 `CaseSourceAdapter` 注册进
-`SourceRegistry`;写库/覆盖配置等副作用由 `ActionAuthorizer` 做启动预授权或进程内一次性人类审批。
+`SourceRegistry`;离线工况导入(`OfflineImportService`)支持已运行 `.bkp` 与分层 CSV / ZIP / Excel 模板,
+预览不写库、确认时重算 sha256 核对后走同一个 `CaseService.save_bundle`;写库/覆盖配置等副作用由
+`ActionAuthorizer` 做启动预授权或进程内一次性人类审批。
 
 `design/` 的纯计算模块不依赖 `aspen/` 与 `store/`:它们只接收「流股数值 + 配置」并算出一张表。
 例外是 `design/pump_line_context.py`:它在函数内按需 import `store.db`,把 `pipe_run` 与泵读数拼成
