@@ -151,8 +151,16 @@ class SourceRegistry:
                     status=422,
                 ) from exc
         if not matched:
+            p = Path(path)
+            if p.suffix.lower() == ".apw":
+                raise ServiceError(
+                    f"不支持直接导入 .apw 工程二进制文件({p.name}):"
+                    "请在 Aspen Plus 中另存为「备份文件(*.bkp)」后重试",
+                    ErrorCode.SOURCE_UNSUPPORTED,
+                    status=415,
+                )
             raise ServiceError(
-                f"没有适配器支持文件:{path}",
+                f"没有适配器支持该格式文件({p.name}),支持 .bkp / .csv / .xlsx 或模板 ZIP",
                 ErrorCode.SOURCE_UNSUPPORTED,
                 status=415,
             )

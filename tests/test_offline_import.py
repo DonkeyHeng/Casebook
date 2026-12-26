@@ -1419,3 +1419,157 @@ def test_bkp_vector_column_stages_pump_dp_and_check_db() -> None:
     pv = svc.preview(str(path))
     svc.commit(str(path), pv.preview_id, inherit_pv=False)
     check_db(str(tmp / "cases.db"))
+
+
+def _bkp_side_energy_fixture() -> str:
+    kw_tag = _tag_for(13, "kW")  # 热流量纲 dim=13 的 kW 变体号
+    kw_p_tag = _tag_for(19, "kW")  # 功率量纲 dim=19 的 kW 变体号
+    lines = [
+        'MM "41.0" FLAVOR "ASPEN"',
+        "? SETUP " + r'"UNITS-SET" SYNTH ? \ UNITSET BASESET = TEST ' + _uset_vector(),
+        "IDSET ID_NCC (COMPONENTS) (FA)",
+        "LSET ID_NCC (%ID_NCC)",
+        "IDSET ID_Q4 (PROPERTIES) (123 *6 124 *6 132 *6 1 *2 <13>)",
+        "LSET L_QH (%ID_Q4)",
+        "IDSET ID_W1 (PROPERTIES) (16 *2 <19>)",
+        "LSET L_W1 (%ID_W1)",
+        "IDSET ID_P5 (PROPERTIES) (",
+        "7001 *2 <22> 7002 *2 <20> 2002 *2 <39> 41142 *2 <40> 41143 *2 <13>)",
+        "IDSET ID_IS (PROPERTIES) (123 *5 124 *5 132 *5 1269 *5)",
+        "LSET L_SM (%ID_IS %ID_P5)",
+        "IDSET ID_WN (PROPERTIES) (22 *2 <19> 1052 *2 <13>)",
+        "LSET L_WN (%ID_WN)",
+        "IDSET ID_QD (PROPERTIES) (944 *2 <13>)",
+        "LSET L_QD (%ID_QD)",
+        "IDSET ID_HT (PROPERTIES) (162 *6 163 *6 167 *6 168 *6)",
+        "LSET L_HT (%ID_HT)",
+        "IDSET R6 (PROPERTIES) (",
+        "7001 *2 <22> 7002 *2 <20> 8103 *2 <10> 204 *2 <12> 8101 *2 <11> 7003 *2)",
+        "LSET R6 (%R6)",
+    ]
+    c_tag = _tag_for(22, "C")
+    bar_tag = _tag_for(20, "bar")
+    kg_hr_tag = _tag_for(10, "kg/hr")
+    # 物料流股 S_H1, S_H2 (热侧) 与 S_C1, S_C2 (冷侧);冷侧焓流从 100 kW -> 300 kW,冷侧 ΔH = +200 kW
+    streams_spec = [
+        ("S_H1", "HX1", "M1", -500.0),
+        ("S_H2", "M2", "HX1", -300.0),
+        ("S_C1", "M3", "HX1", 100.0),
+        ("S_C2", "HX1", "M4", 300.0),
+    ]
+    for nm, src, dst, hf in streams_spec:
+        lines.append(
+            f"DSET STREAM MATERIAL {nm} STR_MAIN @L_SM ( "
+            f"{src} {dst} M B 0 0 -50 -100 {hf:.1f} <{kw_tag}> )"
+        )
+        lines.append(
+            f"DSET STREAM MATERIAL {nm} RES_STR @R6 ( "
+            f"30.0 <{c_tag}> 2.0 <{bar_tag}> 100.0 <{kg_hr_tag}> 1.0 <3> 1.0 <3> 0.0 )"
+        )
+    lines += [
+        "DSET STREAM HEAT Q_HEAT STR_MAIN @L_QH ( HX1 HX2 * 75.0 <" + str(kw_tag) + "> )",
+        "DSET BLOCK HEATX HX1 BLKSTAT @BLKSTAT (0 0)",
+        "DSET BLOCK HEATX HX1 BLKIN @BLKIN (4 S_H1 S_C1 S_H2 S_C2)",
+        "DSET BLOCK HEATX HX1 BLKOUT @BLKOUT (4 S_H2 S_C2 S_H1 S_C1)",
+        'DSET BLOCK HEATX HX1 HTX_STRM @L_HT ( "S_H1" "S_H2" "S_C1" "S_C2" )',
+        f"DSET BLOCK HEATX HX1 HTX_RES @L_QD ( 200.0 <{kw_tag}> )",
+        "DSET BLOCK MCOMPR MC1 BLKSTAT @BLKSTAT (0 0)",
+        f"DSET BLOCK MCOMPR MC1 MCMP_RES @L_WN ( 250.0 <{kw_p_tag}> -220.0 <{kw_tag}> )",
+        "DSET BLOCK PUMP P1 BLKSTAT @BLKSTAT (0 0)",
+        f"DSET BLOCK PUMP P1 RES_W @L_W1 ( 12.0 <{kw_p_tag}> )",
+        "DSET BLOCK HEATER H1 BLKSTAT @BLKSTAT (0 0)",
+        "DSET BLOCK HEATER H1 BLKIN @BLKIN (1 S_H1)",
+        "DSET BLOCK HEATER H1 BLKOUT @BLKOUT (1 S_C1)",
+        "DSET RUN-STATUS OLDSTAT @ST6 ( 0 0 2 2 0 0 )",
+        "IDSET ST6 (PROPERTIES) (125 *1 126 *1 127 *1 128 *1 129 *1 130 *1)",
+        "LSET ST6 (%ST6)",
+        "DSET CONVERGENCE NOTE (0)",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def test_bkp_htx_strm_side_fixes_heatx_balance() -> None:
+    tmp = scratch_dir("bkp-htx-side")
+    path = _write(tmp / "synthetic_htx.bkp", _bkp_side_energy_fixture())
+    bundle = AspenBkpSourceAdapter().read(path)
+    snap = bundle.snapshot
+    side_map = {(c["block"], c["direction"], c["stream"]): c["side"] for c in snap["connections"]}
+
+    check_eq("HTX_STRM: HOTIN 对应 in/hot", side_map.get(("HX1", "in", "S_H1")), "hot")
+    check_eq("HTX_STRM: HOTOUT 对应 out/hot", side_map.get(("HX1", "out", "S_H2")), "hot")
+    check_eq("HTX_STRM: COLDIN 对应 in/cold", side_map.get(("HX1", "in", "S_C1")), "cold")
+    check_eq("HTX_STRM: COLDOUT 对应 out/cold", side_map.get(("HX1", "out", "S_C2")), "cold")
+    check_eq("HTX_STRM: 非换热器连接 side 保持 None", side_map.get(("H1", "in", "S_H1")), None)
+
+    hx = next(b for b in snap["blocks"] if b["name"] == "HX1")
+    bal = hx.get("balance") or {}
+    check_eq("HX1 冷侧 ΔH=200 与 duty=200 吻合不再落 no_data", bal.get("balance_state"), "ok")
+
+    svc = _service(tmp)
+    pv = svc.preview(str(path))
+    svc.commit(str(path), pv.preview_id, inherit_pv=False)
+    from tests.test_store import check_db
+
+    check_db(str(tmp / "cases.db"))
+
+
+def test_bkp_heat_stream_and_mcompr_wnet_qnet() -> None:
+    tmp = scratch_dir("bkp-heat-mc")
+    path = _write(tmp / "synthetic_heat_mc.bkp", _bkp_side_energy_fixture())
+    bundle = AspenBkpSourceAdapter().read(path)
+    snap = bundle.snapshot
+    by_name = {s["name"]: s for s in snap["streams"]}
+    qh = by_name["Q_HEAT"]
+
+    check_eq("能流股 stream_type 保留 HEAT", qh["stream_type"], "HEAT")
+    check_close("能流股 QCALC 换算为热负荷能量流 kW", qh["enthalpy_flow_kw"], 75.0, 1e-9)
+    check_eq("能流股不拿边界温度当流股温度", qh["temperature_c"], None)
+    check(
+        "能流股缺 RES_STR 不误报 stream_summary_missing",
+        all(g.get("stream") != "Q_HEAT" for g in bundle.source.gaps),
+        str(bundle.source.gaps),
+    )
+
+    blocks = {b["name"]: b for b in snap["blocks"]}
+    mc = blocks["MC1"]
+    check_eq("MCompr 类型归一", mc["type"], "MCompr")
+    check_close("MCompr 缺 BRAKE_POWER 时用 MCMP_RES 的 WNET 补功率", mc["power_kw"], 250.0, 1e-9)
+    check_eq("MCompr 用 WNET 时 power_source 不冒充 BRAKE_POWER", mc["power_source"], None)
+    check_close("MCompr 用 QNET 补 duty_kw", mc["duty_kw"], -220.0, 1e-9)
+
+    p1 = blocks["P1"]
+    check_close("普通泵 RES_W BRAKE_POWER 优先读取", p1["power_kw"], 12.0, 1e-9)
+    check_eq("BRAKE_POWER 设置 power_source 供电机效率判断", p1["power_source"], "BRAKE_POWER")
+
+
+def test_offline_import_apw_guidance_and_no_abs_path_in_errors() -> None:
+    tmp = scratch_dir("bkp-apw-msg")
+    parent = tmp / "private_parent_folder"
+    parent.mkdir(parents=True, exist_ok=True)
+    apw = parent / "demo-model.apw"
+    apw.write_bytes(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 64)
+    svc = _service(tmp)
+
+    err_apw = _raises(ServiceError, svc.preview, str(apw))
+    check_eq("APW 预览拒绝码为 source_unsupported", err_apw.code, ErrorCode.SOURCE_UNSUPPORTED)
+    check_eq("APW 预览 HTTP 状态 415", err_apw.status, 415)
+    check(
+        "APW 报错给出另存 .bkp 指引",
+        ".bkp" in str(err_apw) and "Aspen" in str(err_apw),
+        str(err_apw),
+    )
+    check(
+        "APW 报错不泄露父目录路径",
+        str(parent) not in str(err_apw) and parent.name not in str(err_apw),
+        str(err_apw),
+    )
+
+    unknown = parent / "other.xyz"
+    unknown.write_text("not an aspen file", encoding="utf-8")
+    err_unk = _raises(ServiceError, svc.preview, str(unknown))
+    check_eq("未知格式仍报 415 source_unsupported", err_unk.code, ErrorCode.SOURCE_UNSUPPORTED)
+    check(
+        "未知格式报错只带文件名不带父目录",
+        unknown.name in str(err_unk) and str(parent) not in str(err_unk),
+        str(err_unk),
+    )

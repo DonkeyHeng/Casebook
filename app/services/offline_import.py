@@ -242,7 +242,7 @@ class OfflineImportService:
     def _check_path(self, path: str | Path) -> Path:
         p = Path(path)
         if not p.is_file():
-            raise ServiceError(f"文件不存在:{p}", ErrorCode.NOT_FOUND, status=404)
+            raise ServiceError(f"文件不存在:{p.name}", ErrorCode.NOT_FOUND, status=404)
         size = p.stat().st_size
         if size > self.max_file_bytes:
             raise ServiceError(

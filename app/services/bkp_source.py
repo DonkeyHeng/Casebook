@@ -747,7 +747,15 @@ _VEC_STREAM_PROPS: dict[int, tuple[str, str]] = {
 _VEC_BLOCK_RULES: tuple[tuple[str, str, int, int | None, frozenset[str] | None], ...] = (
     ("power_kw", "power", 16, 19, frozenset({"RES_W"})),  # BRAKE_POWER
     ("power_kw", "power", 17, 19, frozenset({"RES_W"})),  # ELEC_POWER
+    (
+        "power_kw",
+        "power",
+        22,
+        19,
+        frozenset({"MCMP_RES"}),
+    ),  # WNET(MCompr 总轴功率=各级 BRAKE_POWER 之和)
     ("duty_kw", "power", 1, 13, frozenset({"RES_Q"})),  # QCALC
+    ("duty_kw", "power", 1052, 13, frozenset({"MCMP_RES", "RES_Q"})),  # QNET
     ("duty_kw", "power", 944, 13, frozenset({"HTX_RES", "DET-RES1"})),  # HX_DUTY
     ("reb_duty_kw", "power", 7, 13, frozenset({"RES_D", "RESD"})),  # REB_DUTY
     ("cond_duty_kw", "power", 8, 13, frozenset({"RES_D", "RESD"})),  # COND_DUTY
@@ -773,6 +781,15 @@ _VEC_STAGE_ARRAY_PROPS: dict[int, tuple[str, str | None]] = {
     63: ("liq_flow", None),  # LIQ_FLOW(COM 读取器按原值 float 保存)
     64: ("vap_flow", None),  # VAP_FLOW(同上)
     62: ("duty_kw", "power"),  # DUTY -> kW
+}
+
+# 换热器 HTX_STRM 中冷热侧进/出口流股字符串键(rcpropnu 官方名:HOTIN/HOTOUT/COLDIN/COLDOUT)
+# -> (connection direction, side);补全 BLKIN/BLKOUT 缺失的 side 使换热器冷侧焓平衡可算
+_VEC_HTX_SIDE_KEYS: dict[int, tuple[str, str]] = {
+    162: ("in", "hot"),
+    163: ("out", "hot"),
+    167: ("in", "cold"),
+    168: ("out", "cold"),
 }
 
 # judge() 实际使用的运行状态属性 ID(rcpropnu.dat 官方名);PER_ERROR 不参与判定故不解析。
@@ -1146,8 +1163,9 @@ def _read_vector_bkp_bundle(
                         s[fld] = _convert_vec(qty, raw_v, lbl_u, fld, gaps, ug_count, ug_units)
             else:
                 _gap(gaps, {"code": "vector_layout_mismatch", "stream": sname, "record": "RES_STR"})
-        else:
+        elif stype == "MATERIAL":
             _gap(gaps, {"code": "stream_summary_missing", "stream": sname})
+        # HEAT / WORK 能流股本身没有 RES_STR 物料摘要,不误报 stream_summary_missing
 
         if "STR_MAIN" in subd:
             # STR_MAIN 展开长度与数值数对齐时提取混合流股焓(HMX/HMX_MASS/HMX_FLOW)与源汇位号
@@ -1168,6 +1186,19 @@ def _read_vector_bkp_bundle(
                                 else None
                             )
                             s[fld] = _convert_vec(qty, raw_v, lbl_u, fld, gaps, ug_count, ug_units)
+                    elif k == 1 and item["dim"] == 13 and stype != "MATERIAL":
+                        # 能流股能量取 QCALC 热负荷换算 kW;TBEGIN/TEND 是边界温度不作流股温
+                        if s["enthalpy_flow_kw"] is None:
+                            lbl_q = unit_label(13, _unit_variant_for(13, tag, unitset))
+                            s["enthalpy_flow_kw"] = _convert_vec(
+                                "power",
+                                _numf(vt),
+                                lbl_q,
+                                "heat_stream_q_kw",
+                                gaps,
+                                ug_count,
+                                ug_units,
+                            )
                     elif k in (123, 124):
                         fld2 = "source" if k == 123 else "destination"
                         sv = _unquote(vt).strip()
@@ -1247,6 +1278,7 @@ def _read_vector_bkp_bundle(
     blocks: list[dict] = []
     connections: list[dict] = []
     conn_seen: set[tuple[str, str, str]] = set()
+    htx_side_map: dict[str, dict[tuple[str, str], str]] = {}
     for bname, recs in block_recs.items():
         raw_type = recs[0][0]
         b: dict[str, Any] = {
@@ -1254,6 +1286,7 @@ def _read_vector_bkp_bundle(
             "type": _VEC_COMMON_BLOCK_TYPES.get(raw_type.upper(), raw_type.title()),
             "status": 0,
             "message": None,
+            "power_source": None,
             "raw": {},
         }
         for col in (
@@ -1302,7 +1335,21 @@ def _read_vector_bkp_bundle(
                             }
                         )
             if ex is not None and len(ex) == len(vals):
-                aligned.append((sub, list(zip(ex, vals, strict=True))))
+                pairs = list(zip(ex, vals, strict=True))
+                aligned.append((sub, pairs))
+                if sub == "HTX_STRM":
+                    for it, (vt, _tg) in pairs:
+                        side_spec = (
+                            _VEC_HTX_SIDE_KEYS.get(it["key"])
+                            if isinstance(it["key"], int)
+                            else None
+                        )
+                        if side_spec is None:
+                            continue
+                        st_name = _unquote(vt).strip()
+                        if st_name and st_name != "*":
+                            d_part, side_part = side_spec
+                            htx_side_map.setdefault(bname, {})[(d_part, st_name)] = side_part
         for fld, qty, prop_id, dim_want, allowed_subs in _VEC_BLOCK_RULES:
             if b[fld] is not None:
                 continue
@@ -1320,6 +1367,12 @@ def _read_vector_bkp_bundle(
                     lbl_u = unit_label(dim, _unit_variant_for(dim, tag, unitset)) if dim else None
                     b[fld] = _convert_vec(qty, raw_v, lbl_u, fld, gaps, ug_count, ug_units)
                     found_v = b[fld] is not None
+                    if found_v and fld == "power_kw":
+                        b["power_source"] = (
+                            "BRAKE_POWER"
+                            if prop_id == 16
+                            else ("ELEC_POWER" if prop_id == 17 else None)
+                        )
                     break
                 if found_v:
                     break
@@ -1395,6 +1448,11 @@ def _read_vector_bkp_bundle(
     valid_conns = [
         c for c in connections if c["block"] in block_names and c["stream"] in stream_names
     ]
+    # HTX_STRM 出现在 BLKIN 之后也能回填(在循环结束后统一按 (direction, stream) 匹配 side)
+    for c in valid_conns:
+        s_map = htx_side_map.get(c["block"])
+        if s_map:
+            c["side"] = s_map.get((c["direction"], c["stream"]))
     if not valid_conns:
         _gap(gaps, {"code": "topology_missing"})
     for s in streams:
