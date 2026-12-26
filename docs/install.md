@@ -270,6 +270,62 @@ Windows 包(exe,示例库已经打进程序里):双击 `Casebook.exe` 打开界�
 | 想核对下载是否完整 | 命令行执行 `certutil -hashfile <你下载的文件名> SHA256`,与 Release 说明里的 SHA-256 对比 |
 | 点「检查更新」提示检查失败 | 该功能需要访问 GitHub;离线或网络受限时属正常,其余功能不受影响。可手动打开 [Releases](https://github.com/DonkeyHeng/Casebook/releases) 查看 |
 
+## 10. 用 AI 助手接入（MCP Server，可选）
+
+Casebook 自带本地 MCP Server（`stdio` 方式，不开网络端口、不需要联网）。支持 MCP 的 AI 宿主（如 Claude Desktop、Cherry Studio 等）可以直接查询已存工况、跑泵/管道/换热纯计算，并在你确认后实时读取 Aspen、导入文件或导出表格。
+
+**权限边界（默认安全）**：
+- 10 个只读 / 纯计算工具直接调用，不弹确认；查历史工况不碰 Aspen。
+- 4 个有副作用的工具（实时读 Aspen、导出文件写盘、离线导入入库、写选型/边界配置）默认通过宿主弹出确认表单请你同意；拒绝或未确认一律不执行。
+- 若你的 AI 宿主不支持弹出确认表单，可在启动参数里加 `--allow-action <动作>` 单独预授权非破坏动作（如 `aspen.read` 仅实时读不入库、`aspen.read` 与 `case.import_live` 或 `export.files` / `case.import`），多个动作重复写 `--allow-action`。**改配置（`config.write`）不会被 `--allow-action` 放行**，必须每次弹表单同意（只有显式加 `--allow-destructive-actions` 才免表单，慎用）。
+
+### 10.1 源码方式（已装 Python）
+
+先额外安装 MCP 依赖（只装一次，不影响原有依赖）：
+
+```bash
+python -m pip install -r requirements-mcp.txt
+```
+
+在 AI 宿主的 MCP 配置（JSON）里填下面任一种写法（把 `D:\path\to\Casebook` 换成你电脑上的实际解压路径）：
+
+```json
+{
+  "mcpServers": {
+    "casebook": {
+      "command": "python",
+      "args": [
+        "-m", "app.mcp.server",
+        "--db", "D:\\path\\to\\Casebook\\data\\cases.db"
+      ],
+      "cwd": "D:\\path\\to\\Casebook"
+    }
+  }
+}
+```
+
+也可以用桌面入口分流（把上面的 `"args"` 换成 `["-m", "app.desktop", "--mcp", "--db", "D:\\path\\to\\Casebook\\data\\cases.db"]` 即可），效果一样，都不会弹出软件窗口。常用可选参数：
+- `--allow-action aspen.read`：预先允许「只读 Aspen 不入库」，免每次弹窗；其余动作仍按上面规则确认。
+- `--model-path "D:\\models\\my.apw"`：指定实时读取默认附着的模型路径（也可以让 AI 在调用工具时传路径）。
+- `--data-dir "D:\\path\\to\\data"`：指定配置与默认导出目录位置（默认在 `--db` 同级或软件 `data` 目录）。
+
+### 10.2 打包好的 exe 方式（免装 Python）
+
+若你手里的程序包含支持 `--mcp` 的 `Casebook.exe`（2026-12-26 起打包脚本已默认编入 MCP 支持；以对应版本说明为准），直接在宿主配置里指向该 exe：
+
+```json
+{
+  "mcpServers": {
+    "casebook": {
+      "command": "C:\\Tools\\Casebook\\Casebook.exe",
+      "args": ["--mcp", "--allow-action", "aspen.read"]
+    }
+  }
+}
+```
+
+把 `command` 换成你本地实际的 `Casebook.exe` 完整路径即可。带 `--mcp` 启动时它只做后台数据服务，**不会打开浏览器窗口，也不会启动桌面窗口**。若与正在运行的桌面版同时操作，建议错开实时读取 Aspen 的时间。
+
 ---
 
 ## 开发者与维护说明

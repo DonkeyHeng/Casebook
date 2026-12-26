@@ -46,6 +46,7 @@ Aspen Plus 的界面适合建模，不适合翻数据：核对流股组成、对
 | 衡算报告 | 自动推演工段界区并经人工确认，执行界区 + 逐设备两层物料衡算（0.5% 容差），一键导出独立排版的《物料衡算报告》与《能量衡算报告》两份 `.docx` |
 | 导出 | 整本 7–8 表 Excel 台账、按设备分类 Excel、十列《管道选型一览表》Word、15 列《换热器选型一览表》Word、三册《计算说明书》Word，以及 AI 分析数据包（`.zip`） |
 | 标准表 | 管路与换热常用参数表已随仓库内置（`datasets/`），启动即加载；首页「标准表」可导入同结构 CSV，按主键覆盖同名条目、追加新条目，不冲掉内置表；提供模板下载与填写提示词 |
+| MCP 接口（AI 接入） | 本地 stdio MCP Server 提供 14 个工具（10 个只读/纯计算直接调用，实时读取、导入、导出与改配置需宿主确认）；源码运行可选装 `requirements-mcp.txt`，打包版 `Casebook.exe` 支持 `--mcp` |
 
 ## 环境要求
 
@@ -119,9 +120,10 @@ python -m app.api   # 启动后自动打开应用窗口（默认 http://127.0.0.
 Casebook/
 ├── start.cmd            # Windows 一键启动脚本
 ├── requirements.txt     # Python 依赖清单
+├── requirements-mcp.txt # 可选 MCP 接口依赖锁文件(mcp==2.4.1 全传递依赖)
 ├── pyproject.toml       # ruff lint/format 与 pytest 统一配置
 ├── package.json         # 仅声明 "type": "module",供 Node 20+ 原生装载前端 ESM(零 npm 依赖)
-├── app/                 # 核心源码：aspen(COM)、store(SQLite,db 子包)、design(计算)、export(导出)、services(服务层)、api、web、cli
+├── app/                 # 核心源码：aspen(COM)、store(SQLite,db 子包)、design(计算)、export(导出)、services(服务层)、mcp、api、web、cli
 ├── tests/               # pytest 回归用例集
 ├── tools/               # 自测入口、历史回算、界面巡检、脱敏扫描、字段探针与打包脚本
 ├── docs/                # 技术文档与三册计算说明书
@@ -133,6 +135,7 @@ Casebook/
 | 命令 | 用途 |
 | :--- | :--- |
 | `python -m app.cli --list` / `--read` / `--cases` / `--show N` | 命令行列出模型、读取工况与查看明细 |
+| `python -m app.mcp.server [--db path]` / `Casebook.exe --mcp` | 启动本地 MCP stdio 服务供 AI 宿主接入（配置见 `docs/install.md` §10） |
 | `python -m tools.selftest [--db data/cases.db]` | 离线自测统一入口（优先经 pytest 跑全部用例；`--db` 在临时副本上做库一致性只读检查） |
 | `python -m pytest tests/ -q` | pytest 回归测试入口（支持按域或 `-k` 筛选） |
 | `python -m tools.repair_cases [--apply]` | 规则升级后离线回算历史工况（默认 dry-run） |

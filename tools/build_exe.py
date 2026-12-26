@@ -35,8 +35,13 @@ BUILD = ROOT / "data" / "preview" / "build"
 EXE_NAME = "Casebook"
 
 ENTRY = '''# -*- coding: utf-8 -*-
-"""PyInstaller 入口:等价于 `python -m app.api`(由 tools/build_exe.py 生成)。"""
+"""PyInstaller 入口:默认 `python -m app.api`,带 `--mcp` 时走 MCP stdio(由 build_exe.py 生成)。"""
 import sys
+
+if "--mcp" in sys.argv[1:]:
+    from app.mcp.server import main as mcp_main
+
+    sys.exit(mcp_main([a for a in sys.argv[1:] if a != "--mcp"]))
 
 from app.api.server import main
 
@@ -88,6 +93,12 @@ def main(argv: list[str] | None = None) -> int:
             print("桌面壳版还需要 pywebview(打进包里的窗口库):")
             print(f"    {sys.executable} -m pip install pywebview")
             return 1
+    import importlib.util
+
+    if importlib.util.find_spec("mcp") is None:
+        print("缺少 MCP SDK(mcp==2.4.1)。先安装:")
+        print(f"    {sys.executable} -m pip install -r requirements-mcp.txt")
+        return 1
     if "--check" in argv:
         return 0
 
@@ -130,9 +141,29 @@ def main(argv: list[str] | None = None) -> int:
         f"{ROOT / 'docs' / 'casebook-pipe-calc-manual.docx'}{sep}docs",
         "--add-data",
         f"{ROOT / 'docs' / 'casebook-pump-calc-manual.docx'}{sep}docs",
-        # 显式收集全部 app 子模块:db 拆成子包、services 与未来来源适配器含函数内惰性 import
+        # 显式收集全部 app 子模块:db 拆成子包、services 与 mcp 工具含函数内惰性 import
         "--collect-submodules",
         "app",
+        # mcp.cli 依赖可选包 typer(缺了在 import 时 sys.exit(1)),不能整包 --collect-submodules mcp;
+        # 改为收集运行期子包并显式排除 mcp.cli
+        "--hidden-import",
+        "mcp",
+        "--exclude-module",
+        "mcp.cli",
+        *[
+            flag
+            for pkg in (
+                "mcp.server",
+                "mcp.client",
+                "mcp.shared",
+                "mcp.types",
+                "mcp.extensions",
+                "mcp.os",
+            )
+            for flag in ("--collect-submodules", pkg)
+        ],
+        "--collect-submodules",
+        "mcp_types",
         "--paths",
         str(ROOT),
         "--distpath",

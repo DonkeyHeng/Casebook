@@ -1,6 +1,40 @@
 # MCP Server 集成详细设计（stdio 主通道 + 服务层复用）
 
-> **面向开发者**：本文是下一阶段 `app/mcp/` 与 `--mcp` 入口的**详细设计契约**。本次地基阶段（2026-12-25）**不实现** `app/mcp/` 与 `--mcp` 业务代码，只落地它们依赖的服务层、审批与来源地基；具体落地边界见 [`docs/README.md`](README.md)「二、架构设计与开发归档」。仓库内 MCP 相关 API 事实均在 **2026-12-25** 用 PyPI 官方包 `mcp==2.4.1` 在本地环境实测验证（验证规模见各节标注）；工具设计方法参考 Anthropic 官方 `build-mcp-server` skill 的 `tool-design.md` / `elicitation.md`（参考来源说明，非外部代码依赖）。
+> **面向开发者**：MCP Server **已落地**（2026-12-26，源码在 `app/mcp/`，测试在 `tests/test_mcp_server.py`）。本文保留 2026-12-25 的设计契约作溯源，与最终实现不一致之处一律以下方「落地状态与设计差异（2026-12-26）」及源码为准。面向使用者的宿主配置步骤见 [`install.md`](install.md) §10，总索引见 [`docs/README.md`](README.md)。仓库内 MCP 相关 API 事实分别于 **2026-12-25**（SDK 契约）与 **2026-12-26**（业务落地与 PyInstaller 打包）用官方包 `mcp==2.4.1` 在本地实测验证；工具设计方法参考 Anthropic 官方 `build-mcp-server` skill 的 `tool-design.md` / `elicitation.md`（参考来源说明，非外部代码依赖）。
+
+## 落地状态与设计差异（2026-12-26）
+
+### 已落地范围
+
+- **14 个工具**（与 §4 清单一致：10 个 `readOnlyHint=True` + 4 个副作用工具）：
+  - `tools/query.py`：`list_cases`、`get_case_detail`、`query_streams`、`query_blocks`、`query_connections`、`compare_cases`（6 个）。
+  - `tools/compute.py`：`run_pump_design`、`run_pipe_design`、`run_heat_selection`（3 个）。
+  - `tools/import_tools.py`：`preview_offline_import`（只读）与 `commit_offline_import`（副作用）2 个。
+  - `tools/live_export.py`：`read_aspen_live`、`export_case_files`、`update_case_config`（3 个副作用）。
+- **依赖隔离**：新增 `requirements-mcp.txt`（首行 `mcp==2.4.1`，共 29 项精确 pin 覆盖全部传递依赖闭包，含 `mcp-types==2.4.1`）；`requirements-dev.txt` 增加 `mcp==2.4.1`；主 `requirements.txt` 不变。
+- **COM worker 与互斥**：`app/mcp/com_worker.py` 用单守护线程 `CoInitializeEx(COINIT_APARTMENTTHREADED)` / 退出前 `CoUninitialize()`；进程内任务串行执行，Aspen 实时读取同时持有 Windows 命名互斥锁 `Local\Casebook.AspenLiveRead`（超时抛 `ASPEN_UNAVAILABLE` / 503，映射到 MCP 时只回 `error.code`）。`McpWorkerAspenGateway` 跨线程只传纯 Python 句柄，真实 COM session 留在 worker 字典中。
+- **入口与 stdio 纯净度**：`python -m app.mcp.server` 与 `python -m app.desktop --mcp`（`app/desktop.py` 在 `main()` 最前面极早分流，不 import `webview`、不启 HTTP、不弹窗）均支持 `--db`、`--data-dir`、`--allow-action`（可重复）、`--allow-destructive-actions`、`--model-path`。浏览器版打包 `tools/build_exe.py` 的生成入口同样支持 `Casebook.exe --mcp`（在 import `app.api` 前分流）。所有日志与异常 traceback 写 stderr，工具统一返回 `{"ok": bool, ...}` 结构化字典（不泄露内部堆栈）。
+- **测试**：`tests/test_mcp_server.py` 共 12 个顶层 `def test_*`（同步函数内 `asyncio.run` 驱动内存 `Client`，另含真实子进程 stdio 握手），覆盖 14 工具 schema/注解、10 个自由工具零 elicitation、分页边界、accept/decline/cancel/无表单能力/url-only 审批矩阵、`config.write` 预授权硬门槛、防重放、TOCTOU `conflict`、导出防静默覆盖、三种配置严格 schema 写入、STA 线程一致性与互斥并发=1、子进程 stdout 逐行 `json.loads` 纯净度、`desktop --mcp` 分流。子进程握手测试按真实宿主顺序交互（先发 `initialize` 并读到 id=1 响应，再发 `notifications/initialized` + `tools/list` 并读到 id=2 响应后才关 stdin）：一次性写入全部请求后立刻关闭 stdin 会让服务端读到 EOF 提前退出、丢弃未发出的 `tools/list` 响应（实测偶发只收到 1 行）。2026-12-26 实测全量 `pytest tests/ -q` **209 passed**（基线 197 + 新增 12），`tools.selftest` harness 断言新增 **2240** 条，`node tools/check_render.mjs` **317** 条通过。
+
+### 与原设计契约的实测差异
+
+1. **`approval` 参数类型必须标成 `ElicitationResult[ConfirmForm]`**：SDK `resolve.py` 对未解包注解（如 `Annotated[Any, Resolve(...)]` 在部分类型推导路径或仅标 `AcceptedElicitation`）会在 `_unwrap` 阶段对 decline/cancel 抛 `ToolError`，工具收不到拒绝分支。最终采用模块别名 `ApprovalOutcome = ElicitationResult[ConfirmForm]`，工具形参写 `approval: Annotated[ApprovalOutcome, Resolve(_resolver)] = None`，工具体显式收到 `AcceptedElicitation` / `DeclinedElicitation` / `CancelledElicitation`。`inputSchema` 均不含 `approval`。
+2. **无表单能力时 resolver 返回 `None` 的实际注入值**：SDK 会把 `None` 包成 `AcceptedElicitation(data=None)`（而非 §5.2 原预期的裸 `None`）。业务层不依赖 `None` 判断，统一要求 `isinstance(approval, AcceptedElicitation) and isinstance(approval.data, ConfirmForm) and approval.data.allow is True`，再立即签发并一次性消费 60 秒 HMAC grant；`data` 为字符串等占位（经 `model_construct` 构造测试验证）也一律拒绝。
+3. **resolver 必须定义在模块顶层**：`from __future__ import annotations` 下 SDK 在**模块全局命名空间**求值 `Resolve(fn)` 的类型注解；把 resolver 定义在 `register_tools` 闭包内会报 `InvalidSignature: Unable to evaluate type annotations`。当前三个导入/实时导出配置模块的 resolver 均在各自模块顶层定义，工具所需的 `ServiceContext` 通过工具函数上的 `Context` 参数（框架注入，不进 `inputSchema`）或显式上下文查找获取，不在 resolver 内做任何副作用或 COM 访问。`has_form_capability` 兼容 `form` 与 `url` 能力区分（仅声明 `url` 视为无表单能力）。
+4. **PyInstaller 不能直接用 `--collect-submodules mcp`**：2026-12-26 实测 PyInstaller 6.22.3 执行 `collect_submodules('mcp')` 时会 import `mcp.cli`（含 `mcp/__main__.py` 路径），而 `mcp.cli` 依赖可选开发依赖 `typer`（不在 `mcp` 运行依赖与 `requirements-mcp.txt` 内），其 `except ImportError` 分支打印提示后执行 `sys.exit(1)`，导致整个打包以 `SystemExit: 1` 失败。`tools/build_exe.py` 改为 `--hidden-import mcp` + `--collect-submodules` 收集 6 个运行期子包（`mcp.server` / `mcp.client` / `mcp.shared` / `mcp.types` / `mcp.extensions` / `mcp.os`）+ `--exclude-module mcp.cli` + `--collect-submodules mcp_types`，并保留 `--collect-submodules app` 与打包前 `importlib.util.find_spec("mcp")` 预检。
+5. **PyInstaller 实测结果（2026-12-26，Windows / Python 3.15.2 / PyInstaller 6.22.3）**：
+   - 产物口径：`tools/build_exe.py` 默认产物 `data/preview/dist/Casebook.exe`（浏览器版，`--onefile` `--console`），非 `Casebook-Desktop.exe`。
+   - 体积：同路径旧基线 `44,814,361` B（42.74 MiB，任务给定口径 42.7 MB）→ 新产物 `54,968,474` B（52.42 MiB），增量 `+10,154,113` B（**+9.68 MiB**，比预期数十 MB 小，因 `mcp` 核心复用已打入的 `pydantic` 且排除了 HTTP 服务用不到的 `mcp.cli`）。SHA-256：`B3ACC20C3A0177356E4BCE106882C6E7529FFFE2AA8F5F281C30014B5F0A4785`（每次重打包会变，仅作本次记录）。
+   - stdio 实测：清除环境变量 `PYTHONPATH` 后运行 `Casebook.exe --mcp --db <临时库> --data-dir <临时目录>` 做 `initialize` + `tools/list`：`returncode=0`，stdout 2 行全部 `json.loads` 通过，`serverInfo` 为 `casebook`，返回 14 个工具，启动日志仅出现在 stderr。
+   - GUI 实测：同一 `Casebook.exe` 不带 `--mcp`（附 `--app` 打开应用窗口、独立临时 `--db` 与空闲端口）启动：首页 HTML 与 `/api/cases` 均返回 200，应用窗口句柄正常找到；向该窗口发送 `WM_CLOSE` 后 `win.start_watch` 自动停止服务，进程以 `rc=0` 干净退出，无残留后台 `Casebook.exe` 进程。
+   - stdio fd 兜底：SDK `mcp/server/stdio.py` 的 `stdio_server()` 自身已 dup fd0/fd1 并把运行期 fd1 重定向到 stderr（协议 writer 用私有 fd），因此未再自写一层 fd1 重定向；`app/mcp/server.py` 的 `_ensure_stdio_wrappers()` 只在 `sys.stdin`/`sys.stdout` 为 `None`（windowed 无控制台）或缺 `.buffer` 时用 `io.FileIO(0/1, closefd=False)` 重建包装。
+
+### 本期未做 / 未验证项
+
+- **HTTP / CLI 进程间互斥未接线**：`Local\Casebook.AspenLiveRead` 目前只在 MCP worker 的 `call_exclusive` 内持有；HTTP `read_job.py` 与 CLI 实时读取尚未套同一把命名互斥锁，GUI 与 MCP 同时实时读同一 Aspen 仍需避免。
+- **`Casebook-Desktop.exe`（`--windowed` + pywebview 桌面壳）未在本机打包实测**：本机隔离包目录未安装 `pywebview`，本期仅实测了浏览器版 `Casebook.exe` 的 GUI 与 `--mcp` 双路径；`app/desktop.py --mcp` 源码入口已实测通过（含子进程 stdio 握手与进程内断言未加载 `webview`）。在装有 `pywebview` 的环境执行 `python -m tools.build_exe --desktop` 后即可获得 `Casebook-Desktop.exe --mcp`（入口 `app/desktop.py` 已支持）。
+- **Streamable HTTP、删除工况工具、衡算工具**：均未开放；第一期仍为 stdio + 14 工具。
+- **离线 `.bkp` 单位标签字典未做真机对拍（T8 未验证项）**：`_BKP_UNIT_BY_TAG` 与 `unit_dict_status="synthetic_unverified"` 保持原样。2026-12-26 检查本机只有后台系统服务 `AspenBaseLoadService.exe`（COM 注册 `Apwn.Document.41.0`），没有运行中的 AspenPlus 仿真会话，工作区 `model/` 下也没有真实已运行 `.bkp`，不具备对 `<N>` 单位含义做真实对拍的条件；按纪律未改动映射、未写入任何真实文件名、位号或读数，留待有真实已运行模型时再核对。
 
 ## 1. 目标、非目标与本次地基阶段已落地地基
 

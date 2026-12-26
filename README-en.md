@@ -46,6 +46,7 @@ The Aspen Plus interface is built for modeling, not for digging through data: ch
 | Balance Reports | Infers process battery limits for confirmation, runs two-tier mass balance (battery limit + per block, 0.5% tolerance), and exports standalone Material Balance and Energy Balance `.docx` reports |
 | Exports | 7–8 sheet Excel workbook, family-specific Excel, 10-column Pipe Schedule Word, 15-column Heat-Exchanger Schedule Word, three Calculation Manuals in Word, and AI Analysis Packs (`.zip`) |
 | Standard Tables | Common piping and heat-exchanger parameter tables ship with the repository (`datasets/`) and load at startup; the home-page "Standard Tables" dialog imports same-schema CSVs, overriding matching primary keys and appending new rows without wiping the built-ins, with templates and extraction prompts |
+| MCP Interface (AI Integration) | Local stdio MCP Server exposing 14 tools (10 read-only / pure-compute tools run directly; live read, import, export, and config writes require host confirmation); source runs can optionally install `requirements-mcp.txt`, and packaged `Casebook.exe` supports `--mcp` |
 
 ## Requirements
 
@@ -119,9 +120,10 @@ The repository ships no `data/cases.db` (local databases are not committed); an 
 Casebook/
 ├── start.cmd            # Windows launcher
 ├── requirements.txt     # Python dependencies
+├── requirements-mcp.txt # Optional MCP dependency lock file (mcp==2.4.1 full transitive pins)
 ├── pyproject.toml       # Unified ruff lint/format and pytest configuration
 ├── package.json         # Declares "type": "module" for Node 20+ ESM loading (zero npm deps)
-├── app/                 # Core source: aspen (COM), store (SQLite db package), design, export, services, api, web, cli
+├── app/                 # Core source: aspen (COM), store (SQLite db package), design, export, services, mcp, api, web, cli
 ├── tests/               # pytest regression suite
 ├── tools/               # selftest, repair_cases, ui_sweep, check_public_safe, COM probes, packagers
 ├── docs/                # Technical docs & three calculation manuals
@@ -133,6 +135,7 @@ Casebook/
 | Command | Description |
 | :--- | :--- |
 | `python -m app.cli --list` / `--read` / `--cases` / `--show N` | Headless CLI to list models, capture, and inspect cases |
+| `python -m app.mcp.server [--db path]` / `Casebook.exe --mcp` | Start the local MCP stdio server for AI hosts (see `docs/install.md` §10 for host config) |
 | `python -m tools.selftest [--db data/cases.db]` | Offline self-test entry (runs full pytest suite when available; `--db` checks a temp copy without touching the source DB) |
 | `python -m pytest tests/ -q` | Run pytest suite (filterable by domain or `-k`) |
 | `python -m tools.repair_cases [--apply]` | Recompute legacy cases offline (dry-run by default) |

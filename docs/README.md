@@ -35,7 +35,7 @@
 | [`heat-exchanger-selection-plan.md`](heat-exchanger-selection-plan.md) | 换热器选型方案（L1 条件与编码、L2 几何初选）：表结构、Aspen 字段映射、计算口径、溯源标签、边界拦截、标准表内置 + 外部覆盖与降级、分两期任务与自测 | 改换热器选型功能、或要判断某台换热器为什么被判「参考／拦截」时 |
 | [`balance-report-plan.md`](balance-report-plan.md) | 衡算报告方案：质量守恒口径（0.5% 容差）、工段（界区）划分规则、能量汇总不重复计数、Word 报告结构 | 改衡算判定或报告格式之前 |
 | [`v1-10-implementation-plan.md`](v1-10-implementation-plan.md) | **v1.10.0 技术实现方案（已落地）**：换热器物性缺口码与 EDR 四页签导出、管路 GB 50235 试压计算；含标准核对、文件清单、边界兜底与测试规划 | 回溯 v1.10.0 口径、或核对试压条款时 |
-| [`mcp-server-plan.md`](mcp-server-plan.md) | MCP Server（stdio 为主）详细设计：14 工具清单、蛇形注解、`Resolve`+`Elicit` 多轮审批实测、STA COM worker 与互斥锁、stdio 纯净度、打包 `--mcp` 方案 | 下一阶段实现 `app/mcp/`、`--mcp` 与 AI 接入时必读（当前仅完成服务层地基与契约，尚未实现 `app/mcp/`） |
+| [`mcp-server-plan.md`](mcp-server-plan.md) | MCP Server（stdio 为主）详细设计：**已落地**（2026-12-26）`app/mcp/` 14 工具、蛇形注解、`Resolve`+`Elicit` 多轮审批、STA COM worker 与互斥锁、stdio 与 `--mcp` 入口、PyInstaller 实测；文首列落地状态与原设计差异 | 修改 `app/mcp/`、宿主接入或排查 MCP 审批/打包问题时读（使用侧接入步骤见 `install.md` §10） |
 | [`offline-import-plan.md`](offline-import-plan.md) | 离线 `.bkp`（25 样本匿名统计与 `<N>` 待验证项、单位对拍）与分层 CSV/Excel 模板详细设计：字段单位映射、不补 0、收敛告警、`preview_id` 防换文件、单事务入库。**已落地**（服务层 + HTTP 两条路由 + 首页导入弹窗 + `tests/test_offline_import.py`）；`.bkp` 单位标签字典仍为合成夹具约定，真机对拍未做 | 修改离线导入解析器、模板列或 `SourceRegistry` / 来源元数据契约时必读（实现在 `app/services/bkp_source.py` / `template_source.py` / `offline_import.py`） |
 | [`calc-manual-changelog.md`](calc-manual-changelog.md) | 说明书**修订对照清单**（内部评审记录），逐条列改前／改后与依据 | 追溯某条口径的变更原因时 |
 | [`pipe-standards-index.md`](pipe-standards-index.md) | 管路选型要用的国标表格**页码索引**：表 1／表 4／表 B.1 各在第几页、分页结构与校验方法（常用数值已内置，这里用于补录扩展） | 要录标准数据、或怀疑页码不对时 |

@@ -355,6 +355,13 @@ def _setup_log() -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    if "--mcp" in raw_argv:
+        # 极早分流:不进入 _setup_log / run,不 import webview 或 app.api,不弹 messagebox
+        from app.mcp.server import main as mcp_main
+
+        return mcp_main([a for a in raw_argv if a != "--mcp"])
+
     parser = argparse.ArgumentParser(description="Casebook 桌面壳(内置窗口,不依赖浏览器)")
     parser.add_argument(
         "--data-dir",

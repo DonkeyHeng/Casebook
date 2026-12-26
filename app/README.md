@@ -23,7 +23,14 @@ app/
     cases.py        CaseService:短连接读写、来源元数据读写与旧库回填兼容
     live.py         LiveAspenGateway 协议、ComAspenGateway 与 LiveReadService(实时读取→入库)
   cli.py     命令行入口:--list / --read / --cases / --show ID 四个 flag(不启 HTTP;支持 --json 让 stdout 只输出 JSON)
-  desktop.py 桌面壳入口:内置 WebView2 窗口,导出落到 data/exports/
+  desktop.py 桌面壳入口:内置 WebView2 窗口,导出落到 data/exports/;带 `--mcp` 时极早分流到 MCP stdio(不加载 webview / 不启 HTTP)
+  mcp/     MCP Server 适配层(依赖 `requirements-mcp.txt`,不依赖 api / http.server;仅经 services 读写)
+    server.py       MCPServer 工厂(create_server)、CLI 参数解析与 stdio 入口(日志只写 stderr)
+    context.py      ServiceContext 组合根、工具注解、统一 ServiceError 映射(run_safe)与分页助手
+    approvals.py    Resolve + Elicit 表单确认:ConfirmForm、能力判定与 config.write 预授权硬门槛
+    com_worker.py   单 STA 线程 COM 执行器、命名互斥锁 Local\Casebook.AspenLiveRead 与 McpWorkerAspenGateway
+    tools/          query.py(6 只读) / compute.py(3 纯计算) / import_tools.py(离线导入 2 个) /
+                    live_export.py(实时读取、导出、配置写入 3 个),合计 14 个工具
   aspen/   与 Aspen COM 打交道的唯一地方
     connect.py    附着已打开的 Aspen 实例,把 COM 异常翻成可读的提示
     reader.py     只读门面(留 read_case 与全量 re-export,保持 reader.xxx 导入兼容)
@@ -149,7 +156,7 @@ app/
 (`tools/balance_report.py`、`tools/make_pipe_schedule.py`):放在 `api/` 里会让
 命令行为了生成一份 Word 把整个 HTTP 服务拖进来。
 
-`services/` 是 HTTP、命令行与未来 MCP 共用的应用服务层:入库一律经 `CaseService` 短连接事务写入,
+`services/` 是 HTTP、命令行与 MCP 共用的应用服务层:入库一律经 `CaseService` 短连接事务写入,
 实时 Aspen 读取经 `LiveReadService`(只附着、只读),新来源实现 `CaseSourceAdapter` 注册进
 `SourceRegistry`;离线工况导入(`OfflineImportService`)支持已运行 `.bkp` 与分层 CSV / ZIP / Excel 模板,
 预览不写库、确认时重算 sha256 核对后走同一个 `CaseService.save_bundle`;写库/覆盖配置等副作用由
@@ -165,14 +172,15 @@ app/
 摩尔密度→质量密度、电机档位)放在与层无关的 `app/values.py`,两边都只依赖它。
 依赖方向是单向的:`aspen → values`、`design → values`、`store → design`、
 `export → design/store`、`services → aspen / store / design / export / provenance`、
-`api / cli → services`。`app/values.py`、`app/component_names.py`、`app/provenance.py`
-是中性层,任何层都可依赖;`services` 与未来的 `mcp` 适配层都不依赖 `api` / `http.server`。
+`api / cli / mcp → services`。`app/values.py`、`app/component_names.py`、`app/provenance.py`
+是中性层,任何层都可依赖;`services` 与 `mcp` 适配层都不依赖 `api` / `http.server`。
 
 ## 运行
 
 ```bash
 python -m app.api            # 起服务,浏览器开 http://127.0.0.1:8000
 python -m app.cli --cases    # 命令行看已存工况(不用开网页)
+python -m app.mcp.server     # MCP stdio 服务(需先 pip install -r requirements-mcp.txt)
 ```
 
 前端是原生 HTML/JS/CSS:**改完刷新即生效**;Python 改完**必须重启服务**。

@@ -8,5 +8,8 @@ ruff>=0.14
 # 自测框架(tools/selftest.py 有 pytest 时直接全量跑它;无 pytest 时降级并明示跳过项)
 pytest>=8.4
 
+# MCP server 集成与 tests/test_mcp_server.py(精确版本由 requirements-mcp.txt 锁全依赖)
+mcp==2.4.1
+
 # 只有 tools/build_exe.py 打 exe 时需要;不装不影响任何自测
 pyinstaller>=6.10
