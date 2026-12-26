@@ -780,7 +780,7 @@ def validate_and_build_bundle(
             "stats": {},
             "streams": streams,
             "blocks": blocks,
-            "utilities": [],
+            "utilities": {},
             "columns": [],
             "connections": connections,
             "components": list(components.keys()),

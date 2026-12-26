@@ -33,6 +33,7 @@ def _sample_snapshot(model_file: Path) -> dict:
         "convergence": {"severity": "ok", "converged": True, "reasons": [], "codes": {}},
         "streams": [{"name": "S1", "temperature_c": None, "mass_flow_kgh": 100.0}],
         "blocks": [],
+        "utilities": {"HS": {"name": "HS", "type": "HP", "t_in_c": 180.0}},
         "connections": [],
         "component_meta": [],
         "columns": [],
@@ -91,6 +92,14 @@ def test_source_info_and_normalize() -> None:
     bad = _catch(ServiceError, normalize_snapshot, {"streams": {}})
     check_eq("normalize: 错误容器类型抛 ServiceError", bad.code, ErrorCode.SOURCE_INVALID)
     check_eq("normalize: 类型错误 HTTP 状态 422", bad.status, 422)
+    check_eq("normalize: 缺省 utilities 补空对象而非数组", normalize_snapshot({})["utilities"], {})
+    check_eq(
+        "normalize: COM 快照 dict 形式的 utilities 原样保留",
+        normalize_snapshot({"utilities": {"HS": {"name": "HS"}}})["utilities"],
+        {"HS": {"name": "HS"}},
+    )
+    bad_util = _catch(ServiceError, normalize_snapshot, {"utilities": []})
+    check_eq("normalize: utilities 传数组拒绝并返回 422", bad_util.status, 422)
 
 
 def test_action_authorizer_capability() -> None:

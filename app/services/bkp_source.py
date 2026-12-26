@@ -5,9 +5,18 @@
 
 重要诚实声明(与 `docs/offline-import-plan.md` §5 一致)
 ------------------------------------------------------
-* 文件里的 `<N>` 单位标签语义在真机 Aspen 上**尚未对拍确认**;本模块内置的
-  `_BKP_UNIT_BY_TAG` 只是**合成测试夹具约定**,不代表所有 Aspen 版本。
-  遇到未识别标签时**绝不猜单位**:该字段留 `None` 并记 gap(`unit_tag_unknown`)。
+* `<N>` 标签语义已于 2026-12-26 在本机真实已运行 `.bkp` 与在线 COM 上完成只读对拍:
+  数据值后的 `<U>` 是**该字段所属量纲 D 内部的单位变体序号(1-based)**,必须配合
+  `IDSET` 中的 `<D>`(量纲号,对应 COM `Unit Table` 下 `.Value == D` 的子节点)与
+  `UNITSET` 向量一起解释,单位字符串为 `Unit Table` 该量纲 `.Elements` 第 U 项的名字
+  (如 `(D=22,U=4)='C'`、`(20,5)='bar'`、`(10,3)='kg/hr'`、`(11,3)='kmol/hr'`、`(12,3)='l/min'`);
+  数值本身按模型当前单位集以该单位存储。**不存在脱离量纲的全局 `<N> → 单位` 字典**
+  (`<3>` 在不同量纲下分别是 K / atm / kg/hr 等)。
+* 真实 `.bkp` 的流股数值是 `STR_MAIN` / `RES_STR` 等 `LSET`/`IDSET` 定义的**位置向量**
+  (`DSET STREAM MATERIAL <位号> RES_STR @L_... (...)`),不是本解析器假设的
+  `TEMP value <tag>` 键值行;实测当前解析器在真实文件上会按子记录重复计流股且取不到温度压力。
+  因此 `_BKP_UNIT_BY_TAG` 仅为**合成测试夹具约定**,`unit_dict_status` 保持 `"synthetic_unverified"`;
+  真实 `.bkp` 离线导入需按 `IDSET`/`LSET`/`UNITSET` 重写解析器后再标定,绝不把合成约定冒充已验证。
 * 结果段硬闸:缺 `DSET STREAM` 或缺 `DSET BLOCK` 一律 422 拒绝,不导入空壳工况。
 * `DSET CONVERGENCE` 的有无**不参与**收敛判定;收敛结论交给 `reader_convergence.judge()`,
   无 RUNSTATUS 状态码时强制降为 warning,绝不给空 codes 默认绿勾。
@@ -675,7 +684,7 @@ class AspenBkpSourceAdapter:
                 "stats": {},
                 "streams": streams,
                 "blocks": blocks,
-                "utilities": [],
+                "utilities": {},
                 "columns": [],
                 "connections": valid_conns,
                 "components": all_components,

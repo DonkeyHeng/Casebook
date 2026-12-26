@@ -63,7 +63,8 @@ def normalize_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
     out.setdefault("convergence", {})
     out.setdefault("streams", [])
     out.setdefault("blocks", [])
-    out.setdefault("utilities", [])
+    # utilities 与 read_utilities() 一致用 {名字: 记录} dict,供 enrich_heat_utilities 按名查
+    out.setdefault("utilities", {})
     out.setdefault("columns", [])
     out.setdefault("connections", [])
     out.setdefault("balance", {})
@@ -71,13 +72,12 @@ def normalize_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
     out.setdefault("component_meta", [])
     out.setdefault("unit_gaps", {"count": 0, "units": [], "samples": []})
     out.setdefault("stats", {})
-    for key in ("model", "convergence", "balance", "unit_gaps", "stats"):
+    for key in ("model", "convergence", "utilities", "balance", "unit_gaps", "stats"):
         if not isinstance(out[key], dict):
             raise ServiceError(f"快照字段 {key} 必须是对象", ErrorCode.SOURCE_INVALID, status=422)
     for key in (
         "streams",
         "blocks",
-        "utilities",
         "columns",
         "connections",
         "components",
