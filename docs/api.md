@@ -238,7 +238,7 @@ X-Casebook-Client: 1
 ## 版本与检查更新 `/api/version`、`/api/update/check`
 
 `/api/version` 只回 `app/version.py` 里的常量,不联网、不读 git(exe 内没有 `.git`):
-`{"version": "1.11.1", "releases_url": "…", "frozen": false}`。
+`{"version": "1.12.0", "releases_url": "…", "frozen": false}`。
 
 `/api/update/check` 是工程中**唯一的出站请求**,由用户在侧栏点击触发。实现用 `HEAD` 请求
 `github.com/DonkeyHeng/Casebook/releases/latest`,从 302 的 `Location` 解析最新 tag;

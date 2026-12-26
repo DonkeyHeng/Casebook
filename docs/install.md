@@ -28,9 +28,9 @@ python -m app.api          # 浏览器会自动打开 http://127.0.0.1:8000
 | 项 | 要求 | 怎么确认 |
 | --- | --- | --- |
 | 系统 | **Windows 10 / 11**(唯一支持平台,Aspen 的 COM 只有 Windows 有) | 桌面上能看到「此电脑」 |
-| Aspen Plus | **V15**,你自己的正版许可证(其它版本未验证) | 能正常打开 `.apw` 并算完一次 |
-| Python | **3.13 及以上**(本机实测 3.15) | 命令行里 `python --version` |
-| 依赖 | `pywin32`、`openpyxl`(只有这两个) | 见 §3 |
+| Aspen Plus | **实时 COM 读取**需自备正版许可证（V15 实测，兼容 V11 / V12.1+ 常见节点布局）；导入离线文件与载入示例工况无需运行 Aspen | 实时读取时能正常打开 `.apw` 并算完一次 |
+| Python | **3.13 及以上**(本机实测 3.15；免安装版不需要) | 命令行里 `python --version` |
+| 依赖 | 以 `requirements.txt` 为准：核心运行库为 `pywin32`、`openpyxl`、`python-docx` | 见 §3 |
 | 权限 | 能装 Python、能在自己的用户目录写文件(不需要管理员) | —— |
 | 会话 | **真实桌面会话**:远程桌面/服务会话里看不到 Aspen 的 COM 对象 | —— |
 
@@ -49,19 +49,19 @@ python -m app.api          # 浏览器会自动打开 http://127.0.0.1:8000
 4. 双击 `Casebook-Desktop.exe`:**自带窗口**(WebView2),不弹黑窗、不打开浏览器
    - 不用装 Python、不用 pip、不用改系统设置
    - 依赖系统的 WebView2 运行时 —— Windows 10/11 装过 Edge 就自带;真缺时窗口会提示
-   - 首次启动若被杀软拦,选"允许";它只监听本机 `127.0.0.1`,不往外网发数据
-   - 没有 Aspen 想先看界面:首页提示「还没有工况」时点卡片里的 **「载入示例工况」**
-     (原库会先备份成 `cases.db.bak`)
+   - 首次启动若被杀软拦,选"允许";本地服务只监听本机 `127.0.0.1`,不主动上传工况数据
+   - 没有 Aspen 想先看界面:首页提示「还没有工况」时点卡片里的 **「载入示例工况(无需 Aspen)」**
+     (会替换当前工况库，原库先备份成 `cases.db.bak`)
 5. 怎么停:直接关窗口;或点左下角「退出」,确认后窗口直接关闭(后台服务跟着停)
 
 > 数据都放在 `Casebook` 文件夹里的 `data\`:工况库 `data\cases.db`、日志 `data\desktop.log`、
 > 导出文件 `data\exports\`。想和源码版共用一份数据,启动时加
-> `--data-dir "D:\dsh-Projects\Casebook\data"`。
+> `--data-dir "D:\Casebook-Source\data"`（请换成源码目录的实际路径）。
 
 ### 2.2 源码压缩包(有 Python 的同学)
 
 1. 打开 <https://github.com/DonkeyHeng/Casebook/releases>
-2. 下载 **Source code (zip)** 资产,例如 `Casebook-1.3.0.zip`(约 0.8 MB)
+2. 下载名为 `Casebook-<版本号>.zip` 的源码资产（例如 `Casebook-1.12.0.zip`；不要与 Windows 自动附带的 `Source code (zip)` 混淆）
 3. 解压到一个**路径里没有空格、不要放 OneDrive 同步盘**的地方,比如 `D:\Casebook`
    - 解压后是一个 `Casebook` 文件夹,根目录能看到 `start.cmd`、`requirements.txt`、
      `安装说明.txt`、`app`
@@ -106,7 +106,7 @@ python -m pip --version   # 应该显示 pip 版本
 python -m pip install -r requirements.txt
 ```
 
-只有两个包:`pywin32`(读写 Aspen 的 COM 接口)和 `openpyxl`(导出 Excel)。
+`requirements.txt` 会安装核心运行库 `pywin32`（读写 Aspen 的 COM 接口）、`openpyxl`（读写 Excel）和 `python-docx`（导出 Word 报告），以及页面巡检辅助库 `websocket-client`。
 
 国内网络慢的话加上清华镜像,下载更快:
 
@@ -127,7 +127,8 @@ python -c "import win32com.client, openpyxl; print('依赖就绪')"
 ## 4. 启动
 
 > 用的是 **Windows 包(exe)** 的话,第 2.1 节的"双击 exe"就是这一步;
-> 下面的命令行参数对 exe 同样适用,只是把 `python -m app.api` 换成 `.\Casebook.exe`。
+> 常用命令行参数对 exe 同样适用,只是把 `python -m app.api` 换成 `.\Casebook-Desktop.exe`
+>（Release 的桌面包入口是 `Casebook-Desktop.exe`，不是早期浏览器版的 `Casebook.exe`）。
 
 ### 4.1 双击 `start.cmd`(最省事)
 
@@ -181,26 +182,63 @@ python -m app.api --sample                # 装入内置示例工况(原库备�
 python tools/probe_aspen.py
 ```
 
+### 5.2 离线导入工况文件
+
+没有正在运行的 Aspen（或模型在另一台电脑上）时，可以在首页点 **「导入离线工况」**，导入本机已有的结果文件。整个解析过程只在本机完成。
+
+1. 点击 **「导入离线工况」**，选择文件，或在右侧填写本机文件的绝对路径（两种方式选一种）。
+2. 点击 **「预览解析」**。这一步不会写入工况库；核对工况名、来源徽标、流股/设备计数、收敛判定、告警和缺失项。
+3. 确认无误后点击 **「确认导入」**。程序会再次核对文件哈希，确认预览后文件没有被改动，再一次性写入工况库并自动打开该工况。若提示文件已变化，重新预览一次即可。
+4. 默认勾选「沿用同名模型历史工况的泵 p_v 手填值」：仅当库内存在拓扑相同的历史工况时才沿用泡点压力手填值，其它人工参数不自动合并；不需要可取消勾选。
+
+支持的文件与填写格式：
+
+| 输入 | 要求 |
+| --- | --- |
+| **Aspen `.bkp` 备份** | 必须已在 Aspen Plus 中**运行计算并另存/导出**（带有结果数据）。`.apw` 工程文件不支持直接导入，请先在 Aspen 中「文件 → 另存为」保存为 `.bkp`；未运行的纯输入备份会被拒绝 |
+| **单文件 `.csv`** | 第一张非注释表头需含必填列 `name,temperature_c,pressure_bar,mass_flow_kgh`（单位分别为 ℃、bar、kg/h）。可选列含 `mole_flow_kmolh`、`vap_frac`（0–1 小数）、`vol_flow_m3h`、`enthalpy_kjkg`；可在表头前用 `# key: value` 行补充 `case_name` 等元信息 |
+| **多表 `.zip`** | 压缩包根目录含 `meta.csv` 与 `streams.csv`；`meta.csv` 为 `key,value` 两列且必须含 `template_version`（当前填 `1`），可选填 `case_name`、`convergence_status`（`converged` / `unconverged` / `unknown`）。`streams.csv` 列规则同上 |
+| **多 sheet `.xlsx`** | 含 `meta` 与 `streams` 两个 sheet，列规则同 ZIP；可选 sheet 为 `stream_comp`、`blocks`、`connections`、`components` |
+
+`streams` / `streams.csv` 的最小示例（下面数值全部为**虚构演示值**）：
+
+```csv
+name,temperature_c,pressure_bar,mass_flow_kgh
+S1,25,1.5,1000
+S2,80,1.4,1000
+```
+
+可选表的最小必填列：
+
+- `stream_comp`：`stream`、`component`，并至少给出 `mole_frac`、`x_liq`、`y_vap` 之一（0–1 小数），可选 `mass_flow_kgh`。
+- `blocks`：必填 `name`；可选 `type`、`duty_kw`、`power_kw`、`head_m`、`flow_m3h`、`pump_eff`（0–1 小数）等。
+- `connections`：必填 `block`、`direction`（`in` / `out`）、`stream`；引用的流股名和设备名必须在对应表中存在。
+- `components`：必填 `component`；可选 `cas`、`dbname`。
+
+口径与边界：
+
+- **缺失不补 0**：留空、`N/A` 等缺失值写为 `None` 并记入缺失项；依赖标准状态温压的体积流量等无法可靠换算的单位也会留空提示，不猜系数。负温度是有效物理值，不会当成缺失。
+- **模板收敛状态不冒充 COM 复核**：CSV / Excel 模板没有 Aspen 运行状态证明；即使填写 `converged`，界面也会显示「CSV 模板导入」或「Excel 模板导入」来源徽标与「模板声明已收敛（离线导入未经 Aspen COM 复核）」提示。`.bkp` 则尽量按文件内保存的 Aspen 状态码判定。
+- 离线导入后的工况与实时 COM 读取共用流股、设备、流程图、选型、衡算与导出功能；但离线文件未提供的字段仍为空，相应依赖项（如部分换热器物性、逐板组成）会显示缺项，不会自动编造。
+
 ## 6. 没有 Aspen 也能先看界面
 
-仓库里带了一份**真实的全流程工况快照**(121 流股 / 77 模块,已收敛、部分设备带告警),
+仓库里带了一份**已脱敏的全流程工况快照**(121 流股 / 77 模块 / 6 台泵；主收敛块已收敛、部分塔带非致命相稳定性告警，整体判定为 `warning`),
 用来演示界面和判定逻辑,不需要 Aspen、不需要许可证。
 
-源码包(有 `samples` 目录):
+源码包（有 `samples` 目录）：
 
-```bash
-copy samples\case-23-error.db data\cases.db     # 覆盖前先备份你自己的 data\cases.db
-python -m app.api
-```
+- 推荐直接在首页空态点击 **「载入示例工况(无需 Aspen)」**（或执行 `python -m app.api --sample`）。
+- 若要手动换库，先关闭服务并备份自己的 `data\cases.db`，再执行 `copy samples\case-23-error.db data\cases.db`。
 
-Windows 包(exe,示例库已经打进程序里):双击 `Casebook.exe` 打开界面,首页点
-**「载入示例工况」** 按钮即可;命令行方式:
+Windows 包（exe，示例库已经打进程序里）：双击 `Casebook-Desktop.exe` 打开界面，首页空态点
+**「载入示例工况(无需 Aspen)」** 即可；命令行方式：
 
 ```powershell
-.\Casebook.exe --sample
+.\Casebook-Desktop.exe --sample
 ```
 
-打开网页就能看到这个工况的流股、设备、告警横幅、流程图与对比页。
+以上载入方式会替换当前工况库，并先把原库备份为 `cases.db.bak`。打开后可以看到流股、设备、告警横幅、流程图与导出。
 细节见 [`samples/README.md`](../samples/README.md)。
 
 ## 7. 管路 / 换热器选型:内置表直接用,要扩展才导入
@@ -311,20 +349,20 @@ python -m pip install -r requirements-mcp.txt
 
 ### 10.2 打包好的 exe 方式（免装 Python）
 
-若你手里的程序包含支持 `--mcp` 的 `Casebook.exe`（2026-12-26 起打包脚本已默认编入 MCP 支持；以对应版本说明为准），直接在宿主配置里指向该 exe：
+从 **v1.12.0** 起，Release 的 Windows 免安装包默认编入 MCP 支持，宿主配置直接指向解压目录里的 `Casebook-Desktop.exe`（整个 `Casebook` 文件夹要一起保留）：
 
 ```json
 {
   "mcpServers": {
     "casebook": {
-      "command": "C:\\Tools\\Casebook\\Casebook.exe",
+      "command": "C:\\Tools\\Casebook\\Casebook-Desktop.exe",
       "args": ["--mcp", "--allow-action", "aspen.read"]
     }
   }
 }
 ```
 
-把 `command` 换成你本地实际的 `Casebook.exe` 完整路径即可。带 `--mcp` 启动时它只做后台数据服务，**不会打开浏览器窗口，也不会启动桌面窗口**。若与正在运行的桌面版同时操作，建议错开实时读取 Aspen 的时间。
+把 `command` 换成你本地实际的 `Casebook-Desktop.exe` 完整路径即可（若是你自行用 `python -m tools.build_exe` 打出的单文件浏览器版 `Casebook.exe`，同样支持 `--mcp`）。带 `--mcp` 启动时它只做后台数据服务，**不会打开浏览器窗口，也不会启动桌面窗口**。若与正在运行的桌面版同时操作，建议错开实时读取 Aspen 的时间。
 
 ---
 

@@ -4,12 +4,12 @@
 
 **A local engineering data workbench that turns Aspen Plus simulation results into searchable, comparable, and exportable deliverables.**
 
-With an active Aspen Plus simulation open, click **"Read Current Case"** to inspect streams, equipment blocks, tray-by-tray column profiles, and interactive flowsheets in a local window—complete with **multi-case comparison**, **pipe / pump / heat-exchanger sizing**, **dual-volume Word balance reports**, and **Excel / AI-ready exports**.
+With an active Aspen Plus simulation open, click **"Read Current Case"**—or use **"Import Offline Case"** on the home page to load a saved post-run `.bkp` or CSV / ZIP / Excel template—to inspect streams, equipment blocks, tray-by-tray column profiles, and interactive flowsheets in a local window, complete with **multi-case comparison**, **pipe / pump / heat-exchanger sizing**, **dual-volume Word balance reports**, and **Excel / AI-ready exports**.
 
 [简体中文](README.md) | **English**
 
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
-[![Version: v1.11.1](https://img.shields.io/badge/version-v1.11.1-0F766E)](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.11.1)
+[![Version: v1.12.0](https://img.shields.io/badge/version-v1.12.0-0F766E)](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.12.0)
 [![Install Guide](https://img.shields.io/badge/Install%20Guide-docs%2Finstall.md-4D6BFE)](docs/install.md)
 [![Built with DeepSeek Harness](https://img.shields.io/badge/built%20with-DeepSeek%20Harness-4D6BFE)](https://www.deepseek.com/en/harness/)
 
@@ -25,16 +25,17 @@ With an active Aspen Plus simulation open, click **"Read Current Case"** to insp
 
 The Aspen Plus interface is built for modeling, not for digging through data: checking stream composition, comparing heat duties between two designs, and putting tray profiles into a report all take cell-by-cell copying. When a flowsheet has errors, messages are scattered across convergence blocks, block messages, and tear streams, so it is hard to tell at a glance whether the result is usable. Casebook turns existing simulation results into clean, uniform, searchable data that works offline:
 
-- Attaches to **an already-open** Aspen instance and reads node values only—no new session, no extra license seat, and no edits, re-runs, or saves of the model
+- Live capture attaches to **an already-open** Aspen instance and reads node values only—no new session, no extra license seat, and no edits, re-runs, or saves of the model; alternatively import saved post-run `.bkp` files or CSV / Excel templates offline
 - Stores full-flow readings as local SQLite snapshots, so cases remain viewable and exportable without Aspen
 - Converts each field from the native Aspen `UnitString`; unrecognized or missing values stay blank and flagged, never guessed
-- Associates cases by model `sha256`, so manual inputs remain traceable and comparable across cases
+- Associates cases by model `sha256`, so manual inputs remain traceable and comparable across cases; offline cases also retain source type and file fingerprint metadata
 
 ## Features
 
 | Module | What It Does |
 | --- | --- |
 | Read Current Case | Extracts streams, blocks, connections, and column profiles in background stages into local SQLite; ~15–40 s for 100 streams, with progress and stall hints |
+| Import Offline Case | Home-page import accepts post-run `.bkp`, a single CSV, a ZIP with `meta.csv`/`streams.csv`, or a multi-sheet `.xlsx` template; previews stream/block counts, convergence, warnings, and gaps before committing in one transaction, with source badges and null gaps preserved (never zero-filled) |
 | Streams & Compositions | Normalizes temperature / pressure / mass flow / molar flow / vapor fraction / volumetric flow; reads compositions on demand with caching (or bulk), with CAS component mapping |
 | Diagnostics | Combines run status codes, `BLKSTAT`, and tear streams into OK / Warning / Error; traces affected streams across the topology; runs equipment-wide enthalpy-balance and non-reactive molar-flow self-checks |
 | Equipment Page | Nine tabs—Columns, Heat Exchangers, Separators, Reactors, Pumps, Turbines, Fluid Movers, Mixers/Splitters, Others—sorted by severity by default; columns show tray-by-tray temperature / pressure / vapor-liquid flow curves linked to tables |
@@ -53,10 +54,10 @@ The Aspen Plus interface is built for modeling, not for digging through data: ch
 | Item | Requirement |
 | --- | --- |
 | OS | Windows 10 / 11 |
-| Aspen Plus | Licensed **Aspen Plus** (verified on V15; compatible with V11 / V12.1+ layouts) |
+| Aspen Plus | **Required only for live COM capture**: licensed **Aspen Plus** (verified on V15; compatible with common V11 / V12.1+ layouts), with a finished run. Importing saved `.bkp`, CSV / Excel templates, or the bundled sample does not launch Aspen |
 | Python | 3.13+ (source runs only; not needed for the Windows bundle) |
-| Dependencies | `pywin32`, `openpyxl`, `python-docx` (`pip install -r requirements.txt` for source runs); zero-build frontend, no Node required |
-| Session | Must run in an **interactive local desktop session** at the **same privilege level** as Aspen Plus |
+| Dependencies | `pywin32`, `openpyxl`, `python-docx` (`pip install -r requirements.txt` for source runs); optional MCP interface also needs `requirements-mcp.txt`; zero-build frontend, no Node required |
+| Session | **Live COM capture** must run in an **interactive local desktop session** at the **same privilege level** as Aspen Plus; offline viewing, offline import, and pure calculations do not require an Aspen session |
 | Browser | A modern browser (Edge / Chrome); the Windows bundle embeds a WebView2 window and needs no browser |
 
 ## Quick Start
@@ -78,17 +79,17 @@ python -m app.api   # Opens the app window automatically (default: http://127.0.
 
 ### 2. Three-Step Workflow
 
-1. **Run Simulation**: Open your `.apw` model in Aspen Plus and finish a run.
-2. **Read Case**: Click **"Read Current Case"** in the sidebar (~15–40 s for 100 streams).
-3. **Inspect & Export**: Browse streams, equipment, flowsheets, sizing tabs, or balance reports; export Excel, Word, or AI packs from the toolbar.
-   > *Tip: the parameter tables needed by Pipe and Heat-Exchanger sizing are **bundled** under `datasets/`—no import required. To add exotic materials or company standards, import same-schema CSVs via **"Standard Tables"** (see FAQ 3).*
+1. **Prepare a Data Source (either one)**: For live capture, open a model in Aspen Plus and finish a run. For offline import, use a post-run `.bkp` saved from Aspen or a prepared CSV / ZIP / Excel layered template (Aspen does not need to be running).
+2. **Read or Import a Case**: Click **"Read Current Case"** in the sidebar for live capture (~15–40 s for 100 streams). For offline import, click **"Import Offline Case"** on the home page, choose a file (or enter an absolute local path) → review the preview → **"Confirm Import"**. Save `.apw` projects as `.bkp` in Aspen first.
+3. **Inspect & Export**: Browse streams, equipment, flowsheets, sizing tabs, or balance reports; export Excel, Word, or AI packs from the toolbar. Source badges distinguish Aspen COM captures from offline imports.
+   > *Tip: the parameter tables needed by Pipe and Heat-Exchanger sizing are **bundled** under `datasets/`—no import required. To add exotic materials or company standards, import same-schema CSVs via **"Standard Tables"** (see FAQ 3). Template columns and archive layout are listed in [Installation Guide §5.2](docs/install.md#52-离线导入工况文件).*
 
 ## Sample Data
 
-Includes a sanitized real-world abnormal snapshot (121 streams, 77 blocks, 214 connections, 401 column stages, 7 pumps, featuring a dry tray in `T0202` and non-convergence in `T0205`; see [`samples/README.md`](samples/README.md)):
+Includes a sanitized full-flowsheet snapshot (main convergence block converged, with non-fatal phase-stability warnings on some columns, overall `warning`; 121 streams, 77 blocks, 214 connections, 401 column stage records, 6 pumps, 18 components, and 2,178 stream-composition rows; see [`samples/README.md`](samples/README.md)):
 
-- **Windows Bundle**: Click **"Load Sample Case"** on the empty home screen (or run `Casebook-Desktop.exe --sample`). The existing DB is backed up to `cases.db.bak`.
-- **From Source**: Copy `samples/case-23-error.db` to `data/cases.db` and launch.
+- **Windows Bundle**: Click **"载入示例工况(无需 Aspen)"** on the empty home screen (or run `Casebook-Desktop.exe --sample`). If cases already exist, loading replaces the current database and backs up the previous one to `cases.db.bak` first.
+- **From Source**: Click the same home-page sample button or run `python -m app.api --sample` (back up `data/cases.db` first).
 
 The repository ships no `data/cases.db` (local databases are not committed); an empty database and the "No case yet" home screen on first launch are expected.
 
@@ -97,6 +98,7 @@ The repository ships no `data/cases.db` (local databases are not committed); an 
 - Case snapshots are stored locally in `data/cases.db` (SQLite) and never uploaded; see [`data/README.md`](data/README.md) for backups and the directory inventory
 - Local configuration lives in `data/config/` (`sections.json` for battery limits, `piping-classes.json` for piping classes)
 - Imported standard tables live in `data/preview/std/` and `data/preview/hx-std/`; `data/`, `model/`, and `standards/` are in `.gitignore` and not committed
+- Source file names/paths, SHA-256 fingerprints, import warnings, and gaps recorded during offline import also stay in the local case database and are never uploaded
 - Raw values and units are kept in exports; missing fields stay blank and are counted in the diagnostics
 
 ## Documentation
@@ -135,7 +137,7 @@ Casebook/
 | Command | Description |
 | :--- | :--- |
 | `python -m app.cli --list` / `--read` / `--cases` / `--show N` | Headless CLI to list models, capture, and inspect cases |
-| `python -m app.mcp.server [--db path]` / `Casebook.exe --mcp` | Start the local MCP stdio server for AI hosts (see `docs/install.md` §10 for host config) |
+| `python -m app.mcp.server [--db path]` / `Casebook-Desktop.exe --mcp` | Start the local MCP stdio server for AI hosts (see `docs/install.md` §10 for host config) |
 | `python -m tools.selftest [--db data/cases.db]` | Offline self-test entry (runs full pytest suite when available; `--db` checks a temp copy without touching the source DB) |
 | `python -m pytest tests/ -q` | Run pytest suite (filterable by domain or `-k`) |
 | `python -m tools.repair_cases [--apply]` | Recompute legacy cases offline (dry-run by default) |
@@ -150,7 +152,7 @@ Every directory has its own README; first-time code readers should start with [`
 ## Frequently Asked Questions (FAQ)
 
 <details>
-<summary><strong>1. "Read Current Case" fails to connect to Aspen Plus</strong></summary>
+<summary><strong>1. "Read Current Case" (live COM capture) fails to connect to Aspen Plus</strong></summary>
 
 Check: ① Aspen Plus has a model (`.apw`/`.bkp`) open; ② both run in an interactive local Windows session; ③ both share the same privilege level (standard vs. Administrator). Run `python tools/probe_aspen.py` to diagnose COM visibility.
 </details>
@@ -196,13 +198,15 @@ Beyond pressure thickness, corrosion allowance, and mill tolerance, Casebook app
 - Prerequisites: the standard parameter tables for Pipe sizing and Heat-Exchanger L2 are built in (compact numeric tables from GB/T 17395-2024, GB/T 20801.1-2025 and GB/T 28712.2-2023), so no user-supplied CSVs are required; pump $\text{NPSH}_a$ needs `PBUB` output (or manual $p_v$); component mass flows in balance reports need all stream compositions read
 - Piping limits: max **DN1000**; vacuum external-pressure buckling is an **elastic pre-screen only** (not a formal drawing check; use GB/T 150.3 charts above 300 °C); line friction covers only the suction/discharge circuits of the pump (**no plant-wide hydraulic balance**); GB 50235 pressure testing covers above-ground steel / nonferrous piping only (**not buried, cast-iron, or jacketed piping**)
 - Pumps & measured scope: only available $\text{NPSH}_a$ is computed; $\text{NPSH}_r$ must come from vendor curves and be entered in the ledger; COM capture is verified under `MET` / `METCBAR` unit sets, while `ENG` is derived by definition and not yet live-tested
-- Windows 10 / 11 with an interactive local desktop session only; the Aspen Plus COM interface does not exist on other platforms
+- Offline import boundaries: `.apw` projects must first be run and saved as `.bkp` in Aspen (input-only unrun backups are rejected); `.bkp` offline parsing does not extract per-tray compositions, heat-exchanger L1 property caches, or certain other fields, and standard-condition volumetric flow units are left blank and flagged; CSV / Excel template convergence is user-declared and not verified by Aspen COM
+- Windows 10 / 11 only; live COM capture requires an interactive local desktop session with Aspen Plus, whereas offline viewing, offline import, and pure calculations do not require an Aspen session
 - Bundled samples and parameter tables are for demonstration, learning, and calculation logic only; they never replace official standards or engineer review
 
 ## Release History
 
-**Latest: [v1.11.1](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.11.1)** (Full history and binaries on [Releases](https://github.com/DonkeyHeng/Casebook/releases))
+**Latest: [v1.12.0](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.12.0)** (Full history and binaries on [Releases](https://github.com/DonkeyHeng/Casebook/releases))
 
+- **v1.12.0**: Adds offline case import (post-run `.bkp` vector parsing and layered CSV / ZIP / Excel templates, preview-before-commit with file-hash verification, source badges, and null-preserving gaps), a local stdio MCP Server (14 tools with host confirmation for side effects), and service-layer refactoring of large modules plus HTTP/CLI integration. Fixes snapshot `utilities` persistence, offline exchanger hot/cold side mapping, energy streams, and multistage compressor power fallback. The bundled sample is now a converged snapshot with warnings (121 streams, 2,178 composition rows). Verified on Python 3.15: `pytest` 218 passed, `selftest` 2,353 additional harness assertions with database consistency passing, and `check_render` 317 assertions passing.
 - **v1.11.1**: L2 heat-exchanger geometry verdict badges now reveal their rationale on hover / focus—the backend adds `reasons` with severity level, reason code and actual-vs-allowable values (grouped into failed checks, capped conclusions, hints and missing data), and the UI renders them in a tooltip; old caches with only `notes` fall back to plain text. Verified: `pytest` 170, `selftest` 1878, `check_render` 315.
 
 - **v1.11.0**: Pipe and heat-exchanger sizing tables are now **bundled and zero-config**—compact numeric extracts of GB/T 17395-2024 Tables 1 & 4, GB/T 20801.1-2025 Table B.1, and the GB/T 28712.2-2023 exchanger series live under `datasets/` (numbers only, no standard text). Loading is two-tier (built-in → user): imports override matching primary keys without wiping built-ins. Added `data-manifest.md`/`sources.json` provenance and `DISCLAIMER.md`. Verified: `pytest` 170, `selftest` 1868, `check_render` 302.
@@ -231,4 +235,4 @@ This project is licensed under the [Apache License 2.0](LICENSE): free to use, m
 ## Cost
 
 - The tool is free under the Apache License 2.0; there is no cloud service and no usage fee
-- The only license you must supply is **Aspen Plus** (reading data requires an already-run licensed Aspen model)
+- **Live capture from Aspen Plus** requires your own **Aspen Plus license** and a locally completed model run; viewing saved cases, importing CSV / Excel templates, or loading the bundled sample does not launch Aspen (an offline `.bkp` itself must first be run and saved from Aspen)

@@ -40,6 +40,8 @@
      程序会把内置的示例工况装进去(121 条流股、已收敛含部分告警),
      原来的库会先备份成 cases.db.bak,不会覆盖丢数据。
      之后页面就能看到流股、设备、流程图、对比页。
+     注意:已有自建工况时先备份,载入示例会替换当前工况库
+     (原库自动另存为 cases.db.bak)。
 
      命令行方式(可选):在这个文件夹里
        按住 Shift 键 + 鼠标右键 → 「在此处打开 PowerShell 窗口」
@@ -68,7 +70,21 @@
 
  1.8 杀毒软件提示
      exe 没有代码签名,个别杀软会提示"未知程序"。
-     选择允许 / 信任即可,程序只监听本机 127.0.0.1,不往外网发数据。
+     选择允许 / 信任即可,本地服务只监听 127.0.0.1,不主动上传工况数据。
+
+ 1.9 不开 Aspen 导入离线结果
+     首页点「导入离线工况」,选择文件或填本机绝对路径:
+       - 已在 Aspen 中运行并另存的 .bkp(不支持直接导入 .apw,
+         请在 Aspen 里「另存为」.bkp;未运行的纯输入备份会被拒绝)
+       - 单文件 .csv:表头至少含 name,temperature_c,pressure_bar,
+         mass_flow_kgh(单位 ℃、bar、kg/h)
+       - 多表 .zip:根目录含 meta.csv(key,value 两列,必填
+         template_version=1)与 streams.csv
+       - 多 sheet .xlsx:含 meta(key,value)与 streams 两个表
+     点「预览解析」核对计数、收敛判定、告警与缺失项(此步不写库),
+     再点「确认导入」一次入库。缺项留空不补 0;CSV/Excel 模板声明的
+     收敛状态未经 Aspen COM 复核,界面会保留来源徽标与提示。
+     源码版在首页点同一个「导入离线工况」按钮,用法相同。
 
 --------------------------------------------------------
  2. 用源码(有 Python 的同学)
@@ -84,14 +100,18 @@
        把 python.exe / python3.exe 关掉;或者改用 py -3。
 
  2.2 装依赖
-     在这个文件夹里执行(只有两个包):
+     在这个文件夹里执行(核心运行库为 pywin32、openpyxl、python-docx,
+     完整清单以 requirements.txt 为准):
          python -m pip install -r requirements.txt
 
      国内网络慢就加清华镜像:
          python -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
 
      验证(不报错即可):
-         python -c "import win32com.client, openpyxl; print('依赖就绪')"
+         python -c "import win32com.client, openpyxl, docx; print('依赖就绪')"
+
+     如需让支持 MCP 的 AI 助手接入源码版,再额外安装一次:
+         python -m pip install -r requirements-mcp.txt
 
  2.3 启动
      双击 start.cmd(会开控制台,方便看日志),
@@ -104,7 +124,8 @@
          python -m app.api --sample        装内置示例工况,先看界面
 
  2.4 之后
-     跟第 1.5 节一样:先在 Aspen 里打开模型算完,再点「读取当前工况」。
+     实时读取跟第 1.5 节一样:先在 Aspen 里打开模型算完,再点「读取当前工况」。
+     不想开 Aspen 时,按第 1.9 节导入离线文件即可。
 
 --------------------------------------------------------
  3. 更新与卸载
@@ -168,13 +189,14 @@
  6. 常见问题
 --------------------------------------------------------
 
- 问:双击 exe 黑窗口一闪就没了?
- 答:多半是端口被占或被杀软拦。在这个文件夹里按住 Shift 右键 →
-     「在此处打开 PowerShell 窗口」,手动执行 .\Casebook.exe,
-     就能看到具体报错。也可以换端口:.\Casebook.exe --port 8001
+ 问:双击 exe 没反应或闪退?
+ 答:先看同目录 data\desktop.log 日志,或在该文件夹按住 Shift 右键 →
+     「在此处打开 PowerShell 窗口」,手动执行 .\Casebook-Desktop.exe --smoke
+     做隐藏窗口自检;若使用自行打包的带控制台浏览器版 Casebook.exe,
+     可直接运行 .\Casebook.exe 查看报错。
 
- 问:浏览器没自动打开?
- 答:手动访问 http://127.0.0.1:8000 。
+ 问:源码浏览器版没有自动打开浏览器?
+ 答:手动访问 http://127.0.0.1:8000 。桌面版使用内置 WebView2 窗口。
 
  问:点「读取当前工况」说找不到 Aspen 模型?
  答:按顺序查:① Aspen 是否已经打开并加载了 .apw;
@@ -207,9 +229,15 @@
  问:想换一台电脑继续看以前读过的工况?
  答:把 data 文件夹拷过去就行,不需要 Aspen。
 
+ 问:没有运行 Aspen,能导入之前保存的结果吗?
+ 答:可以。先在首页点「导入离线工况」,选已在 Aspen 中运行并另存的
+     .bkp,或分层 CSV / ZIP / .xlsx 模板,预览无误后点「确认导入」。
+     .apw 不能离线直读,请在 Aspen 里先「另存为」.bkp 并完成计算。
+     模板缺项留空不补 0;模板声明的收敛状态未经 Aspen COM 复核。
+
  问:想让 AI 助手直接查我的工况(MCP 接入)?
  答:支持 stdio MCP 的软件可在其配置里把 command 指到
-     Casebook.exe,args 写成 ["--mcp"](不会弹出窗口)。
+     Casebook-Desktop.exe,args 写成 ["--mcp"](不会弹出窗口)。
      查历史数据直接可用;读 Aspen、导入、导出和改配置默认
      会弹确认。加 --allow-action aspen.read 可预先只放行
      "只读 Aspen 不入库"。源码运行需先执行:
@@ -220,9 +248,10 @@
  7. 想核对下载是否完整
 --------------------------------------------------------
 
- Release 页面说明里有一行 SHA-256。下载后在这个文件夹执行:
+ Release 页面说明里列出了每个 zip 资产的大小与 SHA-256。
+ 下载后在保存 zip 的文件夹执行(把文件名换成实际下载的 zip):
 
-     certutil -hashfile Casebook.exe SHA256
+     certutil -hashfile Casebook-windows-x64.zip SHA256
 
  与页面上的值对比,一致就说明文件没坏、没被改过。
 

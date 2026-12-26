@@ -4,12 +4,12 @@
 
 **将 Aspen Plus 仿真结果转化为可检索、可对比、可导出的本地工程数据工具。**
 
-打开已运行的 Aspen 模型，点击「读取当前工况」，即可在本地窗口中一站式查看全流程流股、设备参数、塔板剖面与交互流程图，支持**多工况对比**、**管路 / 泵 / 换热器选型辅助**、**双册 Word 物能衡算报告**，以及结构化 Excel 与 AI 分析包导出。
+打开已运行的 Aspen 模型，点击「读取当前工况」，或在首页「导入离线工况」载入已运行另存的 `.bkp` 与 CSV / ZIP / Excel 模板，即可在本地窗口中一站式查看全流程流股、设备参数、塔板剖面与交互流程图，支持**多工况对比**、**管路 / 泵 / 换热器选型辅助**、**双册 Word 物能衡算报告**，以及结构化 Excel 与 AI 分析包导出。
 
 **简体中文** | [English](README-en.md)
 
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
-[![Version: v1.11.1](https://img.shields.io/badge/version-v1.11.1-0F766E)](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.11.1)
+[![Version: v1.12.0](https://img.shields.io/badge/version-v1.12.0-0F766E)](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.12.0)
 [![安装说明](https://img.shields.io/badge/安装说明-docs%2Finstall.md-4D6BFE)](docs/install.md)
 [![Built with DeepSeek Harness](https://img.shields.io/badge/built%20with-DeepSeek%20Harness-4D6BFE)](https://www.deepseek.com/en/harness/)
 
@@ -25,16 +25,17 @@
 
 Aspen Plus 的界面适合建模，不适合翻数据：核对流股组成、对比两版设计的热负荷、整理塔板剖面，往往要逐格点击复制；流程有报错时，错误散落在收敛块、模块消息与撕裂流里，很难一眼判断这次结果能不能用。Casebook 把已经存在的仿真结果读成干净、统一、可离线检索的数据：
 
-- 附着到**已经打开**的 Aspen 实例，仅读取节点值，不启动新会话、不占额外许可，不修改、重算或保存原模型
+- 实时读取附着到**已经打开**的 Aspen 实例，仅读取节点值，不启动新会话、不占额外许可，不修改、重算或保存原模型；也可直接导入已运行另存的 `.bkp` 或 CSV / Excel 模板
 - 一键把全流程读数存成本地 SQLite 快照，之后不连 Aspen 也能查看与导出
 - 单位按 Aspen 原始 `UnitString` 逐字段换算，读不到的字段留空并标记，不猜数值
-- 多工况按模型 `sha256` 关联同一模型，手工参数可追溯、可对比
+- 多工况按模型 `sha256` 关联同一模型，手工参数可追溯、可对比；离线工况额外记录来源类型与文件指纹
 
 ## 功能
 
 | 模块 | 能做什么 |
 | --- | --- |
 | 读取当前工况 | 后台分阶段提取流股、设备、连接与塔板数据，存入本地 SQLite；百条流股约 15–40 秒，有进度条与卡住提示 |
+| 导入离线工况 | 首页「导入离线工况」支持已运行的 `.bkp`、单文件 CSV、含 `meta.csv`/`streams.csv` 的 ZIP，以及多 sheet `.xlsx` 模板；先预览流股/设备计数、收敛判定、告警与缺失项，确认后才单事务入库；来源徽标与缺失值全程保留，不补 0 |
 | 流股与组成 | 温度 / 压力 / 质量流量 / 摩尔流量 / 汽化率 / 体积流量统一单位；组成按需读取并缓存（可勾选全量读取），支持 CAS 组分字典配对 |
 | 数据诊断 | 综合运行状态码、`BLKSTAT` 与撕裂流给出正常 / 告警 / 报错三态结论；沿拓扑反推受波及流股；内置全设备焓平衡自检与无反应设备摩尔守恒自检 |
 | 设备页 | 塔 / 换热 / 分离 / 反应 / 泵 / 涡轮机 / 流体输送 / 混合分流 / 其他九个页签，默认按异常优先排序；塔支持逐板温度 / 压力 / 气液流量曲线与数据表联动 |
@@ -53,10 +54,10 @@ Aspen Plus 的界面适合建模，不适合翻数据：核对流股组成、对
 | 项 | 要求 |
 | --- | --- |
 | 系统 | Windows 10 / 11 |
-| Aspen Plus | 正版 **Aspen Plus**（在 V15 实测，兼容 V11 / V12.1+ 常见节点布局）；需自备许可证 |
+| Aspen Plus | **仅实时 COM 读取需要**：正版 **Aspen Plus**（V15 实测，兼容 V11 / V12.1+ 常见节点布局），需自备许可证并先算完模型；离线导入已保存的 `.bkp`、CSV / Excel 模板或载入示例工况不需要运行 Aspen |
 | Python | 3.13 及以上（仅源码运行需要；免安装版不需要） |
-| 依赖 | `pywin32`、`openpyxl`、`python-docx`（源码运行执行 `pip install -r requirements.txt`）；前端零构建，不需要 Node |
-| 会话 | 必须在**本地真实桌面会话**中运行，并与 Aspen Plus 保持**相同的权限级别** |
+| 依赖 | `pywin32`、`openpyxl`、`python-docx`（源码运行执行 `pip install -r requirements.txt`）；可选 MCP 接口需另装 `requirements-mcp.txt`；前端零构建，不需要 Node |
+| 会话 | **实时 COM 读取**必须在**本地真实桌面会话**中运行，并与 Aspen Plus 保持**相同的权限级别**；纯离线查看、离线导入与纯计算不要求 Aspen 会话 |
 | 浏览器 | 现代浏览器（Edge / Chrome）；免安装版内置 WebView2 窗口，不依赖浏览器 |
 
 ## 快速开始
@@ -78,17 +79,17 @@ python -m app.api   # 启动后自动打开应用窗口（默认 http://127.0.0.
 
 ### 2. 三步上手
 
-1. **运行模拟**：在 Aspen Plus 中打开 `.apw` 模型并完成计算。
-2. **读取工况**：在 Casebook 左侧栏点击 **「读取当前工况」**（100 条流股约 15–40 秒）。
-3. **查阅与导出**：切换查看流股、设备、流程图、选型计算或衡算报告，右上角一键导出 Excel / Word / AI 包。
-   > *提示：管路与换热器选型所需的常用参数表已**随项目内置**（`datasets/`），无需任何导入即可直接计算；需要补充特种材料或企业标准时，再到首页「标准表」导入自定义 CSV（详见 FAQ 第 3 条）。*
+1. **准备数据源（二选一）**：实时读取时在 Aspen Plus 中打开模型并完成计算；离线导入时可使用已在 Aspen 中运行并另存的 `.bkp`，或整理好的 CSV / ZIP / Excel 分层模板（无需打开 Aspen）。
+2. **读取或导入工况**：实时读取在左侧栏点击 **「读取当前工况」**（100 条流股约 15–40 秒）；离线导入在首页点击 **「导入离线工况」**，选择文件（或填本机绝对路径）→ 核对预览 → **「确认导入」**。注意 `.apw` 工程文件需先在 Aspen 中「另存为」`.bkp`。
+3. **查阅与导出**：切换查看流股、设备、流程图、选型计算或衡算报告，右上角一键导出 Excel / Word / AI 包；列表与详情中的来源徽标可区分 Aspen COM 实时读取与离线文件导入。
+   > *提示：管路与换热器选型所需的常用参数表已**随项目内置**（`datasets/`），无需任何导入即可直接计算；需要补充特种材料或企业标准时，再到首页「标准表」导入自定义 CSV（详见 FAQ 第 3 条）。模板列名与打包格式见 [安装说明 §5.2](docs/install.md#52-离线导入工况文件)。*
 
 ## 样本数据
 
-内置一组真实异常工况快照（121 条流股、77 个模块、214 条连接、401 条塔板记录、7 台泵，含 `T0202` 干板与 `T0205` 组分不收敛，详情见 [`samples/README.md`](samples/README.md)）：
+内置一份已脱敏的全流程工况快照（主收敛块已收敛、部分塔带非致命相稳定性告警，整体判定为 `warning`；121 条流股、77 个模块、214 条连接、401 条塔板记录、6 台泵、18 个组分及 2178 条流股组成，详情见 [`samples/README.md`](samples/README.md)）：
 
-- **免安装版**：在空库首页点击 **「载入示例工况」**（或运行 `Casebook-Desktop.exe --sample`），原库自动备份为 `cases.db.bak`。
-- **源码运行**：将 `samples/case-23-error.db` 复制为 `data/cases.db` 后启动即可。
+- **免安装版**：在空库首页点击 **「载入示例工况(无需 Aspen)」**（或运行 `Casebook-Desktop.exe --sample`）。若已有工况，按钮会替换当前库并先把原库备份为 `cases.db.bak`。
+- **源码运行**：同样可在首页点击示例按钮或运行 `python -m app.api --sample`（先备份 `data/cases.db`）。
 
 仓库不带 `data/cases.db`（本地库不入库），首次打开是空库、首页提示「还没有工况」是正常现象。
 
@@ -97,6 +98,7 @@ python -m app.api   # 启动后自动打开应用窗口（默认 http://127.0.0.
 - 工况快照在本地 `data/cases.db`（SQLite），不上传、不外传；备份与目录清单见 [`data/README.md`](data/README.md)
 - 本机配置在 `data/config/`（工段边界 `sections.json`、管道等级表 `piping-classes.json`）
 - 导入的标准表在 `data/preview/std/` 与 `data/preview/hx-std/`；`data/`、`model/`、`standards/` 均写入 `.gitignore`，不入库
+- 离线导入的来源文件路径/名称、SHA-256 指纹、导入告警与缺失项记录也只保存在本机工况库中，用于追溯来源，不上传
 - 原始值与原始单位保留在导出物里；读不到的字段留空并在「单位诊断」里计数
 
 ## 文档
@@ -135,7 +137,7 @@ Casebook/
 | 命令 | 用途 |
 | :--- | :--- |
 | `python -m app.cli --list` / `--read` / `--cases` / `--show N` | 命令行列出模型、读取工况与查看明细 |
-| `python -m app.mcp.server [--db path]` / `Casebook.exe --mcp` | 启动本地 MCP stdio 服务供 AI 宿主接入（配置见 `docs/install.md` §10） |
+| `python -m app.mcp.server [--db path]` / `Casebook-Desktop.exe --mcp` | 启动本地 MCP stdio 服务供 AI 宿主接入（配置见 `docs/install.md` §10） |
 | `python -m tools.selftest [--db data/cases.db]` | 离线自测统一入口（优先经 pytest 跑全部用例；`--db` 在临时副本上做库一致性只读检查） |
 | `python -m pytest tests/ -q` | pytest 回归测试入口（支持按域或 `-k` 筛选） |
 | `python -m tools.repair_cases [--apply]` | 规则升级后离线回算历史工况（默认 dry-run） |
@@ -150,7 +152,7 @@ Casebook/
 ## 常见问题 (FAQ)
 
 <details>
-<summary><strong>1. 点击「读取当前工况」提示无法连接到 Aspen？</strong></summary>
+<summary><strong>1. 点击「读取当前工况」（实时 COM 读取）提示无法连接到 Aspen？</strong></summary>
 
 依次排查：① Aspen Plus 已打开目标模型（`.apw`/`.bkp`）；② 运行在本地真实桌面会话（非受限远程/沙箱）；③ Casebook 与 Aspen Plus 权限级别一致（同为普通用户或同为管理员）。可运行 `python tools/probe_aspen.py` 排查 COM 状态。
 </details>
@@ -196,13 +198,15 @@ Casebook/
 - 前置依赖：管路与换热器 L2 所需的标准参数表已内置（GB/T 17395-2024、GB/T 20801.1-2025、GB/T 28712.2-2023 的精简数值表），无需自备即可计算；泵 $\text{NPSH}_a$ 需模型输出 `PBUB`（或手填 $p_v$）；物料衡算各组分质量流量需读取全部流股组成
 - 管路边界：最大支持 **DN1000**；真空外压失稳仅作弹性屈曲初筛（**非正式施工图校核**，超 300 ℃ 须按 GB/T 150.3 图表法重算）；沿程阻力仅算泵两侧管段，**不涉及全厂管网水力平衡**；GB 50235 试压仅覆盖地上钢 / 有色金属管道，**未覆盖埋地 / 铸铁 / 夹套管**
 - 泵与实测边界：仅算装置侧 $\text{NPSH}_a$，$\text{NPSH}_r$ 需查厂商样本填入台账；COM 采集已在 `MET` / `METCBAR` 单位集实测，`ENG` 单位集按定义推导尚未实测
-- 仅支持 Windows 10 / 11 与本地真实桌面会话；Aspen Plus 的 COM 接口不存在于其它平台
+- 离线导入边界：不支持直接导入 `.apw`（需先在 Aspen 中运行并另存 `.bkp`），未运行的纯输入 `.bkp` 会被拒绝；`.bkp` 离线解析暂不提取逐板组成、换热器 L1 物性缓存等部分字段，未识别的标准状态体积流量单位留空并记入单位缺口；CSV / Excel 模板的收敛状态由填写者声明，未经 Aspen COM 复核
+- 软件运行于 Windows 10 / 11；只有实时 COM 读取要求本地真实桌面会话并连接 Aspen Plus，纯离线查看、离线导入与纯计算不要求 Aspen 会话
 - 内置示例与参数表仅用于演示、学习与计算逻辑运行，不能替代官方标准与工程师校核
 
 ## 版本演进
 
-**当前最新版本：[v1.11.1](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.11.1)**（完整历史变更与安装包见 [Releases](https://github.com/DonkeyHeng/Casebook/releases)）
+**当前最新版本：[v1.12.0](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.12.0)**（完整历史变更与安装包见 [Releases](https://github.com/DonkeyHeng/Casebook/releases)）
 
+- **v1.12.0**：新增离线工况导入（已运行 `.bkp` 向量解析与分层 CSV / ZIP / Excel 模板，预览确认、文件哈希校验、来源徽标、缺失不补 0）、本地 stdio MCP Server（14 个工具，含宿主确认审批），并完成服务层抽象与大模块拆分、HTTP/CLI 接入服务层；同步修正快照 `utilities` 入库格式、离线换热器冷热侧回填与能流股/多级压缩机功率解析。内置示例更新为 121 流股、含 2178 条组成的收敛告警快照。实测 `pytest` 218 条通过、`selftest` 新增 harness 断言 2353 条且库内一致性通过、`check_render` 317 条断言通过（Python 3.15）。
 - **v1.11.1**：换热 L2 几何初选的「判定」徽标支持悬停 / 聚焦查看判定依据——后端判定结果补充带等级、原因码与实值的 `reasons`（未通过原因 / 结论封顶 / 其它提示 / 缺失项分段），前端以气泡展示压降、面积裕度、F_T 等实值与允许值；旧缓存仅有 `notes` 时退回纯文本。实测 `pytest` 170、`selftest` 1878、`check_render` 315 全过。
 - **v1.11.0**：管路与换热器选型参数表改为**仓库内置、开箱即用**——GB/T 17395-2024 表 1/表 4、GB/T 20801.1-2025 表 B.1、GB/T 28712.2-2023 换热器系列的精简数值表放入 `datasets/`（只含数值，不含原文），启动按「内置 → 用户」两级加载，导入只覆盖同名主键、不冲掉内置行；新增 `data-manifest.md`/`sources.json` 溯源与 `DISCLAIMER.md`。实测 `pytest` 170、`selftest` 1868、`check_render` 302 全过。
 - **v1.10.1**：换热器公用工程侧不再一律停在缺数据——读取 `UTILITY_TYPE` 与公用工程进出口焓，显热侧 cp 由实测焓差/温差反推、λ/μ/ρ 取内置饱和水表，等温蒸汽按 Nusselt 冷凝式估膜系数（结论封顶为参考）；设备耗量按 $|Q|/|\Delta h|$ 折算，不受管网总循环量影响。旧快照无焓差时保留原缺数据兜底。实测 `pytest` 167、`selftest` 1854、`check_render` 302 全过。
@@ -228,4 +232,4 @@ Casebook/
 ## 成本
 
 - 本工具免费，采用 Apache License 2.0；没有云端服务，也不产生任何使用费用
-- 唯一需要自备的是 **Aspen Plus 许可证**（读取数据必须先有已跑好的正版 Aspen 模型）
+- **实时连接 Aspen 读取**需要自备 **Aspen Plus 许可证**并在本机跑好模型；离线查看已存工况、导入 CSV / Excel 模板、载入内置示例均不需要运行 Aspen（离线 `.bkp` 文件本身需事先在 Aspen 中运行并另存）
