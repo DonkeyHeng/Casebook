@@ -12,11 +12,16 @@
   (如 `(D=22,U=4)='C'`、`(20,5)='bar'`、`(10,3)='kg/hr'`、`(11,3)='kmol/hr'`、`(12,3)='l/min'`);
   数值本身按模型当前单位集以该单位存储。**不存在脱离量纲的全局 `<N> → 单位` 字典**
   (`<3>` 在不同量纲下分别是 K / atm / kg/hr 等)。
-* 真实 `.bkp` 的流股数值是 `STR_MAIN` / `RES_STR` 等 `LSET`/`IDSET` 定义的**位置向量**
-  (`DSET STREAM MATERIAL <位号> RES_STR @L_... (...)`),不是本解析器假设的
-  `TEMP value <tag>` 键值行;实测当前解析器在真实文件上会按子记录重复计流股且取不到温度压力。
-  因此 `_BKP_UNIT_BY_TAG` 仅为**合成测试夹具约定**,`unit_dict_status` 保持 `"synthetic_unverified"`;
-  真实 `.bkp` 离线导入需按 `IDSET`/`LSET`/`UNITSET` 重写解析器后再标定,绝不把合成约定冒充已验证。
+* 两条解析路径按文件自带 schema 分流(不混用):
+  - **真实向量模式**(含 `IDSET`/`LSET` 定义):按流式顺序展开 `LSET`/`IDSET` 字段表,
+    解析 `RES_STR` 六项标量、`STRM_XY` 组成(X/Y/MASSFLOW 分片)、`STRM_UPP` 泡点压力与粘度、
+    `BLKIN`/`BLKOUT` 连接、`BLKSTAT`/`BLKMSG` 设备状态与消息,以及 `IDSET` 属性编号对应的运行状态码;
+    单位按 `(量纲 D, 变体 U)` 查 `bkp_unit_table`(Aspen 内置 `Unit Table` 纯常量)并用
+    `app.aspen.units.convert` 换算到 canonical 单位。该路径已用在线只读 COM `reader.read_case`
+    做黄金对拍,`unit_dict_status="unit_table_com41_verified"`。塔板剖面与 `PER_ERROR`
+    字符串索引序列不在本模式解析范围内(`judge()` 判定不使用 `PER_ERROR`),记缺口/告警说明。
+  - **合成夹具兼容模式**(无 `IDSET`/`LSET` 定义):沿用早期 `TEMP value <tag>` 键值行解析器,
+    `_BKP_UNIT_BY_TAG` 仅作**合成测试夹具约定**,`unit_dict_status="synthetic_unverified"`。
 * 结果段硬闸:缺 `DSET STREAM` 或缺 `DSET BLOCK` 一律 422 拒绝,不导入空壳工况。
 * `DSET CONVERGENCE` 的有无**不参与**收敛判定;收敛结论交给 `reader_convergence.judge()`,
   无 RUNSTATUS 状态码时强制降为 warning,绝不给空 codes 默认绿勾。
@@ -32,9 +37,12 @@ import time
 from pathlib import Path
 from typing import Any
 
+from app.aspen import balance as balance_rules
+from app.aspen import units as unit_rules
 from app.aspen.reader_convergence import judge, mark_empty, value_coverage
 from app.aspen.reader_fields import RUN_STATUS_FIELDS
 from app.provenance import SourceInfo, SourceKind
+from app.services.bkp_unit_table import unit_label
 from app.services.errors import ErrorCode, ServiceError
 from app.services.sources import (
     ProgressCallback,
@@ -564,12 +572,22 @@ class AspenBkpSourceAdapter:
         has_block_dset = False
         current_header: str | None = None
         current_lines: list[str] = []
+        uset_parts: list[str] = []
+        in_uset = False
         with p.open("r", encoding="utf-8", errors="replace") as fp:
             for raw_line in fp:
                 stripped = raw_line.strip()
                 if not stripped:
                     continue
-                if stripped.startswith("DSET"):
+                if in_uset:
+                    uset_parts.append(stripped)
+                    if ")" in stripped:
+                        in_uset = False
+                elif "UNITSET " in stripped and "BASESET" in stripped:
+                    uset_parts = [stripped[stripped.index("UNITSET ") :]]
+                    if ")" not in stripped:
+                        in_uset = True
+                if stripped.startswith(("DSET", "IDSET", "LSET")):
                     if current_header is not None:
                         records.append((current_header, current_lines))
                     current_header = stripped
@@ -590,6 +608,9 @@ class AspenBkpSourceAdapter:
                 ErrorCode.SOURCE_INVALID,
                 status=422,
             )
+
+        if _is_vector_bkp(records):
+            return _read_vector_bkp_bundle(p, records, " ".join(uset_parts), sha256)
 
         streams: list[dict] = []
         blocks: list[dict] = []
@@ -701,3 +722,637 @@ class AspenBkpSourceAdapter:
             extra={"parser": "bkp-offline", "unit_dict_status": "synthetic_unverified"},
         )
         return SnapshotBundle(snapshot=snapshot, source=source, warnings=tuple(warnings))
+
+
+# ---------------------------------------------------------------------------
+# 真实 .bkp 向量解析(IDSET / LSET / UNITSET + (量纲 D, 变体 U) 单位表)
+# 属性编号取自 Aspen 官方 rcpropnu.dat,并已与在线 COM 快照逐项对拍验证(2026-12-26)。
+# ---------------------------------------------------------------------------
+
+UNIT_TABLE_VERIFIED_STATUS = "unit_table_com41_verified"
+
+_VEC_STREAM_PROPS: dict[int, tuple[str, str]] = {
+    7001: ("temperature_c", "temperature"),  # TEMP
+    7002: ("pressure_bar", "pressure"),  # PRES
+    8103: ("mass_flow_kgh", "mass_flow"),  # MASSFLOW
+    204: ("vol_flow_m3h", "volume_flow"),  # VOLFLOW
+    8101: ("mole_flow_kmolh", "mole_flow"),  # MOLEFLOW
+    7003: ("vap_frac", "fraction"),  # VFRAC(无量纲,无单位标签)
+}
+
+# (canonical 字段, 量纲 quantity, 属性 key, IDSET 量纲 dim 或 None, 允许的子记录集合)
+# 按优先级先后排列,高优先级已填值时低优先级不再覆盖。
+_VEC_BLOCK_RULES: tuple[tuple[str, str, int, int | None, frozenset[str] | None], ...] = (
+    ("power_kw", "power", 16, 19, frozenset({"RES_W"})),  # BRAKE_POWER
+    ("power_kw", "power", 17, 19, frozenset({"RES_W"})),  # ELEC_POWER
+    ("duty_kw", "power", 1, 13, frozenset({"RES_Q"})),  # QCALC
+    ("duty_kw", "power", 944, 13, frozenset({"HTX_RES", "DET-RES1"})),  # HX_DUTY
+    ("reb_duty_kw", "power", 7, 13, frozenset({"RES_D", "RESD"})),  # REB_DUTY
+    ("cond_duty_kw", "power", 8, 13, frozenset({"RES_D", "RESD"})),  # COND_DUTY
+    ("area_m2", "area", 945, 1, frozenset({"HTX_RES"})),  # HX_AREAC
+    ("area_m2", "area", 946, 1, frozenset({"HTX_RES", "DET-RES1"})),  # HX_AREAP
+    ("head_m", "length", 30119, 33, frozenset({"RES_W"})),  # HEAD_CAL
+    ("flow_m3h", "volume_flow", 19, 12, frozenset({"RES_W"})),  # VFLOW
+    ("pump_eff", "fraction", 21, None, frozenset({"RES_W"})),  # CEFF
+)
+
+# judge() 实际使用的运行状态属性 ID(rcpropnu.dat 官方名);PER_ERROR 不参与判定故不解析。
+_VEC_CODE_BY_PROP: dict[int, str] = {
+    130: "RSTAT",
+    126: "CVSTAT",
+    128: "CSSTAT",
+    125: "UOSSTAT",
+    272: "PPSTAT",
+    127: "SENSSTAT",
+    115: "ITSTAT",
+}
+_VEC_STATUS_GROUP_KEYS = frozenset({125, 126, 127, 128, 129, 130})
+
+_VEC_COMMON_BLOCK_TYPES: dict[str, str] = {
+    "HEATER": "Heater",
+    "HEATX": "HeatX",
+    "MHEATX": "MHeatX",
+    "RADFRAC": "RadFrac",
+    "PUMP": "Pump",
+    "MIXER": "Mixer",
+    "FSPLIT": "FSplit",
+    "FLASH2": "Flash2",
+    "FLASH3": "Flash3",
+    "VALVE": "Valve",
+    "COMPR": "Compr",
+    "MCOMPR": "MCompr",
+    "RPLUG": "RPlug",
+    "RSTOIC": "RStoic",
+    "REQUIL": "REquil",
+    "RGIBBS": "RGibbs",
+    "DECANTER": "Decanter",
+}
+
+# 保留带引号字符串(内部可含空格)的 token 正则,保证与 IDSET 字段表逐项对齐
+_VEC_TOKEN_RE = re.compile(r'"[^"]*"|<[^<>]*>|[^\s()]+')
+
+_UNIT_LABEL_ALIASES: dict[str, str] = {
+    "watt": "w",
+    "kg/sec": "kg/s",
+    "kmol/sec": "kmol/s",
+    "cum/sec": "m3/s",
+    "gm/sec": "g/s",
+    "n/sqm": "pa",
+}
+
+# 纯算术确定的少量额外单位因子(系数, 偏移):目标值 = 原值 * 系数 + 偏移。
+# 像 MMscmh(标况体积流量,依赖标准状态基准)这类非纯换算标签**故意不放**,留给 unit_gaps 报告。
+_UNIT_EXTRA_FACTORS: dict[tuple[str, str], tuple[float, float]] = {
+    ("power", "mmkcal/hr"): (1163.0, 0.0),  # 1 kcal(IT)/hr = 0.001163 kW,1 MMkcal/hr = 10^6 kcal/hr
+    ("mole_flow", "mol/min"): (0.06, 0.0),  # 60 s/min ÷ 1000 mol/kmol
+}
+
+
+def _is_vector_bkp(records: list[tuple[str, list[str]]]) -> bool:
+    has_idset = any(h.startswith("IDSET ") for h, _ in records)
+    has_lset = any(h.startswith("LSET ") for h, _ in records)
+    return has_idset and has_lset
+
+
+def _idset_inner(record_text: str) -> str:
+    first = record_text.find("(")
+    second = record_text.find("(", first + 1) if first >= 0 else -1
+    last = record_text.rfind(")")
+    if first < 0 or second < 0 or last <= second:
+        return ""
+    return record_text[second + 1 : last]
+
+
+def _idset_items(inner: str) -> list[dict[str, Any]]:
+    toks = inner.split()
+    out: list[dict[str, Any]] = []
+    i = 0
+    while i < len(toks):
+        t = toks[i]
+        if t.startswith("<") and t.endswith(">"):
+            i += 1
+            continue
+        key: Any = int(t) if re.fullmatch(r"-?\d+", t) else t
+        i += 1
+        star: str | None = None
+        dim: int | None = None
+        if i < len(toks) and toks[i].startswith("*"):
+            star = toks[i][1:]
+            i += 1
+        if i < len(toks) and toks[i].startswith("<") and toks[i].endswith(">"):
+            ds = toks[i][1:-1]
+            dim = int(ds) if ds.lstrip("-").isdigit() else None
+            i += 1
+        out.append({"key": key, "star": star, "dim": dim})
+    return out
+
+
+def _exp_lset(
+    name: str,
+    lsets: dict[str, str],
+    idsets: dict[str, str],
+    depth: int = 0,
+) -> list[dict[str, Any]] | None:
+    """展开扁平 LSET 引用表;含嵌套括号时返回 None(调用方按 len 对齐校验,绝不猜位置)。"""
+    if depth > 15 or name not in lsets:
+        return None
+    s = lsets[name]
+    body = s[s.index("(") + 1 : s.rindex(")")].strip()
+    if "(" in body:
+        return None
+    out: list[dict[str, Any]] = []
+    for tok in body.split():
+        if tok in ("&",) or not tok.startswith("%"):
+            continue
+        ref = tok[1:]
+        if ref in idsets:
+            out.extend(_idset_items(_idset_inner(idsets[ref])))
+        elif ref in lsets:
+            sub = _exp_lset(ref, lsets, idsets, depth + 1)
+            if sub is None:
+                return None
+            out.extend(sub)
+        else:
+            return None
+    return out
+
+
+def _lset_label_from_header(tokens: list[str]) -> str:
+    return next((t[1:] for t in tokens if t.startswith("@")), "")
+
+
+def _split_val_tags(inner: str) -> list[tuple[str, int | None]]:
+    """把 `(...) ` 内部拆成 (值 token, 紧随的数值标签) 对;字符串 token 也占一个槽位。"""
+    vals: list[tuple[str, int | None]] = []
+    for tok in _VEC_TOKEN_RE.findall(inner):
+        if tok.startswith("<") and tok.endswith(">"):
+            tg = tok[1:-1]
+            if tg.lstrip("-").isdigit() and vals and vals[-1][1] is None:
+                vals[-1] = (vals[-1][0], int(tg))
+            continue
+        vals.append((tok, None))
+    return vals
+
+
+def _numf(token: str) -> float | None:
+    clean = _unquote(token)
+    if clean in _OVERFLOW_TOKENS or not clean:
+        return None
+    try:
+        return float(_FORTRAN_EXP.sub("E", clean))
+    except ValueError:
+        return None
+
+
+def _unit_variant_for(dim: int | None, tag: int | None, unitset: list[int]) -> int | None:
+    if tag is not None:
+        return tag
+    if dim is not None and 1 <= dim <= len(unitset):
+        return unitset[dim - 1]
+    return None
+
+
+def _convert_vec(
+    qty: str,
+    raw: float | None,
+    label: str | None,
+    field: str,
+    gaps: list[dict],
+    ug_count: list[int],
+    ug_units: set[str],
+) -> float | None:
+    if raw is None:
+        return None
+    if qty == "fraction":
+        return raw
+    if label is None:
+        ug_count[0] += 1
+        _gap(gaps, {"code": "unit_tag_missing", "field": field})
+        return None
+    # Unit Table 标签写法到 units.py 表内键的少量同义对齐(不猜未知单位)
+    key_lbl = label.lower()
+    extra = _UNIT_EXTRA_FACTORS.get((qty, key_lbl))
+    if extra is not None:
+        return raw * extra[0] + extra[1]
+    conv_label = _UNIT_LABEL_ALIASES.get(key_lbl, label)
+    cv = unit_rules.convert(qty, raw, conv_label)
+    if cv is None:
+        ug_count[0] += 1
+        ug_units.add(label)
+        _gap(gaps, {"code": "unit_unrecognized", "field": field, "unit": label})
+    return cv
+
+
+def _parse_unitset_vector(uset_text: str) -> list[int]:
+    open_i = uset_text.find("(")
+    if open_i < 0:
+        return []
+    close_i = uset_text.find(")", open_i + 1)
+    inner = uset_text[open_i + 1 : close_i] if close_i > open_i else uset_text[open_i + 1 :]
+    out: list[int] = []
+    for tok in inner.split():
+        if re.fullmatch(r"\d+", tok):
+            out.append(int(tok))
+    return out
+
+
+def _read_vector_bkp_bundle(
+    p: Path,
+    records: list[tuple[str, list[str]]],
+    uset_text: str,
+    sha256: str,
+) -> SnapshotBundle:
+    warnings: list[str] = []
+    gaps: list[dict] = []
+    ug_count = [0]
+    ug_units: set[str] = set()
+    unitset = _parse_unitset_vector(uset_text)
+
+    idsets: dict[str, str] = {}
+    lsets: dict[str, str] = {}
+    ncc_names: list[str] = []
+    cas_list: list[str] = []
+    # 流股与设备按文件出现顺序聚合子记录,每条记录留存当时的 IDSET 展开结果
+    stream_recs: dict[str, dict[str, tuple[str, list[dict] | None, str]]] = {}
+    block_recs: dict[str, list[tuple[str, str, list[dict] | None, str, str]]] = {}
+    run_records: list[tuple[str, str, str, list[dict] | None]] = []
+
+    for header, lines in records:
+        full = " ".join([header, *lines]) if lines else header
+        if header.startswith("IDSET "):
+            name = header.split()[1]
+            idsets[name] = full
+            if name in ("ID_NCC", "ID_NCCNS") and not ncc_names:
+                ncc_names = [str(it["key"]) for it in _idset_items(_idset_inner(full))]
+            continue
+        if header.startswith("LSET "):
+            lsets[header.split()[1]] = full
+            continue
+        if not header.startswith("DSET "):
+            continue
+        toks = header.split()
+        top = toks[1] if len(toks) > 1 else ""
+        inner = full[full.index("(") + 1 : full.rindex(")")] if "(" in full and ")" in full else ""
+        lbl = _lset_label_from_header(toks)
+        ex = _exp_lset(lbl, lsets, idsets) if lbl else None
+        if top == "STREAM" and len(toks) >= 5:
+            stype, sname, sub = toks[2], toks[3], toks[4]
+            stream_recs.setdefault(sname, {})[sub] = (stype, ex, inner)
+        elif top == "BLOCK" and len(toks) >= 5:
+            btype, bname, sub = toks[2], toks[3], toks[4]
+            block_recs.setdefault(bname, []).append((btype, sub, ex, inner, lbl))
+        elif top == "CASN" and not cas_list:
+            cas_list = re.findall(r'"([^"]*)"', inner)
+        elif top in ("RUN-STATUS", "SPSTAT"):
+            run_records.append((top, toks[2] if len(toks) > 2 else "", inner, ex))
+
+    if not ncc_names:
+        warnings.append("未在 IDSET 中找到组分列表 ID_NCC,组成向量已跳过")
+    ncc = len(ncc_names)
+    streams: list[dict] = []
+    stream_by_name: dict[str, dict] = {}
+    for sname, subd in stream_recs.items():
+        stype = next(iter(subd.values()))[0]
+        s: dict[str, Any] = {
+            "name": sname,
+            "stream_type": stype,
+            "temperature_c": None,
+            "pressure_bar": None,
+            "mass_flow_kgh": None,
+            "mole_flow_kmolh": None,
+            "vol_flow_m3h": None,
+            "vap_frac": None,
+            "enthalpy_kjkg": None,
+            "enthalpy_kjkmol": None,
+            "enthalpy_flow_kw": None,
+            "composition": [],
+            "raw": {},
+        }
+        _pbub_liq = None
+        _mu_liq = None
+        _mu_vap = None
+        if "RES_STR" in subd:
+            _, ex, inner = subd["RES_STR"]
+            vals = _split_val_tags(inner)
+            if ex and len(ex) == len(vals):
+                for item, (vt, tag) in zip(ex, vals, strict=True):
+                    spec = _VEC_STREAM_PROPS.get(item["key"])
+                    if spec is None:
+                        continue
+                    fld, qty = spec
+                    raw_v = _numf(vt)
+                    if raw_v is None and vt in _OVERFLOW_TOKENS:
+                        _gap(gaps, {"code": "overflow_value", "field": fld, "stream": sname})
+                    dim = item["dim"]
+                    uv = _unit_variant_for(dim, tag, unitset)
+                    lbl_u = unit_label(dim, uv)
+                    if fld == "vap_frac":
+                        s[fld] = raw_v
+                    else:
+                        s[fld] = _convert_vec(qty, raw_v, lbl_u, fld, gaps, ug_count, ug_units)
+            else:
+                _gap(gaps, {"code": "vector_layout_mismatch", "stream": sname, "record": "RES_STR"})
+        else:
+            _gap(gaps, {"code": "stream_summary_missing", "stream": sname})
+
+        if ncc and "STRM_XY" in subd:
+            vals = [_numf(vt) for vt, _ in _split_val_tags(subd["STRM_XY"][2])]
+            tags = [tg for _, tg in _split_val_tags(subd["STRM_XY"][2])]
+            if len(vals) >= 5 * ncc:
+                for j, cn in enumerate(ncc_names):
+                    mf_tag = tags[4 * ncc + j]
+                    mf_label = unit_label(10, _unit_variant_for(10, mf_tag, unitset))
+                    mf = _convert_vec(
+                        "mass_flow",
+                        vals[4 * ncc + j],
+                        mf_label,
+                        "composition_mass_flow",
+                        gaps,
+                        ug_count,
+                        ug_units,
+                    )
+                    s["composition"].append(
+                        {
+                            "component": cn,
+                            "x_liq": vals[j],
+                            "y_vap": vals[3 * ncc + j],
+                            "mass_flow_kgh": mf,
+                        }
+                    )
+        if "STRM_UPP" in subd:
+            # STRM_UPP 实测 26 槽位布局:0..3 为汽相 (PBUB,MUMX,CPMX,KMX),22..25 为液相同序四元组
+            vals = _split_val_tags(subd["STRM_UPP"][2])
+            if len(vals) == 26:
+                vt_p, tag_p = vals[22]
+                _pbub_liq = _convert_vec(
+                    "pressure",
+                    _numf(vt_p),
+                    unit_label(20, _unit_variant_for(20, tag_p, unitset)),
+                    "PBUB_liq",
+                    gaps,
+                    ug_count,
+                    ug_units,
+                )
+                vt_l, tag_l = vals[23]
+                _mu_liq = _convert_vec(
+                    "viscosity",
+                    _numf(vt_l),
+                    unit_label(26, _unit_variant_for(26, tag_l, unitset)),
+                    "MUMX_liq",
+                    gaps,
+                    ug_count,
+                    ug_units,
+                )
+                vt_v, tag_v = vals[1]
+                _mu_vap = _convert_vec(
+                    "viscosity",
+                    _numf(vt_v),
+                    unit_label(26, _unit_variant_for(26, tag_v, unitset)),
+                    "MUMX_vap",
+                    gaps,
+                    ug_count,
+                    ug_units,
+                )
+        s["_pbub_liq"] = _pbub_liq
+        s["_mu_liq"] = _mu_liq
+        s["_mu_vap"] = _mu_vap
+        streams.append(s)
+        stream_by_name[sname] = s
+
+    blocks: list[dict] = []
+    connections: list[dict] = []
+    conn_seen: set[tuple[str, str, str]] = set()
+    for bname, recs in block_recs.items():
+        raw_type = recs[0][0]
+        b: dict[str, Any] = {
+            "name": bname,
+            "type": _VEC_COMMON_BLOCK_TYPES.get(raw_type.upper(), raw_type.title()),
+            "status": 0,
+            "message": None,
+            "raw": {},
+        }
+        for col in (
+            "duty_kw",
+            "power_kw",
+            "reb_duty_kw",
+            "cond_duty_kw",
+            "area_m2",
+            "head_m",
+            "flow_m3h",
+            "pump_eff",
+            "nstage",
+        ):
+            b[col] = None
+        # 展开并按对齐长度过滤后的子记录缓存,供优先级规则多次查询
+        aligned: list[tuple[str, list[tuple[dict[str, Any], tuple[str, int | None]]]]] = []
+        for _btype, sub, ex, inner, _lbl in recs:
+            vals = _split_val_tags(inner)
+            if sub == "BLKSTAT" and vals:
+                st_v = _numf(vals[0][0])
+                if st_v is not None:
+                    b["status"] = int(st_v)
+            elif sub == "BLKMSG":
+                msgs = [_unquote(m) for m in re.findall(r'"[^"]*"', inner) if _unquote(m)]
+                if msgs:
+                    b["message"] = "; ".join(msgs)
+            if sub in ("BLKIN", "BLKOUT"):
+                direction = "in" if sub == "BLKIN" else "out"
+                for vt, _ in vals:
+                    st = _unquote(vt)
+                    if st in stream_by_name and (bname, direction, st) not in conn_seen:
+                        conn_seen.add((bname, direction, st))
+                        connections.append(
+                            {
+                                "block": bname,
+                                "direction": direction,
+                                "stream": st,
+                                "side": None,
+                                "port": None,
+                                "stage": None,
+                                "source": "bkp",
+                                "seq": len(connections),
+                            }
+                        )
+            if ex is not None and len(ex) == len(vals):
+                aligned.append((sub, list(zip(ex, vals, strict=True))))
+        for fld, qty, prop_id, dim_want, allowed_subs in _VEC_BLOCK_RULES:
+            if b[fld] is not None:
+                continue
+            for sub, pairs in aligned:
+                if allowed_subs is not None and sub not in allowed_subs:
+                    continue
+                found_v = False
+                for item, (vt, tag) in pairs:
+                    if item["key"] != prop_id or item["dim"] != dim_want:
+                        continue
+                    raw_v = _numf(vt)
+                    if raw_v is None:
+                        continue
+                    dim = item["dim"]
+                    lbl_u = unit_label(dim, _unit_variant_for(dim, tag, unitset)) if dim else None
+                    b[fld] = _convert_vec(qty, raw_v, lbl_u, fld, gaps, ug_count, ug_units)
+                    found_v = b[fld] is not None
+                    break
+                if found_v:
+                    break
+        blocks.append(b)
+
+    stream_names = set(stream_by_name)
+    block_names = {b["name"] for b in blocks}
+    valid_conns = [
+        c for c in connections if c["block"] in block_names and c["stream"] in stream_names
+    ]
+    if not valid_conns:
+        _gap(gaps, {"code": "topology_missing"})
+    for s in streams:
+        if s.get("vap_frac") is not None and not (-1e-6 <= s["vap_frac"] <= 1 + 1e-6):
+            warnings.append(f"流股 {s['name']}: vap_frac 超出 0-1 范围,请核对")
+
+    # 泵 p_v / 进口粘度与进出口压力按连接取进口流股值(与 COM 读取口径一致:液相 PBUB 为 p_v)
+    in_by_block: dict[str, list[str]] = {}
+    out_by_block: dict[str, list[str]] = {}
+    for c in valid_conns:
+        if c["direction"] == "in":
+            in_by_block.setdefault(c["block"], []).append(c["stream"])
+        else:
+            out_by_block.setdefault(c["block"], []).append(c["stream"])
+    for b in blocks:
+        if (b.get("type") or "").lower() == "pump":
+            in_streams = [stream_by_name[n] for n in in_by_block.get(b["name"], [])]
+            in_s = in_streams[0] if in_streams else None
+            if in_s is not None:
+                pv = in_s.get("_pbub_liq")
+                if pv is not None:
+                    b["pv_bar"] = pv
+                    b["pv_source"] = "aspen_bkp"
+                mu = in_s.get("_mu_liq")
+                if mu is None:
+                    mu = in_s.get("_mu_vap")
+                if mu is not None:
+                    b["mu_cp"] = mu
+                if b.get("p_in_bar") is None:
+                    b["p_in_bar"] = in_s.get("pressure_bar")
+            out_s_list = [stream_by_name[n] for n in out_by_block.get(b["name"], [])]
+            if out_s_list and b.get("p_out_bar") is None:
+                b["p_out_bar"] = out_s_list[0].get("pressure_bar")
+
+    # 运行状态码与 run 元数据(强制脱敏 USER,不写主机名)
+    codes_found: dict[str, int] = {}
+    single_codes: dict[str, int] = {}
+    errtxt_parts: list[str] = []
+    run: dict[str, Any] = {"USER": "user"}
+    for _top, sub_name, inner, ex in run_records:
+        if sub_name == "ERRTXT":
+            errtxt_parts.extend(_unquote(x) for x in re.findall(r'"[^"]*"', inner))
+            continue
+        if sub_name == "RUNID" and "RUNID" not in run:
+            toks = [t for t in _VEC_TOKEN_RE.findall(inner) if not t.startswith("<")]
+            if toks:
+                run["RUNID"] = _unquote(toks[0])
+        elif sub_name == "VERS" and "VERNO" not in run:
+            toks = [t for t in _VEC_TOKEN_RE.findall(inner) if not t.startswith("<")]
+            if toks:
+                run["VERNO"] = _unquote(toks[0])
+        elif sub_name == "IT" and "ITDATE" not in run:
+            toks = [t for t in _VEC_TOKEN_RE.findall(inner) if not t.startswith("<")]
+            if toks:
+                run["ITDATE"] = _unquote(toks[0])
+        if ex is None or len(ex) != len(split_vals := _split_val_tags(inner)):
+            continue
+        keys_here = {it["key"] for it in ex}
+        if keys_here == _VEC_STATUS_GROUP_KEYS:
+            group_vals: dict[str, int] = {}
+            ok = True
+            for item, (vt, _tag) in zip(ex, split_vals, strict=True):
+                v = _numf(vt)
+                if v is None:
+                    ok = False
+                    break
+                nm = _VEC_CODE_BY_PROP.get(item["key"])
+                if nm:
+                    group_vals[nm] = int(v)
+            if ok:
+                codes_found.update(group_vals)
+            continue
+        for item, (vt, _tag) in zip(ex, split_vals, strict=True):
+            nm = _VEC_CODE_BY_PROP.get(item["key"])
+            if nm and nm not in _VEC_STATUS_GROUP_KEYS:
+                v = _numf(vt)
+                if v is not None:
+                    single_codes[nm] = int(v)
+    merged_codes = {**single_codes, **codes_found}
+    codes = {k: merged_codes[k] for k in RUN_STATUS_FIELDS if k in merged_codes}
+
+    errtxt = " ".join(x for x in errtxt_parts if x).strip()
+    verdict = judge(codes, errtxt, [], blocks)
+    verdict = mark_empty(verdict, value_coverage(streams), run.get("RUNID"))
+    convergence = {
+        **verdict,
+        "codes": codes,
+        "errtxt": errtxt,
+        "run": run,
+        "tears": [],
+    }
+
+    for s in streams:
+        s.pop("_pbub_liq", None)
+        s.pop("_mu_liq", None)
+        s.pop("_mu_vap", None)
+    # 塔对 balance.compute 无需 stages 即可处理无塔剖面场景(check_db 同样只在有 stages 时注入)
+    bal_res = balance_rules.compute(streams, blocks, valid_conns)
+    for b in blocks:
+        b["balance"] = bal_res.get(b["name"])
+
+    _gap(gaps, {"code": "column_profiles_not_parsed", "field": "columns"})
+    warnings.append(
+        "离线 .bkp 已解析流股与设备结果/连接/判据状态码;塔板剖面未展开,可在 Aspen 在线补读。"
+    )
+    if len(gaps) >= MAX_GAP_ENTRIES:
+        warnings.append(f"缺失项记录超过 {MAX_GAP_ENTRIES} 条,已截断")
+
+    all_components = list(ncc_names)
+    meta_list = [
+        {
+            "component": cn,
+            "cas": cas_list[i] if i < len(cas_list) else None,
+            "dbname": None,
+        }
+        for i, cn in enumerate(all_components)
+    ]
+
+    read_at = time.strftime("%Y-%m-%d %H:%M:%S")
+    snapshot = normalize_snapshot(
+        {
+            "model": {
+                "name": p.stem,
+                "path": None,
+                "file_name": p.name,
+                "read_at": read_at,
+            },
+            "convergence": convergence,
+            "balance": {},
+            "unit_gaps": {"count": ug_count[0], "units": sorted(ug_units), "samples": []},
+            "stats": {},
+            "streams": streams,
+            "blocks": blocks,
+            "utilities": {},
+            "columns": [],
+            "connections": valid_conns,
+            "components": all_components,
+            "component_meta": meta_list,
+        }
+    )
+    source = SourceInfo(
+        kind=SourceKind.ASPEN_BKP,
+        origin=str(p),
+        sha256=sha256,
+        parser_version=__version__,
+        warnings=tuple(warnings),
+        gaps=tuple(gaps[:MAX_GAP_ENTRIES]),
+        extra={
+            "parser": "bkp-vector",
+            "unit_dict_status": UNIT_TABLE_VERIFIED_STATUS,
+            "aspen_unit_table_version": "41.0",
+        },
+    )
+    return SnapshotBundle(snapshot=snapshot, source=source, warnings=tuple(warnings))

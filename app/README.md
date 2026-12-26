@@ -17,7 +17,8 @@ app/
     confirmation.py ActionAuthorizer 与进程内一次性 ApprovalGrant(HMAC + nonce 防重放,不可 JSON 化)
     sources.py      CaseSourceAdapter 协议、SourceRegistry、normalize_snapshot(只补容器不补物理值)
     registry.py     默认来源注册表工厂 default_source_registry()(bkp / CSV-ZIP / Excel 适配器惰性装配)
-    bkp_source.py   已运行 Aspen .bkp 离线解析(流式状态机、结果段硬闸、judge/mark_empty;单位标签字典待真机对拍)
+    bkp_source.py   已运行 Aspen .bkp 离线解析:真实 IDSET/LSET/UNITSET 向量模式((D,U) 单位表换算,已对拍验证) + 旧合成夹具兼容模式;结果段硬闸、judge/mark_empty、balance 自检
+    bkp_unit_table.py Aspen 内置 Unit Table 纯软件常量(量纲 D -> 变体 U 单位字符串,不含模型数据)
     template_source.py 分层 CSV / ZIP / Excel 模板解析(列白名单与别名换算、不补 0、组成相态映射)
     offline_import.py  OfflineImportService:preview(HMAC 预览收据)/ commit(sha256 核对 + 单事务入库)
     cases.py        CaseService:短连接读写、来源元数据读写与旧库回填兼容

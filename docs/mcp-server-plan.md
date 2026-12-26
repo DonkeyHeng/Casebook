@@ -34,7 +34,7 @@
 - **HTTP / CLI 进程间互斥未接线**：`Local\Casebook.AspenLiveRead` 目前只在 MCP worker 的 `call_exclusive` 内持有；HTTP `read_job.py` 与 CLI 实时读取尚未套同一把命名互斥锁，GUI 与 MCP 同时实时读同一 Aspen 仍需避免。
 - **`Casebook-Desktop.exe`（`--windowed` + pywebview 桌面壳）未在本机打包实测**：本机隔离包目录未安装 `pywebview`，本期仅实测了浏览器版 `Casebook.exe` 的 GUI 与 `--mcp` 双路径；`app/desktop.py --mcp` 源码入口已实测通过（含子进程 stdio 握手与进程内断言未加载 `webview`）。在装有 `pywebview` 的环境执行 `python -m tools.build_exe --desktop` 后即可获得 `Casebook-Desktop.exe --mcp`（入口 `app/desktop.py` 已支持）。
 - **Streamable HTTP、删除工况工具、衡算工具**：均未开放；第一期仍为 stdio + 14 工具。
-- **离线 `.bkp` 适配器仍只对合成夹具有效（T8 真机对拍已完成，但未改运行映射）**：2026-12-26 晚些时候在本机真实已运行 `.bkp`（非备份文件）与在线 COM 上完成只读对拍，查明 `<U>` 是 `IDSET` 量纲号 `<D>` 对应的 `Unit Table` 量纲内部的变体序号（不存在扁平全局单位字典），且真实 `.bkp` 采用 `LSET`/`IDSET` 位置向量而非当前解析器假设的 `KEY value <tag>` 行（现有 `bkp_source.py` 在真实文件上会把子记录拆成重复流股且物理字段全空）。因此未把 `unit_dict_status` 伪标为已验证（仍 `"synthetic_unverified"`），映射与解析留待按真实格式重写；详见 `docs/offline-import-plan.md` §5.1。全过程未向仓库写入任何真实文件名、位号或读数。
+- **离线 `.bkp` 适配器已完成真机对拍并支持真实向量解析（2026-12-26 晚更新）**：查明 `<U>` 是 `IDSET` 量纲号 `<D>` 对应的 `Unit Table` 量纲内部变体序号后，已按 `LSET`/`IDSET`/`UNITSET` 实现真实向量解析模式（`bkp_source._read_vector_bkp_bundle` + 纯单位常量 `bkp_unit_table.py`），`unit_dict_status="unit_table_com41_verified"`；与在线只读 COM `reader.read_case` 黄金对拍在流股标量、组成、设备主结果、泵参数、连接与判据收敛结论上全部一致。无 `IDSET`/`LSET` 的旧合成格式仍走兼容路径（`synthetic_unverified`）。MCP 的 `preview_offline_import` / `commit_offline_import` 与首页离线导入共用 `OfflineImportService`，自动获得该能力。未覆盖项（塔板剖面、标准体积基准单位 `MMscmh` 等）见 `docs/offline-import-plan.md`。全过程未向仓库写入任何真实文件名、位号或读数。
 
 ## 1. 目标、非目标与本次地基阶段已落地地基
 

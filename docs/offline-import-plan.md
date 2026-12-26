@@ -2,9 +2,12 @@
 
 > **面向开发者**：本文是「离线工况导入」的**详细设计契约与实测依据**。文档导航见 [`docs/README.md`](README.md)「二、架构设计与开发归档」。
 >
-> **落地状态（2026-12-26）**：离线导入已实现并通过离线回归（`tests/test_offline_import.py`，14 个用例）——服务层 `app/services/{template_source,bkp_source,offline_import,registry}.py`、HTTP 路由 `app/api/routes/imports.py`（`POST /api/import/preview`、`POST /api/import/commit`）、首页「导入离线工况」弹窗 `app/web/static/views/import.js`。与本文的两处差异：
+> **落地状态（2026-12-26 更新）**：离线导入已实现并通过离线回归（`tests/test_offline_import.py`，17 个用例）——服务层 `app/services/{template_source,bkp_source,offline_import,registry}.py`、HTTP 路由 `app/api/routes/imports.py`（`POST /api/import/preview`、`POST /api/import/commit`）、首页「导入离线工况」弹窗 `app/web/static/views/import.js`。与本文原契约的差异：
 > 1. `default_source_registry()` 落在 `app/services/registry.py`（若放 `sources.py` 会与 `bkp_source` 形成 import 环，被 `tests/test_architecture.py` 拦下）；
-> 2. `.bkp` 的 `<N>` 标签语义已于 2026-12-26 完成真机只读对拍（结论见 §5.1 末「2026-12-26 真机对拍结论」）：`<U>` 是量纲内部的**变体序号**、需与 `IDSET` 的量纲号 `<D>` 配对查 Aspen `Unit Table`，**不存在全局扁平标签字典**；且真实 `.bkp` 采用 `LSET`/`IDSET` 位置向量而非当前解析器假设的 `KEY value <tag>` 行。因此 `_BKP_UNIT_BY_TAG` 与 `unit_dict_status="synthetic_unverified"` 保持未改（当前 `.bkp` 离线适配器**只对合成夹具有效**，真实 `.bkp` 会按子记录重复计流股且物理字段全空，待按真实格式重写后再启用）。
+> 2. `.bkp` 适配器按文件是否自带 `IDSET`/`LSET` 分两种模式分流：
+>    - **真实向量模式（`unit_dict_status="unit_table_com41_verified"`）**：按流式顺序展开 `LSET`/`IDSET` 并做 `len(ex) == len(vals)` 严格对齐校验，结合输入段 `UNITSET` 默认变体与 `(D, U)` 单位表（纯软件常量模块 `app/services/bkp_unit_table.py`，映射自官方 `Unit Table` 与 `rcpropnu.dat`）用 `app/aspen/units.py` 的 `convert` 换算。已解析：`RES_STR` 六项流股标量、`STRM_XY` 组成（第 0 片 X / 第 3 片 Y / 第 4 片组分质量流量）、`STRM_UPP` 的液相 `PBUB`/`MUMX`（26 槽布局时回填泵 `p_v` 与 `mu_cp`）、`BLKIN`/`BLKOUT` 连接、`BLKSTAT`/`BLKMSG` 设备状态与告警原因、`rcpropnu` 编号对应的 7 个判据状态码（`RSTAT/CVSTAT/UOSSTAT/CSSTAT/SENSSTAT/PPSTAT/ITSTAT`）、`CASN` CAS 号、`balance.compute` 焓平衡判定。`run.USER` 强制写 `user`、不写入主机名，真实用户模型上与在线只读 COM `reader.read_case` 黄金对拍逐字段一致（对拍详情仅存本地 gitignore 的 `docs/_internal/`），入库临时副本通过 `tests/test_store.py` 的 `check_db`。
+>    - **合成夹具兼容模式（`unit_dict_status="synthetic_unverified"`）**：仅对不含 `IDSET`/`LSET` 的旧合成键值行格式生效，保留原 `_BKP_UNIT_BY_TAG` 与 `TEMP value <tag>` 解析行为不变。
+> 3. 真实向量模式**未覆盖项（诚实留缺不编造）**：塔板剖面（`columns` 留 `[]` 并记 `column_profiles_not_parsed` gap）、`PER_ERROR`（`judge()` 本身不使用它）、`PER_ERROR` 之外的字符串索引序列；`MMscmh` 等**依赖标准状态温压基准**的体积流量单位不猜换算系数，留 `None` 并记入 `unit_gaps`（纯算术可确定的 `N/sqm`、`MMkcal/hr`、`mol/min` 等已覆盖）。流股焓（`HMX`）本模式未映射，`balance` 按缺焓规则判「无法校验」，与 `check_db` 重算一致。
 
 ## 1. 用户目标与不可妥协的纪律
 
@@ -216,7 +219,8 @@
 > - 本机 COM `Unit Table` 节点下有 155 个量纲子节点，子节点的 `Value` 即量纲编号 `D`（如 `22`=`TEMPERATURE`、`20`=`PRESSURE`、`10`=`MASS-FLOW`、`11`=`MOLE-FLOW`、`12`=`VOLUME-FLOW`），其 `Elements` 按 1-based 顺序的第 `U` 项的 `Name` 就是单位字符串。
 > - `IDSET` 中 `*2` 后面的 `<D>` 正是这个量纲编号 `D`；数据数值后的 `<U>` 正是**该量纲下的变体序号 `U`**，也是输入段 `? SETUP "UNITS-SET" ... UNITSET BASESET = ... ( ... )` 向量第 `D` 位的值。例：温度 `(D=22,U=4)` → `C`，压力 `(D=20,U=5)` → `bar`，质量流量 `(D=10,U=3)` → `kg/hr`，摩尔流量 `(D=11,U=3)` → `kmol/hr`，体积流量 `(D=12,U=3)` → `l/min`。
 > - 数据数值按模型当前单位集以 `(D,U)` 对应的单位存储；用上述查表法取出单位字符串再调 `app/aspen/units.py` 的 `convert(quantity, raw, unit)` 换算，与在线 COM `fetch_converted` 逐流股对拍，温度、压力、质量流量、体积流量、摩尔流量五项全部精确一致（最大相对误差 0；样本规模与内部记录见 gitignore 的 `docs/_internal/`）。
-> - 真实流股摘要向量 `RES_STR`（`@L_997`，展开 `ID_1303`）为 6 元组：温度、压力、质量流量、体积流量、摩尔流量、汽化率（末项无量纲、不带 `<U>`）；流股主记录 `STR_MAIN` 等也是位置向量。由于当前 `bkp_source.py` 解析器按 `TEMP value <tag>` 键值行解析、把每个 `DSET STREAM` 子记录当成一条独立流股，真实 `.bkp` 离线导入仍需按 `IDSET`/`LSET`/`UNITSET` 重写解析器并补齐组分、连接、块结果映射后，才能将 `unit_dict_status` 改为已验证。
+> - 真实流股摘要向量 `RES_STR`（6 元组：温度、压力、质量流量、体积流量、摩尔流量、汽化率，标签名如 `@L_998` 每次导出可能变号，解析必须经 `LSET`/`IDSET` 实时展开而非写死标签号）字段属性 ID 为 `TEMP(7001), PRES(7002), MASSFLOW(8103), VOLFLOW(204), MOLEFLOW(8101), VFRAC(7003)`（取自 Aspen 安装自带官方属性资源 `rcpropnu.dat`）。
+> - **2026-12-26 晚已落地真实向量解析器**（`bkp_source._read_vector_bkp_bundle` + `bkp_unit_table.py`）：本机真实已运行 `.bkp` 与在线只读 COM `reader.read_case` 黄金对拍中，6 个流股标量、组成 `x_liq/y_vap/质量流量`、设备 `status`、热负荷/功率/再沸与冷凝负荷/面积/泵扬程/流量/效率/`p_v`/粘度、连接集合、7 个判据状态码、`severity` 与告警原因列表**全部 100% 一致**；另用 Aspen 安装内跨 7 个模块（吸附、色谱、自定义模型、在线控制等）的真实运行示例 `.bkp` 做只读冒烟（样本规模 7 个文件），其中 6 个文件单位缺口为 0，1 个文件仅余基准相关 `MMscmh` 单位记入 `unit_gaps`（不猜标准体积换算）。
 
 ### 5.2 单位字典确认与受控扰动对拍方案（写 `.bkp` 单位映射前必做）
 

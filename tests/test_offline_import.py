@@ -1056,3 +1056,213 @@ def test_http_import_routes() -> None:
                 leftover.unlink()
             except OSError:
                 pass
+
+
+# ---------------------------------------------------------------------------
+# 真实 .bkp 向量语法(IDSET / LSET / UNITSET)合成夹具测试 —— 全部数值与位号虚构
+# ---------------------------------------------------------------------------
+
+
+def _uset_vector() -> str:
+    from app.services.bkp_unit_table import UNIT_VARIANTS_BY_DIM
+
+    vals = [3] * max(UNIT_VARIANTS_BY_DIM)
+    # 默认温度变体保持 3(K),压力变体保持 3(atm),测试显式标签与 UNITSET 回退两种换算
+    return "(" + " ".join(str(v) for v in vals) + ")"
+
+
+def _tag_for(dim: int, label: str) -> int:
+    from app.services.bkp_unit_table import UNIT_VARIANTS_BY_DIM
+
+    return UNIT_VARIANTS_BY_DIM[dim].index(label) + 1
+
+
+def _bkp_vector_fixture() -> str:
+    bar_tag = _tag_for(20, "bar")
+    cp_tag = _tag_for(26, "cP")
+    meter_head_tag = _tag_for(33, "meter")
+    lines = [
+        'MM "41.0" FLAVOR "ASPEN"',
+        '? SETUP "UNITS-SET" SYNTH ? \\ UNITSET BASESET = TEST ' + _uset_vector(),
+        "IDSET ID_NCC (COMPONENTS) (FA FB)",
+        "LSET ID_NCC (%ID_NCC)",
+        (
+            "IDSET R6 (PROPERTIES) (7001 *2 <22> 7002 *2 <20> "
+            "8103 *2 <10> 204 *2 <12> 8101 *2 <11> 7003 *2)"
+        ),
+        "LSET R6 (%R6)",
+        "IDSET XY (PROPERTIES) (36 *2 37 *2 38 *2 39 *2 8103 *2 <10>)",
+        "LSET XY (%XY)",
+        "IDSET UPP (PROPERTIES) (123 *2 <20>)",
+        "LSET UPP (%UPP)",
+        "IDSET BS (PROPERTIES) (120 *1 121 *1)",
+        "LSET BS (%BS)",
+        "IDSET IT (PROPERTIES) (117 *6 119 *6 115 *1)",
+        "LSET IT (%IT)",
+        "IDSET PP (PROPERTIES) (272 *1)",
+        "LSET PP (%PP)",
+        "IDSET ST6 (PROPERTIES) (125 *1 126 *1 127 *1 128 *1 129 *1 130 *1)",
+        "LSET ST6 (%ST6)",
+        "IDSET RP (PROPERTIES) (739 *1)",
+        "LSET RP (%RP)",
+        "IDSET RQ (PROPERTIES) (1 *2 <13>)",
+        "LSET RQ (%RQ)",
+        "IDSET RW (PROPERTIES) (16 *2 <19> 17 *2 <19> 21 *2 30119 *2 <33> 19 *2 <12>)",
+        "LSET RW (%RW)",
+        # 流股 S1:显式标签换算 K->C、atm->bar、kg/sec->kg/h、l/min->m3/h
+        "DSET STREAM MATERIAL S1 RES_STR @R6 (373.15 <3> 2.0 <3> 1.0 <1> 60.0 <3> 2.0 <3> 0.5)",
+        (
+            "DSET STREAM MATERIAL S1 STRM_XY @XY (0.8 <3> 0.2 <3> 0.5 <3> 0.5 <3> "
+            "0.7 <3> 0.3 <3> 0.9 <3> 0.1 <3> 100.0 <3> 20.0 <3>)"
+        ),
+        # 流股 S2:温度不带 <U> 标签,回退 UNITSET[22] 默认变体 3('K');第二个流量溢出 '*'
+        "DSET STREAM MATERIAL S2 RES_STR @R6 (273.15 1.0 <4> * <3> 50.0 <3> 1.0 <3> 0.0)",
+        (
+            "DSET STREAM MATERIAL S2 STRM_XY @XY (1.0 <3> 0.0 <3> 0.5 <3> 0.5 <3> "
+            "1.0 <3> 0.0 <3> 0.0 <3> 0.0 <3> 0.0 <3> 50.0 <3> 0.0 <3>)"
+        ),
+        # CASN 与流股子记录之外不应多出伪流股
+        'DSET CASN CASN @CASN ( "111-11-1" "222-22-2" )',
+        "DSET STREAM MATERIAL S1 BLKSTAT @BS (0 0)",
+        # 设备 B1:BLKSTAT=2 告警 + BLKMSG + QCALC 热负荷换算 + 两条进口一条出口拓扑
+        "DSET BLOCK HEATER B1 BLKSTAT @BS (2 0)",
+        'DSET BLOCK HEATER B1 BLKMSG @BLKMSG ( "SYNTHETIC PHASE WARNING" )',
+        "DSET BLOCK HEATER B1 BLKIN @BLKIN (1 S1)",
+        "DSET BLOCK HEATER B1 BLKOUT @BLKOUT (1 S2)",
+        "DSET BLOCK HEATER B1 RES_Q @RQ (1500.0 <3>)",
+        # 泵 P1:验证 BRAKE_POWER(16) 优先于 ELEC_POWER(17)、CEFF 无标签小数、来自 S1 的 p_v / 粘度
+        "DSET BLOCK PUMP P1 BLKSTAT @BS (0 0)",
+        "DSET BLOCK PUMP P1 BLKIN @BLKIN (1 S1)",
+        "DSET BLOCK PUMP P1 BLKOUT @BLKOUT (1 S2)",
+        (f"DSET BLOCK PUMP P1 RES_W @RW (2.5 <3> 9.9 <3> 0.6 12.0 <{meter_head_tag}> 7.5 <3>)"),
+    ]
+    # S1 的 STRM_UPP 26 槽位向量,22/23 放液相 PBUB(bar) 与 MUMX(cP)
+    upp_vals = ["0 <4>"] * 26
+    upp_vals[22] = f"1.5 <{bar_tag}>"
+    upp_vals[23] = f"1.2 <{cp_tag}>"
+    lines.append("DSET STREAM MATERIAL S1 STRM_UPP @UPP (" + " ".join(upp_vals) + ")")
+    lines += [
+        # 运行状态:IT 记录含带空格引号字符串,ITSTAT 取第三项;RPTSTAT 诱饵不得覆盖 RSTAT
+        'DSET RUN-STATUS IT @IT ( "JANUARY 1, 2026   1:00:00 P.M." "synthetic.inm" 4)',
+        "DSET RUN-STATUS PPSTAT @PP (2)",
+        "DSET RUN-STATUS OLDSTAT @ST6 ( 1 0 2 2 0 0 )",
+        "DSET RUN-STATUS STATUS @ST6 ( 10 * * * * * )",
+        "DSET RUN-STATUS RPTSTAT @RP (1)",
+        'DSET RUN-STATUS RUNID @RUNID ("SYN_RUN_01")',
+        'DSET RUN-STATUS VERS @VERS ( "41.0" "WIN-X64" "" "secret_user" "host_pc" )',
+        "DSET CONVERGENCE NOTE (0)",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def test_bkp_vector_streams_units_and_pii_sanitization() -> None:
+    tmp = scratch_dir("bkp-vector-s1")
+    path = _write(tmp / "synthetic_vector.bkp", _bkp_vector_fixture())
+    bundle = AspenBkpSourceAdapter().read(path)
+    snap = bundle.snapshot
+
+    check_eq(
+        "向量 bkp:来源单位表状态标为已验证",
+        bundle.source.extra.get("unit_dict_status"),
+        "unit_table_com41_verified",
+    )
+    check_eq("向量 bkp:只聚合出 2 条流股(子记录不重复计数)", len(snap["streams"]), 2)
+    s1 = next(s for s in snap["streams"] if s["name"] == "S1")
+    s2 = next(s for s in snap["streams"] if s["name"] == "S2")
+    check_close("向量 bkp:显式 K 标签换算到 ℃", s1["temperature_c"], 100.0, 1e-9)
+    check_close("向量 bkp:显式 atm 标签换算到 bar", s1["pressure_bar"], 2.0265, 1e-9)
+    check_close("向量 bkp:显式 kg/sec 标签换算到 kg/h", s1["mass_flow_kgh"], 3600.0, 1e-9)
+    check_close("向量 bkp:显式 l/min 标签换算到 m3/h", s1["vol_flow_m3h"], 3.6, 1e-9)
+    check_close("向量 bkp:汽化率无量纲原值", s1["vap_frac"], 0.5, 1e-12)
+    check_close("向量 bkp:无标签温度回退 UNITSET 默认 K 换算", s2["temperature_c"], 0.0, 1e-9)
+    check_eq("向量 bkp:溢出 '*' 留 None 不补 0", s2["mass_flow_kgh"], None)
+    check(
+        "向量 bkp:溢出数值记 gap",
+        any(g.get("code") == "overflow_value" for g in bundle.source.gaps),
+    )
+    check_close("向量 bkp:STRM_XY 第 0 片为 x_liq", s1["composition"][0]["x_liq"], 0.8, 1e-12)
+    check_close("向量 bkp:STRM_XY 第 3 片为 y_vap", s1["composition"][0]["y_vap"], 0.9, 1e-12)
+    check_close(
+        "向量 bkp:STRM_XY 第 4 片为组分质量流量", s1["composition"][0]["mass_flow_kgh"], 100.0, 1e-9
+    )
+
+    codes = snap["convergence"]["codes"]
+    check_eq("向量 bkp:CVSTAT 取自属性 126", codes.get("CVSTAT"), 0)
+    check_eq("向量 bkp:UOSSTAT 不被后续带 * 组覆盖", codes.get("UOSSTAT"), 1)
+    check_eq("向量 bkp:RPTSTAT 诱饵不污染 RSTAT", codes.get("RSTAT"), 0)
+    check_eq("向量 bkp:IT 记录引号内空格不错位,ITSTAT=4", codes.get("ITSTAT"), 4)
+    check_eq("向量 bkp:运行用户强制脱敏 user", snap["convergence"]["run"].get("USER"), "user")
+    check(
+        "向量 bkp:run 字典不含主机名",
+        "NODENAME" not in snap["convergence"]["run"],
+        str(snap["convergence"]["run"]),
+    )
+
+
+def test_bkp_vector_blocks_connections_and_power_priority() -> None:
+    tmp = scratch_dir("bkp-vector-s2")
+    path = _write(tmp / "synthetic_vector.bkp", _bkp_vector_fixture())
+    bundle = AspenBkpSourceAdapter().read(path)
+    snap = bundle.snapshot
+    blocks = {b["name"]: b for b in snap["blocks"]}
+
+    check_eq("向量 bkp:设备按位号聚合为 2 台", len(blocks), 2)
+    b1 = blocks["B1"]
+    check_eq("向量 bkp:BLKSTAT=2 映射为告警 status=2", b1["status"], 2)
+    check_eq("向量 bkp:BLKMSG 提取告警原因", b1["message"], "SYNTHETIC PHASE WARNING")
+    # QCALC 1500 cal/sec -> 1500 * 0.0041868 kW = 6.2802 kW(1500 为虚构测试数值)
+    from app.aspen import units as unit_rules
+
+    expected_duty = unit_rules.convert("power", 1500.0, "cal/sec")
+    check_close(
+        "向量 bkp:QCALC 热负荷按单位表 cal/sec 换算为 kW", b1["duty_kw"], expected_duty or 0.0, 1e-9
+    )
+
+    p1 = blocks["P1"]
+    check_eq("向量 bkp:泵类型归一为 Pump", p1["type"], "Pump")
+    check_close("向量 bkp:轴功率优先 BRAKE_POWER 而非 ELEC_POWER", p1["power_kw"], 2.5, 1e-9)
+    check_close("向量 bkp:CEFF 无量纲小数作泵效率", p1["pump_eff"], 0.6, 1e-12)
+    check_close("向量 bkp:HEAD_CAL 按 meter 读出扬程", p1["head_m"], 12.0, 1e-9)
+    check_close("向量 bkp:进口流股液相 PBUB 回填 p_v", p1["pv_bar"], 1.5, 1e-9)
+    check_close("向量 bkp:进口流股 MUMX 回填 mu_cp", p1["mu_cp"], 1.2, 1e-9)
+
+    conn_pairs = {(c["block"], c["direction"], c["stream"]) for c in snap["connections"]}
+    expected_conns = {
+        ("B1", "in", "S1"),
+        ("B1", "out", "S2"),
+        ("P1", "in", "S1"),
+        ("P1", "out", "S2"),
+    }
+    check_eq("向量 bkp:BLKIN/BLKOUT 提取连接且无杂质", conn_pairs, expected_conns)
+
+    meta = snap["component_meta"]
+    check_eq(
+        "向量 bkp:组分与 CAS 按 ID_NCC/CASN 对齐",
+        [(m["component"], m["cas"]) for m in meta],
+        [("FA", "111-11-1"), ("FB", "222-22-2")],
+    )
+    check_eq(
+        "向量 bkp:离线相态结论 warning(设备 status=2)", snap["convergence"]["severity"], "warning"
+    )
+
+
+def test_bkp_vector_service_preview_commit_sanitized_db() -> None:
+    tmp = scratch_dir("bkp-vector-svc")
+    path = _write(tmp / "synthetic_vector.bkp", _bkp_vector_fixture())
+    svc = _service(tmp)
+    pv = svc.preview(str(path))
+    out = svc.commit(str(path), pv.preview_id, inherit_pv=False)
+    check_eq("向量 bkp:经 OfflineImportService 入库一条工况", len(svc.cases.list_cases()), 1)
+    check_eq("向量 bkp:入库流股计数为 2", out["stream_count"], 2)
+
+    conn = sqlite3.connect(f"file:{(tmp / 'cases.db').as_posix()}?mode=ro", uri=True)
+    try:
+        row = conn.execute("SELECT run_user, model_path FROM cases").fetchone()
+    finally:
+        conn.close()
+    check_eq("向量 bkp:入库 run_user 为 user 不泄露系统用户名", row[0], "user")
+    check(
+        "向量 bkp:入库 model_path 不含源目录",
+        str(tmp) not in str(row[1] or "") and ":\\" not in str(row[1] or ""),
+        str(row),
+    )
