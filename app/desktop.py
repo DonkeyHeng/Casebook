@@ -140,6 +140,112 @@ class Api:
         return _safe_name(Path(urllib.parse.urlparse(full).path).name or "export")
 
 
+# ---------------------------------------------------------------- 标题栏图标
+# 桌面壳用系统原生标题栏。左边那个小图标来自窗口的「小图标」(WM_SETICON / ICON_SMALL):
+# 源码方式启动时是 python.exe 的默认图标,打包后是 exe 的图标。它与任务栏、Alt+Tab 用的
+# 「大图标」是同一份 Form.Icon,但可以分开改:把 ICON_SMALL 换成一个全透明的 HICON,
+# 标题栏左边就只剩一小段空白,文字照常显示;任务栏和 Alt+Tab 仍是大图标。
+# 注意不能直接置空(WM_SETICON 传 0):系统会退回一个通用的默认程序图标(本机实测)。
+WM_SETICON = 0x0080
+ICON_SMALL = 0
+#: 透明的位图与 HICON 要留住引用:句柄被回收后标题栏会退回默认图标
+_TITLE_ICON_REFS: list[object] = []
+
+
+def _window_hwnd(window) -> int:
+    """取 pywebview 窗口(Windows 上就是 WinForms 窗体)的 Win32 句柄。"""
+    native = getattr(window, "native", None)
+    handle = getattr(native, "Handle", None)
+    if handle is None:
+        return 0
+    return int(handle.ToInt32())
+
+
+def _hide_titlebar_icon(window, log=None) -> None:
+    """把标题栏小图标换成全透明:左端留一小段空白,窗口仍用系统原生标题栏。
+
+    只在 Windows 上生效;失败时只是「图标还在」,不能让窗口起不来。
+    """
+    say = log or (lambda _m: None)
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        hwnd = _window_hwnd(window)
+        if not hwnd:
+            say("[窗口] 没拿到窗口句柄,标题栏图标保持原样")
+            return
+
+        class _IconInfo(ctypes.Structure):
+            _fields_ = [
+                ("fIcon", wintypes.BOOL),
+                ("xHotspot", wintypes.DWORD),
+                ("yHotspot", wintypes.DWORD),
+                ("hbmMask", wintypes.HBITMAP),
+                ("hbmColor", wintypes.HBITMAP),
+            ]
+
+        class _BitmapInfoHeader(ctypes.Structure):
+            _fields_ = [
+                ("biSize", wintypes.DWORD),
+                ("biWidth", ctypes.c_long),
+                ("biHeight", ctypes.c_long),
+                ("biPlanes", wintypes.WORD),
+                ("biBitCount", wintypes.WORD),
+                ("biCompression", wintypes.DWORD),
+                ("biSizeImage", wintypes.DWORD),
+                ("biXPelsPerMeter", ctypes.c_long),
+                ("biYPelsPerMeter", ctypes.c_long),
+                ("biClrUsed", wintypes.DWORD),
+                ("biClrImportant", wintypes.DWORD),
+            ]
+
+        user32 = ctypes.windll.user32
+        gdi32 = ctypes.windll.gdi32
+        size = 32  # 32×32 足够,标题栏按当前 DPI 缩放到 16~24 px
+        header = _BitmapInfoHeader()
+        header.biSize = ctypes.sizeof(_BitmapInfoHeader)
+        header.biWidth = size
+        header.biHeight = -size  # 负值 = 自上而下,内存布局最直观
+        header.biPlanes = 1
+        header.biBitCount = 32
+        gdi32.CreateDIBSection.restype = wintypes.HBITMAP
+        gdi32.CreateDIBSection.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            wintypes.UINT,
+            ctypes.POINTER(ctypes.c_void_p),
+            ctypes.c_void_p,
+            wintypes.DWORD,
+        ]
+        bits = ctypes.c_void_p()
+        hbm_color = gdi32.CreateDIBSection(0, ctypes.byref(header), 0, ctypes.byref(bits), 0, 0)
+        # 颜色位图全 0(alpha=0);AND 掩码全 1(= 完全透明的那一路)
+        stride = ((size + 15) // 16) * 2
+        mask = (ctypes.c_ubyte * (stride * size))(*([0xFF] * (stride * size)))
+        hbm_mask = gdi32.CreateBitmap(size, size, 1, 1, mask)
+        info = _IconInfo(True, 0, 0, hbm_mask, hbm_color)
+        user32.CreateIconIndirect.restype = wintypes.HICON
+        user32.CreateIconIndirect.argtypes = [ctypes.POINTER(_IconInfo)]
+        hicon = user32.CreateIconIndirect(ctypes.byref(info))
+        if not hicon:
+            say("[窗口] 透明图标创建失败,标题栏图标保持原样")
+            return
+        user32.SendMessageW.argtypes = [
+            wintypes.HWND,
+            wintypes.UINT,
+            wintypes.WPARAM,
+            wintypes.LPARAM,
+        ]
+        user32.SendMessageW.restype = ctypes.c_ssize_t
+        user32.SendMessageW(hwnd, WM_SETICON, ICON_SMALL, hicon)
+        _TITLE_ICON_REFS.extend([hbm_color, hbm_mask, hicon])
+    except Exception as exc:
+        say(f"[窗口] 隐藏标题栏图标失败({type(exc).__name__}: {exc}),保持原样")
+
+
 def _fallback(base: str, httpd, smoke: bool = False) -> int:
     """WebView 起不来时退回浏览器窗口:行为与 start.cmd 一致,别让用户看到没反应。
 
@@ -215,6 +321,10 @@ def run(db_path: str, port: int = 0, debug: bool = False, smoke: bool = False) -
         maximized=(not smoke) and (True if first_open else bool(state.get("maximized"))),
     )
     api.attach(window)  # 桥接里的 quit() 靠它关窗
+
+    if not smoke:
+        # 原生标题栏只留文字:窗口显示后把左边的小图标换成透明的(见上「标题栏图标」)
+        window.events.shown += lambda *_args: _hide_titlebar_icon(window, log=print)
 
     def remember(*_args, maximized: bool | None = None) -> None:
         """窗口尺寸/位置变了就记下来,下次原样恢复(浏览器模式下是 window.py 干这事)。
