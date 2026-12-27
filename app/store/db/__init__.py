@@ -58,6 +58,7 @@ from .pumps import (
     save_pump_selection,
     save_pump_stream_pick,
     set_pump_pv,
+    update_pump_live_fields,
 )
 from .queries import (
     balance_summary,
@@ -141,4 +142,5 @@ __all__ = [
     "save_pump_stream_pick",
     "save_stream_composition",
     "set_pump_pv",
+    "update_pump_live_fields",
 ]

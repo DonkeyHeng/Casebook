@@ -52,9 +52,11 @@ class MetaRoutes:
         不让请求线程同步等 9–25 s:Aspen 的 COM 调用卡住时页面会一直转圈,
         用户看不出是"在算"还是"死了"。轮询能显示进度,也能显示卡在哪一步。
         """
+        body = self._read_json_body() or {}
         snap, started = read_job.start(
             self.db_path,
-            include_composition=bool(self._read_json_body().get("include_composition")),
+            include_composition=bool(body.get("include_composition")),
+            include_details=bool(body.get("include_details")),
         )
         if not started:
             self._json(

@@ -842,7 +842,8 @@ export function renderPumpSelection(row, data) {
     </div>
     <div class="pump-design-actions">
       <button class="link-btn" id="pumpSelSave">保存台账</button>
-      <button class="link-btn" id="pumpWordBtn" type="button">导出泵选型 Word</button>
+      <button class="link-btn" id="pumpWordBtn" type="button"
+              title="导出 Word:15 列详细台账;初算简表用设备页工具条「导出 Word」">导出泵选型 Word</button>
       <span class="muted" id="pumpSelMsg">缺 p_v、NPSHᵣ 或配套电机时综合为「待完善」</span>
     </div>`;
   const btn = document.getElementById("pumpSelSave");

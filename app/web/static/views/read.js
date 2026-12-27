@@ -8,6 +8,7 @@ state 并刷新各页，跨模块只调这两个动作。
 依赖由 import 明说；本文件不含内联脚本与全局隐式耦合。
 */
 
+import { clearHeatCache } from "./heat.js";
 import { loadCase, refreshCases } from "./shell.js";
 import { runCompare } from "./table.js";
 import { api, esc, writeInit } from "../lib/core.js";
@@ -39,6 +40,8 @@ export function setReadBusy(busy) {
   btn.textContent = busy ? "读取中…" : "读取当前工况";
   const comp = document.getElementById("readComposition");
   if (comp) comp.disabled = busy;
+  const details = document.getElementById("readDetails");
+  if (details) details.disabled = busy;
 }
 
 export function hideReadStatus(delay = 0) {
@@ -118,16 +121,31 @@ export function renderReadDone(snap) {
         表中「—」可能由此产生,不代表模型无结果。</span>`
     : "";
 
+  // 顺带读了泵/换热详细数据时,附一行简短统计;批读有异常则显示警告且不自动收起
+  let detailHint = "";
+  if (snap.with_details) {
+    const d = snap.details || {};
+    if (snap.details_error) {
+      detailHint = `<span class="read-hint warn">⚠ ${esc(snap.details_error)}</span>`;
+    } else if (snap.details) {
+      const extra = [];
+      if (Number(d.pump_failed || 0) > 0) extra.push(`${d.pump_failed} 台泵未更新`);
+      if (Number(d.hx_unavailable || 0) > 0) extra.push(`${d.hx_unavailable} 台换热物性未取到`);
+      detailHint = `<span class="read-hint${extra.length ? " warn" : ""}">泵参数更新 ${Number(d.pump_updated || 0)}/${Number(d.pump_total || 0)} 台 · 换热物性:新读 ${Number(d.hx_live || 0)} 台、复用缓存 ${Number(d.hx_cached || 0)} 台${extra.length ? `(${esc(extra.join("、"))})` : ""}</span>`;
+    }
+  }
+
   el.className = `read-status done ${sev.cls}`;
   el.innerHTML = `
     <span class="read-text">已读入工况 #${esc(snap.case_id)}${model ? `(${esc(model)})` : ""}:
       ${esc(snap.stream_count ?? "-")} 流股 / ${esc(snap.block_count ?? "-")} 设备 ·
       ${sev.text} · ${Number(snap.elapsed_sec || 0).toFixed(1)} s</span>
     ${gapHint}
+    ${detailHint}
     <button class="read-close" type="button" title="关闭"><svg class="ico"><use href="#i-close"/></svg></button>`;
   el.querySelector(".read-close").addEventListener("click", () => hideReadStatus());
   el.classList.remove("hidden");
-  if (!gaps) hideReadStatus(READ_DONE_HIDE_MS);   // 有单位警告就不自动消失,让人看清
+  if (!gaps && !snap.details_error) hideReadStatus(READ_DONE_HIDE_MS);   // 有警告就不自动消失,让人看清
 }
 
 export async function startRead() {
@@ -138,10 +156,11 @@ export async function startRead() {
   let payload;
   try {
     const withComp = !!(document.getElementById("readComposition") || {}).checked;
+    const withDetails = !!(document.getElementById("readDetails") || {}).checked;
     const res = await fetch("/api/read", writeInit({
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ include_composition: withComp }),
+      body: JSON.stringify({ include_composition: withComp, include_details: withDetails }),
     }));
     payload = await res.json().catch(() => ({}));
     if (res.status === 409) {
@@ -201,6 +220,7 @@ export async function pollRead() {
 
 /* 读完:刷新工况下拉 → 切到新工况 → (若在对比页)重跑对比 */
 export async function afterRead(caseId) {
+  clearHeatCache({ closeDrawers: false });
   await refreshCases(caseId);
   if (!caseId) return;
   await loadCase(caseId);

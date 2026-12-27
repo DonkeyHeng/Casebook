@@ -756,6 +756,7 @@ def test_pump_ledger_roundtrips_all_exports(tmp_path) -> None:
                 "pump_name": "测试给料泵",
                 "qty": 2,
                 "material": "S30408",
+                "motor_kw": 18.5,
             },
         )
 
@@ -787,5 +788,116 @@ def test_pump_ledger_roundtrips_all_exports(tmp_path) -> None:
         )
         check("Word 泵选型一览表包含已选型号", "TEST-MODEL-65X" in full_text)
         check("Word 泵选型一览表表格行数正确", len(doc.tables[-1].rows) >= 2)
+
+        init_bytes, init_fname = pump_schedule.build_pump_initial_docx(conn, cid)
+        idoc = Document(io.BytesIO(init_bytes))
+        itables = [t for t in idoc.tables if len(t.columns) == len(pump_schedule.INITIAL_HEADERS)]
+        check_eq("泵初算简表有且仅有一张 12 列表", len(itables), 1)
+        iheaders = [c.text.replace("\n", " ") for c in itables[0].rows[0].cells]
+        check_eq("泵初算简表首列位号", iheaders[0], "位号")
+        check(
+            "泵初算简表含流量/建议电机/型号/配套电机",
+            all(h in iheaders for h in ("流量 m³/h", "建议电机 kW", "型号", "配套电机 kW")),
+        )
+        check("泵初算简表末列是综合状态", iheaders[-1] == "综合状态")
+        model_idx, motor_idx = iheaders.index("型号"), iheaders.index("配套电机 kW")
+        saved_rows = [r for r in itables[0].rows[1:] if r.cells[model_idx].text == "TEST-MODEL-65X"]
+        check_eq("泵初算简表带出已保存型号对应行", len(saved_rows), 1)
+        check_eq("泵初算简表带出已保存配套电机", saved_rows[0].cells[motor_idx].text, "18.5")
+        check(
+            "泵初算简表无台账的型号与配套电机写 —",
+            all(
+                r.cells[model_idx].text != "—" or r.cells[motor_idx].text == "—"
+                for r in itables[0].rows[1:]
+            ),
+        )
+        check("泵初算简表行数覆盖泵设备", len(itables[0].rows) - 1 >= 1)
+        check("泵初算简表文件名为 docx", init_fname.endswith(".docx"))
+        paras = [p.text.strip() for p in idoc.paragraphs if p.text.strip()]
+        check(
+            "泵初算简表无大段说明文字",
+            all(len(t) <= 80 for t in paras),
+            f"最长段落 {max(map(len, paras))} 字",
+        )
+    finally:
+        conn.close()
+
+
+def test_pump_live_detail_update() -> None:
+    """泵详细数据批量读取:写回实时泵字段、保护手填 p_v、不拿 None 擦掉旧粘度。"""
+    import shutil
+
+    from app.api import detail_read
+    from app.export import pump_schedule
+    from app.store import db
+
+    empty_row = pump_schedule._initial_row_values(
+        {"block": {"name": "P_EMPTY"}, "saved": {}, "view": {}}
+    )
+    check_eq("无台账初算简表行共 12 列", len(empty_row), 12)
+    check_eq("无台账时型号与配套电机写 —", (empty_row[1], empty_row[8]), ("—", "—"))
+
+    src = scratch_dir("pump-live-detail") / "case.db"
+    shutil.copyfile("samples/case-23-error.db", src)
+    conn = db.open_db(str(src))
+    try:
+        case = db.get_case(
+            conn, conn.execute("SELECT id FROM cases ORDER BY id LIMIT 1").fetchone()["id"]
+        )
+        cid = case["id"]
+        brow = conn.execute(
+            "SELECT * FROM blocks WHERE case_id=? AND type='Pump' ORDER BY name LIMIT 1", (cid,)
+        ).fetchone()
+        if brow is None:
+            check("样本库有泵设备可做实时回写测试", False)
+            return
+        name = brow["name"]
+        db.set_pump_pv(conn, cid, name, 0.33)
+        check_eq(
+            "测试前置:手填 p_v 已写入",
+            tuple(
+                conn.execute(
+                    "SELECT pv_bar, pv_source FROM blocks WHERE case_id=? AND name=?", (cid, name)
+                ).fetchone()
+            ),
+            (0.33, "manual"),
+        )
+
+        class FakeReader:
+            @staticmethod
+            def read_pump_fields(session, streams, blocks, conns):
+                b = blocks[0]
+                b["head_m"] = 31.5
+                b["flow_m3h"] = 88.0
+                b["pv_bar"] = 0.99
+                b["mu_cp"] = None
+
+        streams = [dict(s) for s in db.read_streams(conn, cid)]
+        conns = [dict(c) for c in db.read_connections(conn, cid)]
+        detail_read._read_pumps_live(None, FakeReader, conn, cid, [dict(brow)], streams, conns)
+        after = conn.execute(
+            "SELECT head_m, pv_bar, pv_source, mu_cp FROM blocks WHERE case_id=? AND name=?",
+            (cid, name),
+        ).fetchone()
+        check_eq("批量泵读取回写扬程", after["head_m"], 31.5)
+        check_eq("批量泵读取保留手填 p_v", after["pv_bar"], 0.33)
+        check_eq("手填 p_v 来源不被改成 aspen", after["pv_source"], "manual")
+        check_eq("None 粘度不擦掉已有读数(原值保留)", after["mu_cp"], brow["mu_cp"])
+
+        # 非手填 p_v 允许被新 Aspen 泡点压力更新
+        db.set_pump_pv(conn, cid, name, 0.5, source="aspen")
+
+        class FakeReaderPv:
+            @staticmethod
+            def read_pump_fields(session, streams, blocks, conns):
+                blocks[0]["pv_bar"] = 0.77
+                blocks[0]["mu_cp"] = 1.2
+
+        detail_read._read_pumps_live(None, FakeReaderPv, conn, cid, [dict(brow)], streams, conns)
+        after2 = conn.execute(
+            "SELECT pv_bar, pv_source, mu_cp FROM blocks WHERE case_id=? AND name=?", (cid, name)
+        ).fetchone()
+        check_eq("Aspen 来源 p_v 可被批量重读更新", after2["pv_bar"], 0.77)
+        check_eq("批量重读写入新粘度", after2["mu_cp"], 1.2)
     finally:
         conn.close()

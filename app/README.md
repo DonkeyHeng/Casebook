@@ -102,9 +102,9 @@ app/
     docx_kit.py       Word 版式骨架(衡算报告 / 管道 / 换热 / 泵选型一览表共用)
     report.py         衡算报告 .docx(物料 + 能量,三线表;python-docx 懒导入)
     pipe_schedule.py  管道选型一览表 .docx(复用 report 的封面 / 页眉 / 三线表骨架)
-    hx_schedule.py    换热器选型一览表 .docx(15 列固定,表尾给假设项计数与标准表状态)
+    hx_schedule.py    换热器选型一览表 .docx(默认 15 列台账;build_hx_initial_docx 出 12 列 L1 初算简表)
     pump_rows.py      泵三条导出共用取数组装(compute_view 与台账同源;前 23 列位不动)
-    pump_schedule.py  泵选型一览表 .docx(15 列:实时设计点 + 人工台账与综合核对)
+    pump_schedule.py  泵选型一览表 .docx(默认 15 列台账;build_pump_initial_docx 出 12 列初算简表)
     family_xlsx.py    按设备分类导出 .xlsx(设备页「导出 Excel」)
     workbook.py       整本 Excel(概览 / 流股 / 设备 / 泵 / 连接 / 塔剖面 / 管道计算书)
     heat.py           换热器 EDR 输入清单 .xlsx(四页签,含 EDR物性)
@@ -127,6 +127,7 @@ app/
     errors.py      请求级异常(BadBody / BadQuery)
     update_check.py 「检查更新」的版本比对(HEAD 302 → tag);唯一的出站请求,不下载不安装
     read_job.py   「读取当前工况」后台任务(状态机 + 进度 + 卡住提示)
+    detail_read.py 泵参数与换热四端物性批读逻辑(由 read_job 顺带调用,写缓存、回写泵字段,不回写台账)
     composition.py 组成按需读(先校验模型与运行 ID,避免旧快照混入)
     hx_props.py   换热器四端流股物性按需读(cp / λ / μ)并缓存到 hx_props
     window.py     窗口几何记忆(ctypes)

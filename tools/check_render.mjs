@@ -521,7 +521,7 @@ vm.runInContext("state.current = null;", ctx);
 vm.runInContext("renderHome()", ctx);
 const emptyHome = byId("homeCards").innerHTML;
 ok("⑦ 无工况时首页不静默空白", emptyHome.length > 0);
-has("⑦ 无工况时渲染出引导卡片", emptyHome, "无工况:左上");
+has("⑦ 无工况时渲染出引导卡片", emptyHome, "无工况:左侧栏");
 // 空态按钮的回调是 views/shell.js 导出的 installSampleData;谁引用谁 import,
 // 漏 import 时浏览器里首屏会直接抛 ReferenceError(2026-11-19 空库首屏事故)
 ok("⑦ 空态给出载入示例按钮", !!byId("loadSampleBtn"));
@@ -1574,6 +1574,49 @@ try {
   process.exit(1);
 }
 `;
+// 泵 / 换热家族工具条「导出 Word」:只在泵、换热家族显示,切家族即时刷新
+const indexForFamilyWord = fs.readFileSync(path.join(ROOT, "app", "web", "index.html"), "utf8");
+has("工具条含分类导出 Word 按钮", indexForFamilyWord, 'id="exportFamilyWord"');
+const savedFamilyCtx = vm.runInContext(
+  "({ tab: state.tab, family: state.family, current: state.current, blocks: state.blocks, filter: state.filter })", ctx);
+vm.runInContext(`
+  state.blocks = [{ name: "P1", type: "Pump", family: "pump" }];
+  state.filter = "";
+  state.tab = "blocks"; state.family = "pump"; state.current = { id: 1 };
+  syncToolbar("blocks");
+`, ctx);
+ok("泵家族显示导出 Word 按钮", !byId("exportFamilyWord").classList.contains("hidden"));
+vm.runInContext('state.family = "heat"; setFamily("heat");', ctx);
+ok("切换热家族后导出 Word 按钮仍显示", !byId("exportFamilyWord").classList.contains("hidden"));
+vm.runInContext('setFamily("column");', ctx);
+ok("切其他家族收起导出 Word 按钮", byId("exportFamilyWord").classList.contains("hidden"));
+vm.runInContext('state.tab = "blocks"; state.family = "pump"; syncToolbar("blocks"); state.tab = "streams"; syncToolbar("streams");', ctx);
+ok("离开设备页收起导出 Word 按钮", byId("exportFamilyWord").classList.contains("hidden"));
+vm.runInContext(`Object.assign(state, ${JSON.stringify(savedFamilyCtx)});`, ctx);
+
+// 侧栏「读泵和换热详细数据」是与「读全部流股组成」一致的勾选项,主读取忙时一并锁定
+has("侧栏含读泵和换热详细数据勾选项", indexForFamilyWord, 'for="readDetails"');
+has("侧栏含 readDetails 复选框", indexForFamilyWord, 'type="checkbox" id="readDetails"');
+ok("侧栏不再有独立批量详情按钮与进度条",
+  !indexForFamilyWord.includes('id="readDetailsBtn"') && !indexForFamilyWord.includes('id="detailReadStatus"'));
+const savedBusy = vm.runInContext(
+  "({ busy: readState.busy, rDis: document.getElementById('readBtn').disabled, cDis: document.getElementById('readComposition').disabled, dDis: document.getElementById('readDetails').disabled })",
+  ctx,
+);
+vm.runInContext("setReadBusy(true);", ctx);
+ok("主读取中同时禁用组成与泵换热详情两个勾选项",
+  byId("readBtn").disabled === true && byId("readComposition").disabled === true
+  && byId("readDetails").disabled === true);
+vm.runInContext("setReadBusy(false);", ctx);
+ok("主读取结束后同时释放组成与泵换热详情两个勾选项",
+  byId("readBtn").disabled === false && byId("readComposition").disabled === false
+  && byId("readDetails").disabled === false);
+vm.runInContext(`readState.busy = ${JSON.stringify(savedBusy.busy)}; document.getElementById("readBtn").disabled = ${savedBusy.rDis}; document.getElementById("readComposition").disabled = ${savedBusy.cDis}; document.getElementById("readDetails").disabled = ${savedBusy.dDis};`, ctx);
+
+const styleSrc = fs.readFileSync(path.join(ROOT, "app", "web", "static", "style.css"), "utf8");
+ok("流股组成详情使用收窄浮动窗规则",
+  styleSrc.includes("#compPanel.column-panel.comp-panel") && styleSrc.includes("width: min(500px, 92vw);"));
+
 const esmRun = spawnSync(process.execPath, ["--input-type=module", "-e", esmChildSrc], {
   encoding: "utf8", timeout: 30000,
 });

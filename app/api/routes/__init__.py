@@ -46,7 +46,9 @@ ROUTES: list[Route] = [
     route("GET", r"/api/health", "get_health", "健康检查"),
     route("GET", r"/api/version", "get_version", "本地版本号与仓库地址"),
     route("GET", r"/api/read/status", "get_read_status", "读取进度(前端每 0.6 s 轮询)"),
-    route("POST", r"/api/read", "post_read", "从已打开的 Aspen 读一次(后台线程)"),
+    route(
+        "POST", r"/api/read", "post_read", "从已打开的 Aspen 读一次(可带组成/泵换热详情,后台线程)"
+    ),
     route("POST", r"/api/shutdown", "post_shutdown", "停服务"),
     route("POST", r"/api/update/check", "post_update_check", "手动检查更新(唯一出站请求)"),
     route("POST", r"/api/sample/install", "post_sample_install", "载入内置示例工况"),
@@ -195,7 +197,12 @@ CASE_ROUTES: list[Route] = [
     route("GET", _CASE + r"/export\.xlsx", "get_export_xlsx", "整本 Excel"),
     route("GET", _CASE + r"/export-family\.xlsx", "get_export_family", "当前分类 Excel"),
     route("GET", _CASE + r"/pipes\.docx", "get_export_pipes_docx", "管道选型一览表 Word"),
-    route("GET", _CASE + r"/pumps\.docx", "get_export_pumps_docx", "泵选型一览表 Word"),
+    route(
+        "GET",
+        _CASE + r"/pumps\.docx",
+        "get_export_pumps_docx",
+        "泵选型一览表 Word(默认 15 列,?mode=initial 为 12 列初算简表)",
+    ),
     route("GET", _CASE + r"/export\.ai\.zip", "get_export_ai", "AI 分析包"),
     route("GET", _CASE + r"/balance-report\.docx", "get_export_report", "物料与能量衡算报告"),
     route("GET", _CASE + r"/heat", "get_heat_table", "换热器选型 L1 一览"),
@@ -211,5 +218,10 @@ CASE_ROUTES: list[Route] = [
         "get_export_heat_edr_xlsx",
         "EDR 输入参数清单 Excel",
     ),
-    route("GET", _CASE + r"/heat\.docx", "get_export_heat_docx", "换热器选型一览表 Word"),
+    route(
+        "GET",
+        _CASE + r"/heat\.docx",
+        "get_export_heat_docx",
+        "换热器选型一览表 Word(默认 15 列,?mode=initial 为 12 列初算简表)",
+    ),
 ]

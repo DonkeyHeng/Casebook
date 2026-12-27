@@ -930,6 +930,27 @@ def test_heat_exports_and_config_reset() -> None:
         check_eq("数据行 15 列", len(first), 15)
         check("缺值写 — 而不是 0", any(v == "—" for v in first))
 
+        init_bytes, init_fname = hx_schedule.build_hx_initial_docx(conn, case_id)
+        idoc = Document(io.BytesIO(init_bytes))
+        itables = [t for t in idoc.tables if len(t.columns) == len(hx_schedule.INITIAL_HEADERS)]
+        check_eq("换热初算简表有且仅有一张 12 列表", len(itables), 1)
+        iheaders = [c.text.replace("\n", " ") for c in itables[0].rows[0].cells]
+        check_eq("换热初算简表首列位号", iheaders[0], "位号")
+        check_eq("换热初算简表末列状态", iheaders[-1], "状态")
+        check(
+            "换热初算简表含热负荷与需求面积", "热负荷 kW" in iheaders and "需求面积 m²" in iheaders
+        )
+        check("换热初算简表至少一行数据", len(itables[0].rows) >= 2)
+        check("换热初算简表文件名为 docx", init_fname.endswith(".docx"))
+        paras = [p.text.strip() for p in idoc.paragraphs if p.text.strip()]
+        check(
+            "换热初算简表无大段说明文字",
+            all(len(t) <= 80 for t in paras),
+            f"最长段落 {max(map(len, paras))} 字",
+        )
+        table_text = "\n".join(c.text for r in itables[0].rows for c in r.cells)
+        check("换热初算简表不拼长告警句", "管/壳程分配为程序建议" not in table_text)
+
         book = openpyxl.load_workbook(io.BytesIO(workbook.build_workbook(conn, case_id)))
         check("整本 Excel 有换热器页", "换热器" in book.sheetnames)
         ws = book["换热器"]

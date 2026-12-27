@@ -498,12 +498,15 @@ class HeatRoutes:
         self._json({"ok": True, "message": message})
 
     def get_export_heat_docx(self, conn, case, m, query):
-        """GET /api/cases/{id}/heat.docx —— 换热器选型一览表(§9.2 十五列)。"""
+        """GET /api/cases/{id}/heat.docx —— 换热器选型 Word(?mode=initial 为 L1 初算简表)。"""
         from app.export import hx_schedule
 
         case_id = int(m["case_id"])
         try:
-            data, filename = hx_schedule.build_hx_docx(conn, case_id)
+            if _one(query.get("mode")) == "initial":
+                data, filename = hx_schedule.build_hx_initial_docx(conn, case_id)
+            else:
+                data, filename = hx_schedule.build_hx_docx(conn, case_id)
         except LookupError as exc:
             self._error(str(exc), 404)
             return

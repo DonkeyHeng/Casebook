@@ -46,6 +46,9 @@ _IDLE: dict = {
     "elapsed_sec": 0.0,
     "model_path": "",
     "with_composition": False,  # 本次读取是否连流股组成一起读
+    "with_details": False,  # 本次读取是否在快照入库后顺带读泵参数与换热四端物性
+    "details": None,  # include_details=True 且批读完成时的统计摘要
+    "details_error": "",  # 详细数据批读失败提示(不影响已入库的主快照)
     "stream_count": None,
     "block_count": None,
     "severity": "",
@@ -87,11 +90,14 @@ def _fail(message: str) -> None:
 # ---------------------------------------------------------------- 启动
 
 
-def start(db_path: str, include_composition: bool = False) -> tuple[dict, bool]:
+def start(
+    db_path: str, include_composition: bool = False, include_details: bool = False
+) -> tuple[dict, bool]:
     """开始一次读取。
 
     include_composition=True 时连流股组成一起读(慢:每条流股 54 次 COM 调用 ——
-    液相 x + 气相 y + 各组分质量流量)。
+    液相 x + 气相 y + 各组分质量流量);include_details=True 时在快照入库后顺带
+    批量读泵详细参数与换热四端物性(复用本任务进度条)。
 
     Returns:
         (状态快照, 是否真的启动了新任务)。已有任务在跑时返回 False。
@@ -108,11 +114,15 @@ def start(db_path: str, include_composition: bool = False) -> tuple[dict, bool]:
                 "started_at": time.time(),
                 "started_text": time.strftime("%H:%M:%S"),
                 "with_composition": bool(include_composition),
+                "with_details": bool(include_details),
             }
         )
 
     thread = threading.Thread(
-        target=_run, args=(db_path, bool(include_composition)), name="aspen-read", daemon=True
+        target=_run,
+        args=(db_path, bool(include_composition), bool(include_details)),
+        name="aspen-read",
+        daemon=True,
     )
     thread.start()
     return snapshot(), True
@@ -121,7 +131,7 @@ def start(db_path: str, include_composition: bool = False) -> tuple[dict, bool]:
 # ---------------------------------------------------------------- 工作线程
 
 
-def _run(db_path: str, include_composition: bool = False) -> None:
+def _run(db_path: str, include_composition: bool = False, include_details: bool = False) -> None:
     # 延迟导入:没装 pywin32 的机器上服务本身还能起来,只在点按钮时给提示
     try:
         from app.services.cases import CaseService
@@ -156,9 +166,33 @@ def _run(db_path: str, include_composition: bool = False) -> None:
             return
 
         summary = result.summary
+
+        # 勾了「读泵和换热详细数据」时,快照已入库,再在同一后台线程里批读泵参数与换热物性。
+        # 详细数据读失败不回滚已入库的主快照:任务仍以 done 收尾,另在 details_error 里给提示。
+        details_summary = None
+        details_error = ""
+        if include_details:
+            try:
+                from app.api import detail_read
+
+                details_summary = detail_read.read_details(
+                    db_path,
+                    int(summary["case_id"]),
+                    on_progress=lambda done, total, label: _update(
+                        done=done, total=total, label=str(label)
+                    ),
+                    on_phase=_phase,
+                )
+            except Exception as exc:
+                traceback.print_exc()
+                details_error = f"泵/换热详细数据未全部读入:{exc}"
+
         _update(
             state="done",
             phase="完成",
+            done=0,
+            total=0,
+            label="",
             case_id=summary["case_id"],
             stream_count=summary.get("stream_count"),
             block_count=summary.get("block_count"),
@@ -166,6 +200,9 @@ def _run(db_path: str, include_composition: bool = False) -> None:
             converged=bool(summary.get("converged")),
             unit_gaps=summary.get("unit_gaps", 0),
             unit_units=summary.get("unit_units", []),
+            with_details=bool(include_details),
+            details=details_summary,
+            details_error=details_error,
             finished_at=time.time(),
             elapsed_sec=round(time.time() - (_state.get("started_at") or time.time()), 1),
         )

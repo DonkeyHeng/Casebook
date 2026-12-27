@@ -83,6 +83,40 @@ def set_pump_pv(
     return cur.rowcount > 0
 
 
+def update_pump_live_fields(
+    conn: sqlite3.Connection, case_id: int, block: str, values: dict
+) -> bool:
+    """把按需重读的泵参数写回 `blocks`(只更新非空读数;手填 p_v 不被覆盖)。
+
+    `mu_cp` 同理只在读到非空值时覆盖,避免模型没挂物性集时把已有读数清成空。
+    调用方负责 commit(批量读取每台泵读完统一提交一次,部分结果也不丢)。
+    """
+    cols = (
+        "head_m",
+        "flow_m3h",
+        "pump_eff",
+        "dp_bar",
+        "p_in_bar",
+        "p_out_bar",
+        "rho_kgm3",
+        "pump_vap_frac",
+        "motor_kw",
+        "mu_cp",
+    )
+    assigns = ", ".join(f"{col}=COALESCE(?, {col})" for col in cols)
+    params = [values.get(col) for col in cols]
+    cur = conn.execute(
+        f"""
+        UPDATE blocks SET {assigns},
+            pv_bar = CASE WHEN pv_source = 'manual' OR ? IS NULL THEN pv_bar ELSE ? END,
+            pv_source = CASE WHEN pv_source = 'manual' OR ? IS NULL THEN pv_source ELSE 'aspen' END
+        WHERE case_id = ? AND name = ?
+        """,
+        (*params, values.get("pv_bar"), values.get("pv_bar"), values.get("pv_bar"), case_id, block),
+    )
+    return cur.rowcount > 0
+
+
 def read_pump_design(conn: sqlite3.Connection, model_name: str, block: str) -> dict | None:
     """某台泵手填的设计参数;没填过返回 None。
 

@@ -272,7 +272,7 @@ function renderHeatForm(row) {
       </label>`}
     <p class="muted heat-note">${kind === "HeatX" ? "面积裕量同时计入需求面积与规格面积判据。" : utilLines.join("<br>")}</p>
     <button id="heatSave" class="btn primary" type="button">保存这台</button>
-    <button id="heatWord" class="btn" type="button" title="§9.2 冻结十五列的《换热器选型一览表》">导出 Word 一览表</button>
+    <button id="heatWord" class="btn" type="button" title="导出 Word:15 列详细选型台账;初算简表用设备页工具条「导出 Word」">导出 Word 一览表</button>
     <button id="heatExport" class="btn" type="button" title="按冷热侧/压降/污垢/几何分组的 EDR 录入清单">导出 EDR 清单</button>
     <p id="heatSaveMsg" class="muted"></p>
   `;
@@ -1098,8 +1098,8 @@ function openConfigEditor() {
   }
 }
 
-export function clearHeatCache() {
+export function clearHeatCache({ closeDrawers = true } = {}) {
   cache.caseId = null;
   cache.rows = null;
-  closeDataDrawers({ restore: true });
+  if (closeDrawers) closeDataDrawers({ restore: true });
 }

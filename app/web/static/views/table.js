@@ -771,12 +771,27 @@ export function renderCompareBlocks(thead, tbody, data) {
     + (onlyB ? ` · 仅 B ${onlyB}` : "");
 }
 
+/* 分类导出:Excel 全家族可用;Word 初算简表只在泵 / 换热家族显示。 */
+function syncFamilyExportButtons(tab = state.tab) {
+  const isBlocks = tab === "blocks";
+  const exportBtn = document.getElementById("exportFamily");
+  if (exportBtn) {
+    exportBtn.classList.toggle("hidden", !isBlocks);
+    exportBtn.disabled = !state.current;
+  }
+  const wordBtn = document.getElementById("exportFamilyWord");
+  if (wordBtn) {
+    const showWord = isBlocks && (state.family === "pump" || state.family === "heat");
+    wordBtn.classList.toggle("hidden", !showWord);
+    wordBtn.disabled = !state.current;
+  }
+}
+
 export function renderTable() {
   // 泵参数条只在「设备 → 泵」显示:切到流股 / 对比页必须跟着收,
   // 否则停留在泵页时那行说明会一直挂在别的页面上。
   renderPumpBar();
-  const exportBtn = document.getElementById("exportFamily");
-  if (exportBtn) exportBtn.disabled = !state.current;
+  syncFamilyExportButtons();
   if (state.tab === "streams") renderStreams();
   else if (state.tab === "blocks") renderBlocks();
   else renderCompare();
@@ -950,11 +965,6 @@ export function syncToolbar(tab) {
     document.getElementById("heatBar")?.classList.toggle("hidden", true);
   }
   document.getElementById("count").classList.toggle("hidden", isCompare);
-  // 设备页右上角「导出 Excel」:只导当前分类;没有工况时禁用
-  const exportBtn = document.getElementById("exportFamily");
-  if (exportBtn) {
-    exportBtn.classList.toggle("hidden", !isBlocks);
-    exportBtn.disabled = !state.current;
-  }
+  syncFamilyExportButtons(tab);
 }
 

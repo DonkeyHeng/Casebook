@@ -17,6 +17,7 @@ from app.export import heat as heat_export
 from app.store import db
 
 TITLE = "换热器选型一览表"
+INITIAL_TITLE = "换热器选型初算汇总"
 
 #: §9.2 冻结的 15 列,任何导出都按这个顺序,不新增/删减。
 HEADERS = [
@@ -267,3 +268,140 @@ def build_hx_docx(conn, case_id: int) -> tuple[bytes, str]:
     doc.save(buffer)
     stamp = time.strftime("%Y%m%d_%H%M")
     return buffer.getvalue(), f"Casebook_heat-exchangers_case{case_id}_{stamp}.docx"
+
+
+INITIAL_HEADERS = [
+    "位号",
+    "类型",
+    "热负荷|kW",
+    "热侧进口|℃",
+    "热侧出口|℃",
+    "冷侧进口|℃",
+    "冷侧出口|℃",
+    "对数温差|℃",
+    "U|W/(m²·K)",
+    "需求面积|m²",
+    "面积来源",
+    "状态",
+]
+INITIAL_WIDTHS = (1.5, 1.6, 1.35, 1.25, 1.25, 1.25, 1.25, 1.25, 1.45, 1.3, 1.3, 1.25)
+
+INITIAL_TYPE_TEXT = {
+    "HeatX": "管壳式",
+    "MHeatX": "多股",
+    "Heater": "加热器",
+    "HeaterX": "加热器",
+}
+
+INITIAL_VERDICT_TEXT = {
+    "blocked": "已拦截",
+    "unknown": "缺数据",
+    "reference": "初步估算",
+    "pass": "简捷通过",
+    "fail": "未通过",
+}
+
+
+def _initial_u(case: dict) -> float | None:
+    """需求面积计算所用 U 优先级:Aspen 设计值 > 经验取值 > 反算值(与 params 同源)。"""
+    u = case.get("u") or {}
+    for key in ("aspen_wm2k", "assumed_wm2k", "back_calc_wm2k"):
+        if u.get(key) is not None:
+            return u[key]
+    return None
+
+
+def _initial_area_source(case: dict) -> str:
+    area = case.get("area") or {}
+    source = area.get("source")
+    if source in AREA_SOURCE_TEXT and source != "none":
+        return {"aspen": "Aspen简捷", "manual": "人工", "edr": "EDR"}[source]
+    return "需求估算" if area.get("required_m2") is not None else "缺面积"
+
+
+def _initial_row_values(row: dict) -> list[str]:
+    """初算行:只读 L1 `case` 数值与判定,不跑 L2 结构初选、不拼长告警文本。"""
+    c = row["case"]
+    hot = c.get("hot") or {}
+    cold = c.get("cold") or {}
+    area = c.get("area") or {}
+    lmtd = c.get("lmtd") or {}
+    return [
+        _text(row.get("block")),
+        INITIAL_TYPE_TEXT.get(row.get("type"), row.get("type") or "—"),
+        _num(c.get("duty_kw"), 1),
+        _num(hot.get("t_in_c"), 1),
+        _num(hot.get("t_out_c"), 1),
+        _num(cold.get("t_in_c"), 1),
+        _num(cold.get("t_out_c"), 1),
+        _num(lmtd.get("used_c"), 2),
+        _num(_initial_u(c), 0),
+        _num(area.get("required_m2"), 2),
+        _initial_area_source(c),
+        INITIAL_VERDICT_TEXT.get(c.get("verdict"), "未判定"),
+    ]
+
+
+def build_hx_initial_docx(conn, case_id: int) -> tuple[bytes, str]:
+    """生成《换热器选型初算汇总》简表 Word:12 列 L1 初算数值与状态,不跑 L2。
+
+    Raises:
+        LookupError: 没有这个工况,或该工况没有换热类设备。
+        ImportError: 没装 python-docx。
+    """
+    case = db.get_case(conn, case_id)
+    if case is None:
+        raise LookupError(case_id)
+    case = dict(case)
+
+    rows = heat_export.collect(conn, case_id)
+    if not rows:
+        raise LookupError("这个工况没有换热类设备")
+
+    try:
+        from docx import Document
+        from docx.shared import Pt
+    except ImportError as exc:  # pragma: no cover - 取决于运行环境
+        raise ImportError("没有安装 python-docx,无法导出换热器初算 Word") from exc
+
+    kit.activate("hx")
+    doc = Document()
+    kit._setup(doc, case, "hx")
+    kit._cover(
+        doc,
+        case,
+        "hx",
+        title=INITIAL_TITLE,
+        book="换热专业 · 初算简表",
+        extra_rows=[("设备数量", f"{len(rows)} 台"), ("汇总口径", "L1 初算数值与状态")],
+    )
+    kit._body_section(doc, case, "hx")
+    kit._heading(doc, INITIAL_TITLE, 1)
+    kit._three_line(
+        doc,
+        INITIAL_HEADERS,
+        [_initial_row_values(row) for row in rows],
+        INITIAL_WIDTHS,
+        caption=f"表 1  换热器初算明细(共 {len(rows)} 台)",
+        font_pt=9.0,
+        center_cols=(1, 10, 11),
+    )
+
+    counts: dict[str, int] = {}
+    for row in rows:
+        label = INITIAL_VERDICT_TEXT.get(row["case"].get("verdict"), "未判定")
+        counts[label] = counts.get(label, 0) + 1
+    summary = "状态汇总:" + " · ".join(f"{k} {v}" for k, v in counts.items())
+    kit._para(doc, summary, Pt(9), False)
+    note = kit._para(
+        doc,
+        "注:需求面积已含面积裕量,U 为需求面积计算所用值;「—」表示未取得。初算未经 EDR 严格核算。",
+        Pt(8),
+        False,
+    )
+    note.runs[0].font.color.rgb = kit._rgb("595959")
+
+    buffer = io.BytesIO()
+    doc.save(buffer)
+    stamp = time.strftime("%Y%m%d_%H%M")
+    return buffer.getvalue(), f"Casebook_hx-summary_case{case_id}_{stamp}.docx"

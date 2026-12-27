@@ -235,6 +235,22 @@ function bindEvents() {
     });
   }
 
+  const exportFamilyWord = document.getElementById("exportFamilyWord");
+  if (exportFamilyWord) {
+    exportFamilyWord.addEventListener("click", async () => {
+      if (!state.current || !["pump", "heat"].includes(state.family)) return;
+      const family = state.family === "pump" ? "pumps" : "heat";
+      const url = `/api/cases/${state.current.id}/${family}.docx?mode=initial`;
+      exportFamilyWord.disabled = true;
+      try {
+        if (await saveFromUrl(url)) return;   // 桌面壳:主进程落盘
+        window.location.href = url;
+      } finally {
+        exportFamilyWord.disabled = false;
+      }
+    });
+  }
+
   // 打开中联选型:仅打开页面,不拼接参数(noopener/noreferrer,避免外站访问本页)
   document.getElementById("pumpZhonglian").addEventListener("click", () => {
     window.open(ZHONGLIAN_URL, "_blank", "noopener,noreferrer");

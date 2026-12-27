@@ -693,12 +693,17 @@ class PumpRoutes:
         self._inherit_pump_pv(m["case_id"])
 
     def get_export_pumps_docx(self, conn, case, m, query):
-        """GET /api/cases/{id}/pumps.docx —— 泵选型一览表 Word。"""
+        """GET /api/cases/{id}/pumps.docx —— 泵选型 Word(?mode=initial 为初算简表)。"""
         from app.export import pump_schedule
 
         case_id = int(m["case_id"])
+        raw_mode = query.get("mode")
+        mode = raw_mode[0] if isinstance(raw_mode, (list, tuple)) else raw_mode
         try:
-            data, filename = pump_schedule.build_pump_docx(conn, case_id)
+            if mode == "initial":
+                data, filename = pump_schedule.build_pump_initial_docx(conn, case_id)
+            else:
+                data, filename = pump_schedule.build_pump_docx(conn, case_id)
         except LookupError as exc:
             self._error(str(exc), 404)
             return

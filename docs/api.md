@@ -23,7 +23,7 @@
 | GET | `/api/health` | 健康检查，返回 `{"ok": true, "db": "<库路径>"}` | `meta.py:get_health` |
 | GET | `/api/version` | 当前版本号、Releases 页地址与运行形态(`frozen` = 是否为 exe);只读本地常量,**不联网** | `meta.py:get_version` |
 | GET | `/api/read/status` | 读取任务进度 / 结果（前端 `READ_POLL_MS = 600` ms，即每 0.6 s 轮询） | `meta.py:get_read_status` |
-| POST | `/api/read` | 起一次后台读取，立即返回 `{"ok": true, "job": ...}`；已有任务在跑时返回 409 与当前进度。body 可选 `{"include_composition": true}`，勾选后连流股组成一起读（明显变慢） | `meta.py:post_read` |
+| POST | `/api/read` | 起一次后台读取，立即返回 `{"ok": true, "job": ...}`；已有任务在跑时返回 409 与当前进度。body 可选 `{"include_composition": true}`（顺带读流股组成）与 `{"include_details": true}`（快照入库后顺带批量读泵详细参数回写 `blocks`、补换热器四端物性入 `hx_props` 缓存，校验来源模型与 RUNID，手填 `p_v` 不覆盖，复用已缓存物性；批读异常不影响主快照 `state=done`，原因写入状态字段 `details_error`） | `meta.py:post_read` |
 | POST | `/api/shutdown` | 停止本地 HTTP 服务（另起 timer 线程执行 shutdown，返回 `{"ok": true}` 后服务退出） | `meta.py:post_shutdown` |
 | POST | `/api/update/check` | **手动检查更新**：向 GitHub 查最新 tag 并与本地版本比对；不下载、不安装、不写盘（唯一主动出站请求） | `meta.py:post_update_check` |
 | POST | `/api/sample/install` | 把内置示例工况装进当前库（**先备份原库为 `cases.db.bak`**）；首页「载入示例工况」按钮用它 | `meta.py:post_sample_install` |
@@ -89,13 +89,13 @@
 | GET | `/api/cases/{case_id}/export.xlsx` | 导出整本 Excel（标准表可用时含管路相关页签；管道一览表 Word 走 `/pipes.docx`） | `exports.py:get_export_xlsx` |
 | GET | `/api/cases/{case_id}/export-family.xlsx` | 按设备分类导出当前分类 Excel（`family` 查询参数，键见 `/api/block-families`） | `exports.py:get_export_family` |
 | GET | `/api/cases/{case_id}/pipes.docx` | 管道选型一览表 Word（九列，三线表骨架） | `exports.py:get_export_pipes_docx` |
-| GET | `/api/cases/{case_id}/pumps.docx` | 泵选型一览表 Word（15 列：实时设计点 + 人工台账 + NPSH/电机综合核对，与 Excel 同源） | `pumps.py:get_export_pumps_docx` |
+| GET | `/api/cases/{case_id}/pumps.docx` | 泵选型一览表 Word（默认 15 列：实时设计点 + 人工台账 + NPSH/电机综合核对；`?mode=initial` 导出 12 列初算简表（含台账型号与配套电机，无台账写 —）） | `pumps.py:get_export_pumps_docx` |
 | GET | `/api/cases/{case_id}/export.ai.zip` | 导出 AI 分析包 zip（含 CSV 数据与说明） | `exports.py:get_export_ai` |
 | GET | `/api/cases/{case_id}/balance-report.docx` | 物料与能量衡算报告 Word（`blocks` / `families` 查询参数取并集，不给为全部设备） | `exports.py:get_export_report` |
 | GET | `/api/cases/{case_id}/heat` | 换热器选型 L1 一览 | `heat.py:get_heat_table` |
 | GET | `/api/cases/{case_id}/heat/{block}` | 单台换热器详情（`l2.candidates` 全量返回判定行供筛选展开；部分物性按需从当前 Aspen 会话补读并缓存） | `heat.py:get_heat_detail` |
 | GET | `/api/cases/{case_id}/heat-edr.xlsx` | 换热器 EDR 输入参数清单 Excel（四页签，含 `EDR物性`） | `heat.py:get_export_heat_edr_xlsx` |
-| GET | `/api/cases/{case_id}/heat.docx` | 换热器选型一览表 Word（15 列） | `heat.py:get_export_heat_docx` |
+| GET | `/api/cases/{case_id}/heat.docx` | 换热器选型一览表 Word（默认 15 列详细台账；`?mode=initial` 导出 12 列 L1 初算数值与状态简表，不跑 L2） | `heat.py:get_export_heat_docx` |
 
 ### 4. 工况写入、离线导入与删除（17 条，`ROUTES` 中的写操作）
 
@@ -313,7 +313,8 @@ CLI 是**扁平 flag 组合**而非子命令（如 `python -m app.cli --cases --
 | `app/api/routes/meta.py` | 健康检查、版本、读取任务、工况对比、示例库、说明书 Word、关机与检查更新 |
 | `app/api/routes/imports.py` | 离线工况导入：`/api/import/preview` 与 `/api/import/commit`（JSON 路径或原始字节上传） |
 | `app/api/update_check.py` | 手动检查更新的版本比对与网络降级 |
-| `app/api/read_job.py` | 读取后台任务(进度 / 状态机) |
+| `app/api/read_job.py` | 读取后台任务(进度 / 状态机,可选顺带读组成或泵换热详细数据) |
+| `app/api/detail_read.py` | 泵参数与换热四端物性批读逻辑（由 `read_job` 同线程调用，写缓存 / 回写泵字段） |
 | `app/api/composition.py` | 组成按需读与缓存 |
 | `app/api/hx_props.py` | 换热器四端流股物性按需读与 `hx_props` 缓存 |
 | `app/services/cases.py` | 服务层工况读写与来源元数据（HTTP 与 CLI 共用） |

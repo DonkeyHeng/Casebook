@@ -16,6 +16,7 @@ from app.export import pump_rows
 from app.store import db
 
 TITLE = "泵选型一览表"
+INITIAL_TITLE = "泵选型初算汇总"
 
 HEADERS = [
     "位号",
@@ -162,3 +163,108 @@ def build_pump_docx(conn, case_id: int) -> tuple[bytes, str]:
     doc.save(buffer)
     stamp = time.strftime("%Y%m%d_%H%M")
     return buffer.getvalue(), f"Casebook_pumps_case{case_id}_{stamp}.docx"
+
+
+#: 初算简表:设计点数值 + 台账型号/配套电机(无台账写「—」,不回退建议值)与核对状态。
+INITIAL_HEADERS = [
+    "位号",
+    "型号",
+    "流量|m³/h",
+    "效率|%",
+    "压升扬程|m",
+    "设计扬程|m",
+    "轴功率|kW",
+    "建议电机|kW",
+    "配套电机|kW",
+    "NPSH有效|m",
+    "NPSH核对",
+    "综合状态",
+]
+INITIAL_WIDTHS = (1.3, 2.3, 1.3, 1.0, 1.35, 1.35, 1.25, 1.35, 1.35, 1.35, 1.05, 1.05)
+
+
+def _initial_row_values(item: dict) -> list[str]:
+    b, s, v = item["block"], item["saved"], item["view"]
+    flow = v.get("flow_m3h")
+    if flow is None:
+        flow = b.get("flow_m3h")
+    eff = v.get("pump_eff")
+    return [
+        _num(b.get("name")),
+        _num(s.get("model_no")),
+        _num(flow),
+        _num(eff * 100 if eff is not None else None, 1),
+        _num(v.get("head_m")),
+        _num(v.get("design_head_m")),
+        _num(b.get("power_kw")),
+        _num(v.get("motor_suggested_kw")),
+        _num(s.get("motor_kw"), 1),
+        _num(v.get("npsh_a_corrected_m")),
+        pump_rows.NPSH_STATE_TEXT.get(v.get("npsh_state"), "无法判定"),
+        pump_rows.SELECTION_STATE_TEXT.get(v.get("selection_state"), "待完善"),
+    ]
+
+
+def build_pump_initial_docx(conn, case_id: int) -> tuple[bytes, str]:
+    """生成《泵选型初算汇总》简表 Word:12 列设计点数值、型号/配套电机与状态,不带大段说明。
+
+    Raises:
+        LookupError: 没有这个工况或没有泵设备。
+        ImportError: 没装 python-docx。
+    """
+    case = db.get_case(conn, case_id)
+    if case is None:
+        raise LookupError(case_id)
+    case = dict(case)
+    blocks = [dict(b) for b in db.read_blocks(conn, case_id)]
+    pumps = [b for b in blocks if block_family.family_of_block(b) == "pump"]
+    if not pumps:
+        raise LookupError("这个工况没有泵设备")
+
+    items = pump_rows.collect_pump_export(conn, case_id, pumps, blocks=blocks)
+
+    try:
+        from docx import Document
+        from docx.shared import Pt
+    except ImportError as exc:  # pragma: no cover - 取决于运行环境
+        raise ImportError("没有安装 python-docx,无法导出泵初算 Word") from exc
+
+    kit.activate("pump")
+    doc = Document()
+    kit._setup(doc, case, "pump")
+    kit._cover(
+        doc,
+        case,
+        "pump",
+        title=INITIAL_TITLE,
+        book="机泵专业 · 初算简表",
+        extra_rows=[("泵数量", f"{len(items)} 台"), ("汇总口径", "初算数值与核对状态")],
+    )
+    kit._body_section(doc, case, "pump")
+    kit._heading(doc, INITIAL_TITLE, 1)
+    kit._three_line(
+        doc,
+        INITIAL_HEADERS,
+        [_initial_row_values(it) for it in items],
+        INITIAL_WIDTHS,
+        caption=f"表 1  泵初算明细(共 {len(items)} 台)",
+        font_pt=8.0,
+        center_cols=(10, 11),
+    )
+
+    ok_n = sum(1 for it in items if it["view"].get("selection_state") == "ok")
+    bad_n = sum(1 for it in items if it["view"].get("selection_state") == "bad")
+    unk_n = len(items) - ok_n - bad_n
+    kit._para(doc, f"状态汇总:满足 {ok_n} · 不满足 {bad_n} · 待完善 {unk_n}", Pt(9), False)
+    note = kit._para(
+        doc,
+        "注:NPSH有效为修正后数值;「—」表示未取得或未填写。综合状态含 NPSH、电机与型号核对。",
+        Pt(8),
+        False,
+    )
+    note.runs[0].font.color.rgb = kit._rgb("595959")
+
+    buffer = io.BytesIO()
+    doc.save(buffer)
+    stamp = time.strftime("%Y%m%d_%H%M")
+    return buffer.getvalue(), f"Casebook_pump-summary_case{case_id}_{stamp}.docx"

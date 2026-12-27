@@ -68,10 +68,16 @@
       <label class="side-label" for="caseSelect">当前工况</label>
       <select id="caseSelect"></select>
       <button id="readBtn" class="btn primary block" title="读取当前工况:从已打开的 Aspen 读取一次(约 10–30 s)">读取当前工况</button>
+      <button id="importBtn" class="btn block" type="button" title="离线解析 bkp 文件:导入已运行另存的 .bkp 文件,也支持 CSV / ZIP / Excel 模板">离线解析 bkp 文件</button>
       <label class="side-check" for="readComposition"
              title="读取流股组成:液相 x、气相 y、各组分质量流量(54 次 COM 调用/流股,100 条约 30–50 s)。不勾选时,衡算报告的组分质量流量段为空。">
         <input type="checkbox" id="readComposition">
         <span>读全部流股组成</span>
+      </label>
+      <label class="side-check" for="readDetails"
+             title="读泵和换热详细数据:随「读取当前工况」在快照读完后顺带逐台重读泵扬程/流量/p_v/粘度等参数(写回设备表),并补齐换热器四端物性(cp/λ/μ)缓存。复用已缓存物性、不覆盖手填 p_v;会增加读取耗时。">
+        <input type="checkbox" id="readDetails">
+        <span>读泵和换热详细数据</span>
       </label>
       <div id="caseInfo" class="side-meta"></div>
     </div>
@@ -113,7 +119,6 @@
       <header class="page-head">
         <h2>首页</h2>
         <div class="page-actions">
-          <button id="importBtn" class="btn" title="离线解析 bkp 文件:导入已运行另存的 .bkp 文件,也支持 CSV / ZIP / Excel 模板">离线解析 bkp 文件</button>
           <button id="exportBtn" class="btn" title="导出 Excel:概要、流股、设备、连接、塔剖面">导出 Excel</button>
           <button id="aiPackBtn" class="btn" title="AI 分析包:Markdown 说明 + CSV 数据">AI 分析包</button>
           <button id="deleteBtn" class="btn danger" title="删除工况:含全部明细,不可恢复">删除工况</button>
@@ -425,6 +430,8 @@
         </span>
         <span id="count" class="muted"></span>
         <span class="spacer"></span>
+        <button id="exportFamilyWord" class="btn hidden" type="button"
+                title="导出 Word:当前分类初算数值与状态简表(仅泵、换热)">导出 Word</button>
         <button id="exportFamily" class="btn hidden" type="button"
                 title="导出 Excel:当前分类设备明细(泵含流量、扬程、建议电机、p_v、NPSHₐ)">导出 Excel</button>
         <button id="compareHint" class="icon-btn" type="button" title="对比两个工况"><svg class="ico"><use href="#i-swap"/></svg></button>
@@ -490,7 +497,7 @@
           <tbody></tbody>
         </table>
       </div>
-      <p id="empty" class="empty hidden">无工况:左上「读取当前工况」读取 Aspen,或点「离线解析 bkp 文件」导入。</p>
+      <p id="empty" class="empty hidden">无工况:左侧栏「读取当前工况」或「离线解析 bkp 文件」。</p>
 
       <!-- tabindex:-1 让打开时能把焦点移进来(见 app.js focusIntoDrawer);
            role=region + aria-labelledby 让读屏念出"这是哪个抽屉" -->

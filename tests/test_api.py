@@ -225,6 +225,13 @@ def test_routes() -> None:
             status = get(path)
             if status >= 500 or status == 0:
                 bad.append(f"{path} → {status}")
+        for docx_name in ("pumps.docx", "heat.docx"):
+            initial_status = get(f"/api/cases/{case_id}/{docx_name}?mode=initial")
+            check(
+                f"路由实跑:{docx_name}?mode=initial 返回 200",
+                initial_status == 200,
+                f"status={initial_status}",
+            )
     finally:
         httpd.shutdown()
         httpd.server_close()
@@ -282,3 +289,150 @@ def test_guard() -> None:
         guard(origin, change=True) is False and origin.err == 403,
         f"err={origin.err}",
     )
+
+
+def test_detail_read_routes() -> None:
+    """「读泵和换热详细数据」作为「读取当前工况」勾选项走 POST /api/read 的 include_details。
+
+    不连真 Aspen:把 `read_job.start` 换成内存桩核对参数透传,再测 `read_job._run` 的串接。
+    """
+    import json as jsonlib
+    import threading
+    import urllib.error
+    import urllib.request
+    from http.server import ThreadingHTTPServer
+
+    from app.api import detail_read, read_job
+    from app.api import routes as route_table
+    from app.api import server as srv
+    from app.api.routes import meta as meta_routes
+    from app.provenance import SourceInfo as ProvSource
+    from app.services.live import LiveReadResult, LiveReadService
+
+    sample = scratch_dir("api-detail-read") / "sample.db"
+    shutil.copyfile(REPO_ROOT / "samples" / "case-23-error.db", sample)
+    handler_cls = type("DetailReadProbeHandler", (srv.Handler,), {"db_path": str(sample)})
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler_cls)
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+
+    def post_read(payload: dict, client_header: bool = True) -> tuple[int, dict]:
+        headers = {"Content-Type": "application/json"}
+        if client_header:
+            headers["X-Casebook-Client"] = "1"
+        req = urllib.request.Request(
+            base + "/api/read",
+            method="POST",
+            headers=headers,
+            data=jsonlib.dumps(payload).encode("utf-8"),
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                return resp.status, jsonlib.loads(resp.read().decode("utf-8") or "{}")
+        except urllib.error.HTTPError as exc:
+            raw = exc.read().decode("utf-8") or "{}"
+            try:
+                return exc.code, jsonlib.loads(raw)
+            except ValueError:
+                return exc.code, {}
+
+    orig_start = meta_routes.read_job.start
+    received: list[dict] = []
+
+    def fake_start(db_path, include_composition=False, include_details=False):
+        received.append({"composition": include_composition, "details": include_details})
+        return {"state": "running"}, True
+
+    try:
+        meta_routes.read_job.start = fake_start
+        check("POST /api/read 缺客户端标记仍回 403", post_read({}, client_header=False)[0] == 403)
+        status, body = post_read({"include_details": True})
+        check(
+            "POST /api/read 透传 include_details=True 并返回 200",
+            status == 200
+            and body.get("ok") is True
+            and received[-1]
+            == {
+                "composition": False,
+                "details": True,
+            },
+            f"status={status} received={received}",
+        )
+        status2, _ = post_read({})
+        check(
+            "POST /api/read 默认 include_details=False",
+            status2 == 200 and received[-1] == {"composition": False, "details": False},
+        )
+        check(
+            "独立详情批量读取路由已移除(并入 /api/read)",
+            not any("/details/read" in r.pattern.pattern for r in route_table.ROUTES),
+        )
+    finally:
+        meta_routes.read_job.start = orig_start
+        httpd.shutdown()
+        httpd.server_close()
+
+    # _run 串接验证:快照入库后调 read_details;批读报错不影响主快照 state=done
+    class _FakeResult:
+        def __init__(self, case_id):
+            self.summary = {
+                "case_id": case_id,
+                "stream_count": 3,
+                "block_count": 2,
+                "severity": "ok",
+                "converged": True,
+            }
+
+    orig_read_and_save = LiveReadService.read_and_save
+    orig_read_details = detail_read.read_details
+    calls: list[int] = []
+
+    def fake_read_and_save(self, **kwargs):
+        return LiveReadResult(
+            snapshot={}, source=ProvSource.com("fake.apw"), summary=_FakeResult(4242).summary
+        )
+
+    try:
+        LiveReadService.read_and_save = fake_read_and_save
+        with read_job._lock:
+            read_job._state.clear()
+            read_job._state.update(dict(read_job._IDLE, started_at=1.0))
+
+        def ok_details(db_path, cid, force=False, on_progress=None, on_phase=None):
+            calls.append(cid)
+            if on_phase:
+                on_phase("读取换热物性")
+            return {"pump_updated": 2, "pump_total": 2, "hx_live": 1, "hx_cached": 3}
+
+        detail_read.read_details = ok_details
+        read_job._run("dummy.db", include_composition=False, include_details=True)
+        snap_ok = read_job.snapshot()
+        check(
+            "read_job 勾选详情时串接批读并保留统计",
+            calls == [4242]
+            and snap_ok["state"] == "done"
+            and snap_ok["with_details"] is True
+            and snap_ok["details"]["hx_cached"] == 3
+            and snap_ok["details_error"] == "",
+            f"snap={ {k: snap_ok.get(k) for k in ('state', 'details', 'details_error')} }",
+        )
+
+        def fail_details(*args, **kwargs):
+            raise RuntimeError("模拟 RUNID 已变化")
+
+        detail_read.read_details = fail_details
+        read_job._run("dummy.db", include_composition=False, include_details=True)
+        snap_err = read_job.snapshot()
+        check(
+            "详细数据批读失败不影响已入库主快照(state 仍为 done)",
+            snap_err["state"] == "done"
+            and snap_err["details"] is None
+            and "模拟 RUNID 已变化" in snap_err["details_error"],
+            f"details_error={snap_err['details_error']}",
+        )
+    finally:
+        LiveReadService.read_and_save = orig_read_and_save
+        detail_read.read_details = orig_read_details
+        with read_job._lock:
+            read_job._state.clear()
+            read_job._state.update(dict(read_job._IDLE))
