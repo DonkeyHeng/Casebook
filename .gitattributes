@@ -22,3 +22,6 @@
 AGENTS.md       export-ignore
 model/          export-ignore
 standards/      export-ignore
+
+# 内置厂商公开选型原始 CSV:保持原字节,保证来源清单 SHA-256 跨平台一致
+datasets/pump/*.csv -text

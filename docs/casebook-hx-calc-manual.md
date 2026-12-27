@@ -3,7 +3,7 @@
 **Casebook · 计算说明书**
 
 - 专业：换热专业 · 计算册
-- 适用 Casebook v1.10.x · 2026-12-02
+- 适用 Casebook v1.12.x · 修订 2026-12-27
 - 说明：本说明书解释 L1 与 L2 几何初选口径，不替代 EDR rating、GB/T 151 强度校核与工程设计审核
 
 > 面向需要复算与核对的使用者 · 口径以本工具当前版本的实际计算为准。
@@ -69,12 +69,12 @@ L1 **不做**：EDR rating、h/Δp 详细计算、振动分析、SW6 强度校�
 | --- | --- | --- |
 | S0 | 识别换热类型；MHeatX / 多端口直接拦截 | kind / blockers |
 | S1 | 从连接关系取冷热两侧流股，取进出口温度、热负荷、汽化率 | sides / duty_kw |
-| S2 | 工艺侧相变、近等温、温度交叉检查 | blockers |
+| S2 | 工艺侧相变、温差退化（<0.5 ℃ 硬拦 / 5 ℃ 内告警）、温度交叉检查 | blockers / warnings |
 | S3 | 公用工程：Aspen 节点温度 > 手填 > 预设 > 缺失 | utility / utility_source |
 | S4 | 逆流 LMTD；F 缺省为 1 并标未修正 | lmtd.self_c / f |
 | S5 | 反算 U = Q/(A·ΔTm·F)；经验 U 与裕量算需求面积 | u.back_calc / area.required_m2 |
 | S6 | 设计压力、设计温度、允许压降 | design.tube / design.shell |
-| S7 | 查污垢档；管/壳程分配规则 | fouling / tube_fluid |
+| S7 | 查污垢档（含 `complete` 标记）；管/壳程分配规则；`code_for_geometry` 型号编码 | fouling / tube_fluid |
 | S8 | GB/T 151 型号编码，缺项用 ? 占位 | model_code |
 | S9 | 五态判定 + 溯源标签 | verdict / provenance |
 
@@ -86,11 +86,11 @@ L1 **不做**：EDR rating、h/Δp 详细计算、振动分析、SW6 强度校�
 | --- | --- | --- | --- |
 | 热负荷 `duty_kw` | Aspen `HX_DUTY` / 设备热负荷 | kW | 缺 → `MISSING_DUTY` 拦截 |
 | 热侧 / 冷侧温度 | 连接流股 `temperature_c` | ℃ | 工艺侧缺 → `MISSING_PROCESS_TEMPS` |
-| 汽化率 | 流股 `vap_frac` | 0–1 | 缺按 0 处理，不拦截 |
+| 汽化率 | 流股 `vap_frac` | 0–1 | 缺（None）不按相变拦截；L1 按液相估设计条件，L2 记入「汽化率未取得」假设封顶 reference |
 | 面积 `area_m2` | Aspen `HX_AREAC/AREAC2/AREAP` | m² | 缺 → `area.source = none` |
 | `UA` | Aspen `HX_UA` | W/K（读入时由 cal/sec-K 换算） | 缺不拦截，仅不显示 |
 | `HX_DTLM` | Aspen 简捷 | ℃ | 仅作对照，不替代自算 |
-| 操作压力 | 流股 `pressure_bar` | bar（绝） | 缺 → 设计压力空 |
+| 操作压力 | 物料流股 `pressure_bar`；Heater 公用工程侧按优先级取 `utility_p_op_bar` 手填值 → 匹配内置源公用工程标称压力 → 用户预设 `p_bar` | bar（绝） | 缺 → 该侧设计压力与允许压降空、型号编码压力段为 `?`；非豁免侧 L2 压降校核判 unknown，不给 pass 或推荐 |
 | 公用工程温度 | 公用工程节点 `TEMP` | ℃ | 缺 → 预设 / 手填 / 拦截 |
 
 单位约定：温差 ℃ 与 K 数值相同，不做 +273.15；热负荷取绝对值算 U，符号单独保留；压力输入统一 bar（绝），**设计压力与型号编码的压力段一律 bar / MPa 表压**（3.4 节）。
@@ -132,7 +132,7 @@ L1 **不做**：EDR rating、h/Δp 详细计算、振动分析、SW6 强度校�
 - `ΔT1 ≤ 0` 或 `ΔT2 ≤ 0` → LMTD 数学上无定义（`lmtd.self_c = None`）；
 - `ΔT1` 或 `ΔT2 ≤ 1.0 ℃` → 视为温度交叉 / 夹点，拦截 `TEMP_CROSS`。即 0–1 ℃ 区间数值算得出也不能用；
 - 两端端差相对差 ≤ 0.1% → 用算术平均 `(ΔT1+ΔT2)/2`，标记 `flat`；
-- 工艺侧单侧温差 ≤ 5 ℃ → **拦截** `NEAR_ISOTHERMAL_PROCESS`（纯显热 LMTD 在这里失效，不是"仅提示"）；
+- 工艺侧单侧温差 < `NEAR_ISOTHERMAL_BLOCK_DT`（0.5 ℃，真正的数值退化区）→ **拦截** `NEAR_ISOTHERMAL_PROCESS`；温差在 0.5–5 ℃ 之间（含 5 ℃，如常规水冷器 40→35 ℃）**只告警不拦截**（warning 同名码 `NEAR_ISOTHERMAL_PROCESS`），按显热 LMTD 计算并提示端差敏感；
 - 实际传热温差 `ΔTm,eff = ΔTm · F`；L1 的 F 取 `HX_F` 或人工值，都没有时取 1 并标 `F_UNCOVERED`（L2 不继承这条，见 11.8）。
 
 Aspen `HX_DTLM` 只作对照列，不参与自算；两者差异大时要检查是否一侧为相变或 Aspen 已做 F 修正。
@@ -155,7 +155,7 @@ Aspen `HX_DTLM` 只作对照列，不参与自算；两者差异大时要检查�
 
 - `U_ref` 优先级：Aspen 设计 U（`HX_UAVD`，仅 HeatX 有）> 人工选定的经验档 > 按两侧相态自动挑档 > `U_back` 兜底。`U_back` 由 Aspen 假设面积反推，属循环论证，只作参照，排在经验档之后。**页面看到的 850 W/(m²·K) 这类数大多是 Aspen 设计 U（`u.source = aspen`），不是经验档**，溯源列会区分。
 - 自动挑档按设备通道取两侧相态，不猜组分：工艺-工艺取热侧 + 冷侧（冷凝、沸腾、液-液、气-液、气-气），工艺-公用工程取工艺侧相态 + 公用工程相态与介质。自动挑出的 U 来源标「经验查表」并给提示，不进入合格判定。
-- `margin` 默认 0.30，可在抽屉里改；只影响 `A_req`，不改 Aspen 原面积；
+- `margin` 默认 0.30，可在抽屉里改（接口校验 0–1）；它同时进入 L1 的 `A_req` 与 L2 的 `area_needed_m2`（见 11.8 节），不改 Aspen 原面积 `area.used_m2`；
 - 页面「面积」列显示 `area.used_m2`（Aspen 面积优先，缺则人工面积），并标来源；`A_req` 单列对照。有 `A_req` 而无公称面积时，标「需求面积(估算)」，不标「缺面积」。
 - 零负荷 `Heater`（`|Q| < 1e-3 kW`，仅调压或物流标签点）不进设备表；热负荷读不到时按缺数据报出，不静默跳过。
 
@@ -164,7 +164,9 @@ Aspen `HX_DTLM` 只作对照列，不参与自算；两者差异大时要检查�
 > P_g = P_op − 1.01325 bar ； P_design = max(1.1 · P_g, P_g + 1 bar)
 
 - 输入是 **bar（绝）**，国标设计压力与 GB/T 151 型号编码 `<Pt>/<Ps>` 是 **MPa 表压**，所以先减一个大气压（`P_ATM_BAR` = 1.01325）；
-- 每侧的操作压力取**进出口较大值**：`max(P_in, P_out)`（沿程压降使出口更低，设计压力按最高点取）；
+- 物料侧的操作压力取**进出口较大值**：`max(P_in, P_out)`（沿程压降使出口更低，设计压力按最高点取）；Heater 公用工程侧无物料流股，Aspen 公用工程节点在 `Output` 下未提供已实测的设备侧压力字段，操作压力按以下顺序决定：① 人工手填 `utility_p_op_bar`（抽屉输入框，0.01–1000 bar 绝压，输入框保留空白不带示例，仅回显手填值，`p_source = manual`）→ ② **内置源公用工程匹配**（仅当公用工程温度来自 Aspen 实测且匹配 `data.SOURCE_UTILITIES` 源表时，`p_source = builtin`）→ ③ 用户自定义公用工程预设里的可选字段 `p_bar`（仅走预设分支时，`p_source = preset`）→ ④ 留空 None（`p_source = None`）；内置预设不预填压力，不匹配源表时也绝不猜管网压力。
+
+**内置源公用工程匹配规则（`data.match_source_utility`）**：内置表收录 Aspen Plus V15 默认模板 `\Data\Utilities\U-1..U-22` 共 22 项源公用工程的实测定义（`UTILITY_TYPE`、`Input\TIN`、`Input\TOUT`、`Input\PRES` 及描述标称压力），按 Aspen 原始类型码（`util_medium`，缺时回退 `util_type`，`air` 归一到 `GENERAL`）与进出口温度匹配，**不按设备上的公用工程命名（如 MS/LS/U-1）匹配**。匹配条件：类型一致、温变方向一致（降温只配降温、升温只配升温，避免 U-1 125→124 与 U-14 124→125 在容差圈内串档），且进出口温度各自与源表偏差 ≤ `SOURCE_UTILITY_TOL_C`（1.0 ℃），多项满足时取温差距离最小者。匹配成功后**温度与压力直接按源表填写**：公用工程计算温度取源表 `TIN/TOUT`（`source` 仍为 `aspen`，不触发额外 L1 假设封顶），`builtin_key` / `builtin_name` 记录匹配项。源表标称压力只有三项非空：`U-2` 中压蒸汽 127 psia = **8.7563 bar**、`U-3` 高压蒸汽 572 psia = **39.438 bar**（两者在 Aspen 中按温度指定，`Input\PRES` 为空，压力取自其 `DESCRIPTION` 标称值换算），`U-12` 冷却水 `Input\PRES` = 1.0 atm = **1.01325 bar**；其余源项（含 U-1 低压蒸汽、蒸汽发生 U-14~16 等）在 Aspen 定义里未给定压力数值，源表 `p_op_bar` 记 None，**匹配后压力同样留空**。读取到的公用工程若温度偏离源表（例如自定义 247→246 ℃ 的 MS），则不匹配任何源项，温度仍用 Aspen 实测值、**压力自动留空**，由用户按管网表手填；右侧手填温度在 Aspen 已读到温度时不生效（手填温度框 placeholder 显示当前生效温度并注明不覆盖）。
 - 结果保留 2 位小数，单位 bar(表)；编码时再 `/10` 转 MPa。
 
 真空工况（`P_op < 1.01325 bar(绝)`）：
@@ -194,25 +196,25 @@ Aspen `HX_DTLM` 只作对照列，不参与自算；两者差异大时要检查�
 - **上限**：20 bar 的液相按 20% 会放出 4 bar 的"压降预算"，那不是预算而是随便流；液相封顶 1.0 bar、气相封顶 0.5 bar；
 - **下限**：液相 0.2 bar 保底；常压 / 真空气相 0.2 bar 偏松（一台常压气-气换热器的全部可用压头往往只有几十 kPa），收到 0.05 bar。
 
-这是 L1 的工程量级判据，不是 EDR 的详细压降预算；L2 才做管/壳程压降计算与三态校核。
+这是 L1 的工程量级判据，不是 EDR 的详细压降预算；L2 才做管/壳程压降计算与判定。公用工程侧有操作压力时按其相态（`gas` / `condensing` 走气相档，其余走液相档）套上述公式；操作压力缺失时该侧 `dp_allow_bar` 保持 None，L2 不会把「没校核压降」当成合格。
 
 ### 3.7 污垢热阻
 
-污垢档来自 `data/config/hx-fouling.json`（没有用户文件时用内置表）。内置 7 档：冷却水、处理水、河水、海水、有机液体、蒸汽、气体等。界面选择档位后同时落 `fouling_tube_key` 与数值 `fouling_tube`，导出时两者都可追溯。
+污垢档来自 `data/config/hx-fouling.json`（没有用户文件时用内置表）。内置 7 档键为 `cooling-water`（冷却水）、`steam`（水蒸气）、`brine`（盐水 / 冷冻盐水）、`organic-liquid`（有机液体）、`organic-vapor`（有机蒸气 / 塔顶蒸汽）、`reboiler-fluid`（再沸器物料）、`refrigerant`（制冷剂），数值是工程常用档非标准原文。界面选择档位后同时落 `fouling_tube_key` 与数值 `fouling_tube`；未选档时值为 None，`u_from_h` 展示 U 量级暂不计该项污垢，但判定层记入假设并封顶 `reference`，不静默当 0 判 pass。
 
 ## 4 五态判定与拦截规则
 
-判定优先级：**blocked > unknown > fail > reference > pass**。L1 自身只产出 `blocked` / `unknown` / `reference` 三种（`fail` 与 `pass` 必须打开 L2 几何才算，写回「结果与提示」页）。
+判定层级说明：L1 自身只产出 `blocked` / `unknown` / `reference` 三种。L2 `rating.judge` 的顺序为：L1 拦截或缺 Q / ΔTm / 膜系数 / U 先出 `blocked` 或 `unknown`；随后明确超限（压降超允许、`A_need > A_std`、多管程 `F_T` 无解或低于下限）出 `fail`（一侧明确超限、另一侧压降缺失时仍判 `fail`）；没有明确超限但非豁免侧压降或允许压降缺失、需求面积算不出时出 `unknown`；再往后含假设或封顶告警出 `reference`；全部干净且校核完整才出 `pass`。
 
 | 判定 | 含义 | 典型触发 | 界面徽标 |
 | --- | --- | --- | --- |
-| `blocked` | 边界外，不给 LMTD / 面积结论 | 工艺侧相变、温度交叉（端差 ≤ 1 ℃）、工艺侧近等温（≤ 5 ℃）、多股换热、电加热公用工程、公用工程无温度 | 已拦截 |
-| `unknown` | 缺关键输入，暂时算不出 | 热负荷缺、工艺侧温度不全、面积缺且需求面积也算不出、L2 缺物性、公用工程等温相变但无焓差 | 缺数据 |
-| `reference` | 有完整输入，但含假设，只能参考 | Aspen 简捷面积、经验 U、预设/手填公用工程、ΔTm 直接取 Aspen、cp 反推、标准表非 ok、人工几何、Re 掉出关联式适用区 | 参考 |
-| `pass` | L2 简捷校核通过 | 两侧压降不超允许、`A_std ≥ A_need`、多管程 `F_T ≥ 0.75`、无任何假设输入 | 简捷通过 |
+| `blocked` | 边界外，不给 LMTD / 面积结论 | 工艺侧相变、温度交叉（端差 ≤ 1 ℃）、工艺侧温差退化（<0.5 ℃）、多股换热、电加热公用工程、公用工程无温度 | 已拦截 |
+| `unknown` | 缺关键输入，暂时算不出 | 热负荷缺、工艺侧温度不全、L2 缺物性、公用工程等温相变但无焓差，以及非豁免侧压降或允许压降缺失（无推荐规格） | 缺数据 |
+| `reference` | 有完整输入，但含假设或超关联式/建议区间，只能参考 | 预设/手填公用工程、规则分配管程未确认、ΔTm 直接取 Aspen、cp 反推、标准表非 ok、人工几何、污垢未选档、汽化率缺失、Re 低于关联式下限、管程流速超建议区间、h 超合理区间或非单壳程壳体 | 参考 |
+| `pass` | L2 简捷校核通过 | 非豁免两侧压降与允许压降齐全且不超、含裕量 `A_std ≥ A_need`、多管程 `F_T ≥ 0.75`、无假设且无封顶告警 | 简捷通过 |
 | `fail` | L2 简捷校核不通过 | 管程或壳程压降超允许、`A_need > A_std`、多管程 `F_T` 无解或 < 0.75 | 不合格 |
 
-**「含假设最高只给 reference」是硬约束**：只要这台设备带任意一条假设（见 11.8），压降与面积都过也只判 `reference`；`pass` 只在全部输入为实测、几何来自 ok 标准表、且关联式在适用区间内时才出现。
+**「含假设最高只给 reference、校核缺项不给 pass」是硬约束**：非豁免侧压降或允许压降缺失时 `over` 为 None，不会被误当通过，而是直接判 `unknown`（`recommended` / `recommended_key` 只对 `pass` / `reference` 候选给出，因此也不会推荐它）；蒸汽简捷冷凝侧因本身不硬算压降，属冷凝豁免侧，靠冷凝假设封顶 `reference`。
 
 注意 L1 的三条假设 —— `U_ASSUMED` / `U_AUTO` / `F_UNCOVERED`（以及 `AREA_ASSUMED`） —— **不进入 L2 假设清单**：L2 的 U 由两侧膜系数算出、`F_T` 由候选自己的管程数算出、面积用标准表的 `A_std`。若沿用 L1 的这几条，凡是 Aspen 给过面积的设备在 L2 永远到不了 `pass`。
 
@@ -220,7 +222,7 @@ Aspen `HX_DTLM` 只作对照列，不参与自算；两者差异大时要检查�
 
 ```text
 PHASE_CHANGE            工艺侧进出口汽化率变化 → 转 EDR 分段
-NEAR_ISOTHERMAL_PROCESS 工艺侧近等温（≤ 5 ℃）→ LMTD 退化，拦截
+NEAR_ISOTHERMAL_PROCESS 温差 < 0.5 ℃ 硬拦截；0.5–5 ℃ 只告警（同名 warning 码）
 TEMP_CROSS              逆流端差 ≤ 1 ℃（≤ 0 时 LMTD 无定义）
 MISSING_PROCESS_TEMPS   工艺侧进出口温度不全
 MISSING_DUTY            设备热负荷缺失
@@ -289,7 +291,7 @@ Word《换热器选型一览表》严格按方案 §9.2 冻结顺序：
 壳径 mm | 壳体材质 | 管束材质 | 台数 | 执行标准 | 数据来源 | 备注
 ```
 
-空值统一 `—`，不补 0；表尾汇总「假设/未确认项数量、已拦截台数、缺数据台数、标准表状态」。若已导入 GB/T 28712.2 标准表且该台有 L2 推荐行，型号与公称面积、管数、管长、管径、管程、壳径列回退填 L2 推荐几何，并在备注写「L2 推荐」；人工覆盖优先，不会被推荐值改写。标准表状态为 `missing` 时表尾写「标准表不可用，未做标准系列匹配」。
+空值统一 `—`，不补 0；表尾汇总「假设/未确认项数量、已拦截台数、缺数据台数、标准表状态」。结构取值统一走 `heat_export._selected_geometry`：已选几何（`geom_source` 为 `manual` 或 `standard` 且有管外径）优先；未选几何时只取 `l2.recommended`（`pass` / `reference` 中排序最佳的一条），不再回退第一条候选（避免无推荐时把 `fail` 行的几何填进导出表）；连推荐都没有则几何留空。无已选几何但有推荐行时，公称面积、管数、管长、管径、管程、壳径回退 L2 推荐值，备注写「几何取 L2 推荐」；型号列通过 `assemble.code_for_geometry` 用**同一份几何与当前设计温压**重新编码，不再出现几何列已填推荐值而型号仍是 `?` 的旧问题。标准表不可用时表尾写明标准表状态。
 
 ### 7.2 整本 Excel「换热器」页
 
@@ -317,13 +319,13 @@ Word《换热器选型一览表》严格按方案 §9.2 冻结顺序：
 
 ## 8 人工决定与默认参数库
 
-抽屉右栏可改：管程侧、管程/壳程污垢档、面积裕量、F 修正、公用工程预设或手填温度，以及保存后的设计条件覆盖。
+抽屉右栏可改：管程侧、管程/壳程污垢档、面积裕量、F 修正、公用工程预设或手填温度、公用工程操作压力 `utility_p_op_bar`（绝压 bar），以及保存后的设计条件覆盖（管/壳允许压降须 >0，`margin` 为 0–1）。`hx_design` 新增列 `utility_p_op_bar` 已加入 `_HX_DESIGN_ADDED_COLUMNS` 迁移表，老库打开时自动补列。
 
-「默认参数库」弹窗分三个 Tab：
+「参数预设」弹窗（默认参数库）分三个 Tab：
 
 1. **污垢热阻**：键名 + 数值（m²·K/W）；
 2. **经验 U 区间**：min / default / max（W/(m²·K)），default 必须落在区间内；
-3. **公用工程预设**：名称、进出口温度、相态（condensing / boiling / liquid / gas）。
+3. **公用工程预设**：名称、进出口温度、相态（condensing / boiling / liquid / gas），以及可选压力字段 `p_bar`（绝压 bar，可留空，非空须在 0–1000 之间）。
 
 保存写入 `data/config/hx-*.json`，只覆盖当前页；「恢复本页内置默认」删除覆盖文件并重载 `app/design/heat/data.py` 的内置值。内置值是只读兜底，程序不会主动生成用户文件。
 
@@ -335,7 +337,7 @@ Word《换热器选型一览表》严格按方案 §9.2 冻结顺序：
 - 物性只读 Aspen 流股已挂物性集的结果：V15 的节点是 `CPMX`（cal/mol-K，摩尔基）、`KMX`（导热）、`MUMX`（粘度）；没挂物性集或读不到就留空，`cp` 可反推、`λ` 不猜（见 11.1）；
 - 大温差气相仅取进口密度与体积流量（11.1 节）：沿程温度显著升高时实际体积流量增大，流速与压降相对进口口径有额外偏差，L2 水力结果只作量级判断；
 - 无 `UTILITY_ID` 的 Heater（本项目 B3、E0403）按缺公用工程处理，不猜；
-- 标准系列表不在仓库内分发，需用户按模板自行导入；本地仅录入 φ19 / φ25 部分 DN 档，覆盖不足时按缺表降级处理（见 11.3、11.4）；
+- 标准系列精简数值表已内置在 `datasets/`（GB/T 28712.2-2023），开箱即用；也可在首页「标准表」导入外部 CSV 覆盖同名主键。覆盖的 DN / 管径档有限，所需规格不在表内时只能选邻近规格或人工覆盖几何（见 11.3、11.4）；
 - 物性缺口码只表达「本工具没取到 / 没读」，不判断物性数值是否合理；`PROP_NOT_READ` 是本期未读取（表面张力、汽化潜热），不代表模型里没有，进 EDR 前须人工补（见 11.10）。
 
 ## 10 复算算例（V15 实测 EX0101）
@@ -457,7 +459,7 @@ tube_passes, tube_count, area_m2, arrangement
 
 状态门槛：有效行 ≥ 20、DN ≥ 3 档、管径 ≥ 2 档 → `ok`；行数够但档数不够 → `partial`；没有文件 → `missing`；文件在但一行都过不了 → `invalid`。只有 `ok` 才允许在无假设时判 `pass`。
 
-版本化：每次导入写入 `data/preview/hx-std/versions/<时间戳>/`，成功后用 `os.replace` 原子切换 `active.txt`；新版本先在 staging 试加载，失败就把指针切回上一版，不会出现「导入一半」。仓库只带 `samples/hx-standards-template/` 的空模板（表头 + 2 行示例，`area_m2` 故意写错），标准数值由用户自行导入；模板原样导入会按文本指纹拒绝。
+内置与版本化：常用精简系列数值已随仓库内置在 `datasets/`，新用户无需导入即可计算；外部 CSV 导入每次写入 `data/preview/hx-std/versions/<时间戳>/`，成功后原子切换 `active.txt` 指针并在覆盖时只覆盖同名主键、保留内置其余行。仓库同时带 `samples/hx-standards-template/` 模板（表头 + 示例行）。
 
 「复制填写提示词」(首页「标准表」模块)把表头、示例行、单位（MPa→bar）、A1 口径、20 行 / 3 DN / 2 管径门槛一次给全，可直接粘给 AI 或同事填表。
 
@@ -500,6 +502,7 @@ tube_passes, tube_count, area_m2, arrangement
 | 2300–1e4 | Gnielinski（过渡区） | 2300 ≤ `Re` < 1e4 | `LOW_RE` |
 | < 2300 | Sieder–Tate 层流式，取下限 3.66 | `Re` < 2300 | `LOW_RE` |
 
+注：Dittus–Boelter 指数 n 按**管程流体实际被加热还是被冷却**判断——进出口温度均已知时 `t_out > t_in` 取 n=0.4（被加热），否则取 n=0.3；温度缺省才回退按侧键 `cold` 启发判断。旧版只按侧名是否叫 `cold` 判断，会把 Heater 被加热的工艺侧误用 0.3，现已修正。
 > Nu = (f/8) · (Re − 1000) · Pr / (1 + 12.7 · √(f/8) · (Pr^(2/3) − 1))
 
 > Nu = 1.86 · (Re · Pr · d_i / L)^(1/3) ，下限 3.66
@@ -510,8 +513,10 @@ tube_passes, tube_count, area_m2, arrangement
 - 沿程段按**总程长 `Np · L`** 算（不是单程管长）：`Σh_f = (f_D·Np·L/d_i + Σζ)·v²/(2g)`；
 - 局部损失系数 `ζ = 1.5（进口）+ 1.0（出口）+ 1.5×(Np−1)（每程回弯）`。回弯 1.5 是偏乐观的取值（实际弯管段还有分离损失），管程压降因此可能偏低 10–20%，本册按简捷口径保留并在此注明；
 - `Δp = ρ · g · Σh_f / 1e5`（bar），ρ 由质量流量 / 体积流量得到；
-- 流速落在 0.5–1.5 m/s 之外只告警（`TUBE_VELOCITY`），不判失败；`h` 落在 20–20000 W/(m²·K) 之外告警（`H_OUT_OF_RANGE`），提示物性或流量可疑；
-- 缺 μ / cp / λ 时对应项为空并把缺项写进 `missing`，由判定层转 `unknown`。
+- 流速落在 0.5–1.5 m/s 之外打 `TUBE_VELOCITY` 告警，不判 `fail`，但**封顶 `reference`**（冲蚀或偏流风险，不算「简捷通过」）；`h` 落在 20–20000 W/(m²·K) 之外打 `H_OUT_OF_RANGE` 告警，同样封顶 `reference`；
+- 缺 μ / cp / λ 时对应项为空并把缺项写进 `missing`（膜系数 h 算不出时由判定层转 `unknown`）。
+
+**Heater 工艺侧体积流量与管壳映射修复**：`build_sides` 对 Heater 的工艺侧现在会从进口物料流股回填 `vol_flow_m3h`（以及块温度缺失时的出口温度与出口汽化率兜底），修复了旧版只填质量流量导致「工艺走管程算不出流速、工艺走壳程连密度 m/V 都算不出」的断点。`params.side_props` 返回的 `rho_kgm3` / `vol_flow_m3h` 等键在页面 `hx_props._payload`、EDR 导出与 MCP `_cached_heat_props` 中完整一致地下发，不再由界面手工挑字段漏项。
 
 ### 11.6 壳程 Kern 估算
 
@@ -541,7 +546,7 @@ tube_passes, tube_count, area_m2, arrangement
 
 适用区间：传热式拟合下限 `Re ≥ 2000`，摩擦因子拟合下限 `Re ≥ 400`。低于 2000 仍给 `h`（量级参考）但打 `LOW_RE`、结论封顶 `reference`；低于 400 时 Δp 也只在量级上成立。
 
-折流板间距 `B = 0.30·D_s`，夹到 `0.2–1.0·D_s`、取整到 10 mm，并加**绝对值下限 50 mm**（DN 200 以下按 0.3D 会落到 30–40 mm，制造与检修都不现实）。Kern 是平均口径：不含折流板缺口漏流、旁路与进出口段修正，所以壳程 `h` 偏保守、`Δp` 偏差可能到 ±30%，只作量级判断。
+折流板间距 `B = 0.30·D_s`，夹到 `0.2–1.0·D_s`、取整到 10 mm，并加**绝对值下限 50 mm**（DN 200 以下按 0.3D 会落到 30–40 mm，制造与检修都不现实）。Kern 是平均口径：不含折流板缺口漏流、旁路与进出口段修正，所以壳程 `h` 偏保守、`Δp` 偏差可能到 ±30%，只作量级判断。壳体代码非单壳程 `E`（如 `F` / `G` / `H` 等）时，Kern 与下面的单壳程 `F_T` 都只是单壳程近似，候选会打 `SHELL_PASSES` 告警并封顶 `reference`，不得判 `pass`。
 
 ### 11.7 接管圆整
 
@@ -567,7 +572,9 @@ tube_passes, tube_count, area_m2, arrangement
 
 **面积与温差**：
 
-> A_need = |Q| / (U_dirty · ΔTm · F_T)
+> A_physical = |Q| / (U_dirty · ΔTm · F_T)（`area_physical_m2`，不含用户裕量）
+>
+> A_need = A_physical · (1 + margin)（`area_needed_m2`，含抽屉设定的面积裕量 margin，默认 0.30）
 
 `ΔTm` 是逆流 LMTD（不含 F），`F_T` 按**本条候选自己的管程数**算，不继承 L1 的 Aspen F：
 
@@ -588,10 +595,12 @@ tube_passes, tube_count, area_m2, arrangement
 3. **公用工程侧为等温相变**（`UTILITY_ISOTHERMAL`）且没有焓差可算 → `unknown` + 「转 EDR」提示（见下）；有焓差则按冷凝式算，走第 4 步；
 4. 缺任一侧 `h` / `U` → `unknown`，并列出缺项；
 5. 多管程 `F_T` 无解或 < 0.75 → `fail`；
-6. 压降超允许（管程或壳程任一）→ `fail`；
-7. **`A_need / A_std > 1.0`** → `fail`（面积不够，不留"负裕量"）；`0.95 < A_need/A_std ≤ 1.0` 只提示「没有裕量」（`AREA_TIGHT`）；
-8. 有任意假设 → `reference`；
-9. 全部实测、几何来自 `ok` 标准表、`Re` 在关联式适用区 → `pass`。
+6. 非冷凝豁免侧压降超允许（管程或壳程任一），或明确 `A_need / A_std > 1.0`（含裕量后的需求面积超公称面积，不额外留负裕量）→ `fail`；`0.95 < A_need/A_std ≤ 1.0` 提示面积偏紧（`AREA_TIGHT`）；
+7. 没有上述明确超限，但非冷凝豁免侧的 `dp_bar` 或 `dp_allow_bar` 缺失（或允许值 ≤0）、或 `area_need_ratio` 算不出 → `unknown`（理由码 `DP_UNKNOWN` / `DP_ALLOW_UNKNOWN` / `L2_CHECK_INCOMPLETE`，不进入 `recommended`）；冷凝简捷估算侧（`condensing` 或 `nusselt_regime == condensing`）属豁免侧，不因其 `dp_bar` 为空转 unknown；
+8. 有任意假设（`assumptions` 非空）或命中封顶告警 `CAP_WARNINGS`（`LOW_RE`、`U_BASIS`、`TUBE_VELOCITY`、`H_OUT_OF_RANGE`、`SHELL_PASSES`）→ `reference`；`U_MISMATCH`（与 Aspen 简捷面积反算 U 偏差 >30%）只作告警，不单独封顶；
+9. 全部实测、污垢已选、非豁免侧压降齐全且过、几何来自 `ok` 标准表且无上述封顶项 → `pass`（返回原因仅 `PASS` 口径说明）。
+
+上式中的 `margin` 与 3.3 节 L1 `A_req` 的 `margin` 是同一个抽屉输入，所以 L2 判 `A_need / A_std` 时已包含用户要求的面积裕量（不再是 0% 物理裕量就能过）；`area_physical_m2` 单独给出供对照。面积比列 `area_ratio` 仍等于 `A_std / A_req`（L1 对照比）。
 
 `A_req` 的定位变了：它是按 L1 的 `U_ref`（可能是 Aspen 设计 U 或经验档）估的，**只作对照列**。`A_std < A_req` 只写一句对照说明，不再判 `fail` —— 拿经验 U 的估算去否决按物性算出的 L2 结果，是把两套口径混在一起。`A_std / A_req > 1.30` 仍提示「面积偏大、可考虑更短管长」，不算失败；几何算出的 `U` 与 L1 反算 `U` 相差 > 30% 只告警 `U_MISMATCH`。
 
@@ -607,23 +616,28 @@ tube_passes, tube_count, area_m2, arrangement
 **假设清单**（任一条即封顶 reference）：
 
 - 公用工程温度取预设 / 手填（`UTILITY_PRESET` / `UTILITY_MANUAL`）；
-- 管程分配按规则建议（`TUBE_FLUID_RULE`）：管/壳程分配决定哪侧物性与流量进管程/壳程公式，**在抽屉确认管程侧并保存后方可进入 pass**，抽屉管程侧选择器旁有同样提示；
+- 管程分配按规则建议（`TUBE_FLUID_RULE`）：管/壳程分配决定哪侧物性与流量进管程/壳程公式，**在抽屉确认管程侧并保存后方可判为「简捷通过」**，抽屉管程侧选择器旁有同样提示；
 - ΔTm 直接取 Aspen `HX_DTLM`（`DTLM_FROM_ASPEN`）；
 - cp 为 `Q/(m·ΔT)` 反推值；
 - 公用工程 cp 取 `Δh/ΔT` 反推、λ / μ 取内置水物性表（`utility_dh` / `builtin`）；
 - 蒸汽侧膜系数按 Nusselt 冷凝估算（壁温取工艺侧平均温度）；
 - 标准表不是 `ok`（`partial` / `missing` / `invalid`）；
-- 几何为人工覆盖（`geom_source = manual`）；
-- `Re` 掉出关联式适用区（`LOW_RE`）或 U 未做基准折算（`U_BASIS`）。
+- 几何为人工覆盖（仅指手工改几何或旧档 `geom_source = manual`；点「采用」标准行写 `geom_source = standard`，不算人工编造几何）；
+- 管程或壳程污垢热阻未选档（任一为 None：U 暂按不计污垢给出量级，但明示「未计污垢估算」）；
+- 工艺侧（`hot` / `cold` / `process`）进口或出口汽化率缺失（按单相估算膜系数）。
+
+另有不进 `assumptions` 列表、但同属「封顶告警」的 `CAP_WARNINGS`（见上第 8 步），同样保证封顶 `reference`。判定函数现在同时读取候选顶层 `cand.warnings` 与两侧 `tube/shell.warnings`，此前在 `_build_candidate` 写入顶层 `warnings` 的 `U_BASIS` 曾被判定层漏读，现已修复。
 
 **不进清单**的三条 L1 假设：`U_ASSUMED`、`U_AUTO`、`F_UNCOVERED`（以及 `AREA_ASSUMED`）。L2 的 U 是算的、`F_T` 是算的、面积用 `A_std`，把它们带进来会让所有 Aspen 给过面积的设备永远停在 `reference`。
 
 ### 11.9 四页签 EDR 与人工覆盖
 
-- 抽屉 L2 面板列出候选（标准行键、A_std、面积比、U 计算、两侧 Δp、判定徽标），点「采用」把 `std_row_key` 与 `geom_*` 写进 `hx_design`，`geom_source = manual`；
-- 人工覆盖后判定仍按同一套阈值算，只是假设清单多一条「几何为人工覆盖」，所以最多 `reference`；「清除」把 `geom_*` 置空，回到推荐行；
+- **候选枚举与先判后截断**：`geometry.candidates` 不再按经验 `A_req×0.85` 预筛标准行（避免用经验 U 挤掉按 L2 自算 U 可行的较小面积行），而是对全部标准行先用 `check_combination(1, tube_passes, combos)` 按管/壳程组合表过滤（外部导入的 `passes` 表优先，未给时用内置组合；只支持允许的单壳程组合，组合表中禁用的管程数不进入候选）。`rating.evaluate` 传 `limit=None` 取全部构建行，`select` 对**全部**候选调 `judge` 后排序再截取前 `limit` 条展示；`counts` 与 `total_judged` 统计全部判定候选，不受截断影响。单台详情接口 `get_heat_detail` 以 `limit=None` 下发**全部判定行**，前端默认收起显示前 8 条，支持按管程、管长、判定等级本地筛选（筛选时显示全部命中行）以及「展开全部 / 收起为前 8 条」切换；展开或筛选时表容器限高 300 px 并吸顶表头，避免把右列拉得过长。
+- **排序规则**：先按判定等级（`pass` > `reference` > `fail` > `unknown` > `blocked`），同级再按 `|area_need_ratio − 1|`（面积需求比最接近 1，缺则看 `area_ratio` 距离 1）排；同级不再按比值升序挑最偏大（面积需求比最小）的规格。
+- **采用与已选几何结论**：抽屉点「采用」把 `std_row_key` 与 `geom_*` 及 `area_nominal_m2` 写入 `hx_design`，并写 `geom_source = "standard"`（选定的是标准表规格本身，不触发「人工覆盖几何」假设，采用前后该条 `pass` 不会被无故降级成 `reference`）。`evaluate` 返回 `selected` 与 `selected_key`，设备级 `l2.verdict` 在已选几何时跟随已选行（人工覆盖或采用的标准行），同时保留最优自动推荐 `recommended_key` / `recommended` 供对照；未选几何时设备级结论取全量判定最佳候选。
+- **人工覆盖与清除**：手改几何时 `geom_source = manual`，假设清单多一条「几何为人工覆盖」故封顶 `reference`。界面入口在换热器选型 › 标准规格初选 ›「自定义尺寸」折叠表单（当前已是 manual 时自动展开），可填壳内径、管外径、管壁厚、管长、管程数、管根数、管心距（选填）、折流板间距（选填）、排列方式（正三角形 / 正方形 / 转角正方形）与公称面积（选填）。后端 `validate_geom_source` 与前端双重校验：六项核心尺寸/数量为必填正数，管程与管根数须为整数，且 `2×管壁厚 < 管外径`、`管心距 > 管外径`（防止管重叠与内径非正）。选填项留空口径：管心距按 `1.25×d_o` 估、折流板间距沿用 `0.30×D_s` 壳径规则（`baffle_spacing_mm`）、公称面积按 `π·d_o·(L − 60 mm 管板)·n` 估算（用户手填面积优先）。manual 候选经 `manual_candidate` 与标准行同一 `_build_candidate` / `judge` 管线计算，判定结果映射 `verdict` / `verdict_text` / `notes` / `reasons` / `checks` / `warnings` 字段（修复早期 `manual.update(judge)` 造成 `verdict_text` 缺失的隐患），生效时设备级 `selected` 与导出 `_selected_geometry` 均取该 manual 几何；保存自定义尺寸（手动几何）强制清空 `std_row_key`。点「采用」标准行、保存自定义几何或「清除几何」后，左侧型号编码列同步拉取最新列表数据刷新。「清除几何」把 `geom_source`、`std_row_key`、`area_nominal_m2` 与全部 `geom_*` 一并置 NULL（修复旧版漏清 `area_nominal_m2` 导致旧面积残留在型号编码与 Word 里的问题）。
 - 标准表不可用时面板顶部显示黄色横幅，只给 A_req 与经验推荐范围；
-- 导出四页签见 7.4；Word 一览表与整本 Excel 的几何列在无人工覆盖时回退 L2 推荐值，备注标「L2 推荐」。
+- 导出四页签见 7.4；Word 一览表、整本 Excel 换热器页与 EDR 的几何列与型号列都走 `_selected_geometry` + `code_for_geometry` 同源生成，无推荐时不拿失败候选凑数。
 
 ### 11.10 物性缺口码与计数口径
 
@@ -657,9 +671,9 @@ tube_passes, tube_count, area_m2, arrangement
 
 | 表 | 档数 | 内容 |
 | --- | --- | --- |
-| 污垢热阻 | 7 | 冷却水、处理水、河水、海水、有机液体、蒸汽、气体 |
+| 污垢热阻 | 7 | 冷却水、水蒸气、盐水/冷冻盐水、有机液体、有机蒸气、再沸器物料、制冷剂 |
 | 经验 U | 7 | 水-水、水-有机、气-气、冷凝器、再沸器等区间 |
-| 公用工程预设 | 8 | 低压蒸汽、中压蒸汽、高压蒸汽、冷却水、冷冻水、盐水、导热油、空气 |
+| 公用工程预设 | 8 | 低压/中压/高压饱和蒸汽、常规与夏季循环冷却水、冷冻水、冷冻盐水、空冷/风机（可选用户加 p_bar） |
 | 管程分配规则 | 7 | 按介质、压力、相态、污垢倾向顺序命中 |
 
 **表 12-2 判据常数**
@@ -679,10 +693,13 @@ tube_passes, tube_count, area_m2, arrangement
 | `DP_ALLOW_LIQUID_CAP_BAR` | 1.0 bar | 液相允许压降上限 |
 | `PHASE_EPS` | 1e-4 | 汽化率变化判相变 |
 | `TEMP_CROSS_DT` | 1.0 ℃ | 温度交叉判据（3.1 / 4 章同一阈值） |
-| `NEAR_ISOTHERMAL_DT` | 5.0 ℃ | 工艺侧近等温拦截阈值 |
+| `NEAR_ISOTHERMAL_BLOCK_DT` | 0.5 ℃ | 工艺侧温差退化硬拦截阈值 |
+| `SOURCE_UTILITY_TOL_C` | 1.0 ℃ | 内置源公用工程进出口温度匹配容差（另要求类型与温变方向一致） |
+| `NEAR_ISOTHERMAL_DT` | 5.0 ℃ | 工艺侧温差小告警上限（0.5–5 ℃ 告警不拦截） |
 | `UTILITY_ISOTHERMAL_DT` | 1.0 ℃ | 公用工程等温相变判据 |
 | `FT_MIN` | 0.75 | 多管程温差修正系数下限 |
-| `AREA_NEED_LIMIT` | 1.0 | `A_need / A_std` 上限 |
+| `AREA_NEED_LIMIT` | 1.0 | 含裕量 `A_need / A_std` 上限（`area_need_ratio`） |
+| 判定排序目标 | `area_need_ratio` 最接近 1 | 同级判定先满足判定等级，再按 `abs(area_need_ratio − 1)` 最小优先 |
 | `AREA_TIGHT_RATIO` | 0.95 | 面积裕量不足提示 |
 | `BAFFLE_MIN_MM` | 50 mm | 折流板间距绝对值下限 |
 | `WALL_LAMBDA_WMK` | 45 W/(m·K) | 管壁导热系数默认（碳钢） |
@@ -706,7 +723,8 @@ tube_passes, tube_count, area_m2, arrangement
 | `is_single_phase` | 同上 | 纯液 / 纯气判定（cp 反推门槛） |
 | `build_design` | 同上 | L1 主流程与判定 |
 | `build_code` | `app/design/heat/model_code.py` | GB/T 151 编码 |
-| `build_row` / `assemble` | `app/design/heat/assemble.py` | 页面与导出共用拼行 |
+| `build_row` / `assemble` / `code_for_geometry` | `app/design/heat/assemble.py` | 页面与导出共用拼行与按指定几何编码 |
+| `match_source_utility` / `SOURCE_UTILITIES` | `app/design/heat/data.py` | Aspen 内置源公用工程 22 项参考表与类型/温度匹配 |
 | `read_utilities` | `app/aspen/reader_blocks.py`（由 `reader.py` 门面导出） | 公用工程节点温度 |
 | `read_stream_hx_props` / `read_hx_props` | 同上 | 四端流股 cp / λ / μ（只读本台） |
 | `get` | `app/api/hx_props.py` | 物性按需读 + 缓存 + 降级 |
@@ -714,7 +732,7 @@ tube_passes, tube_count, area_m2, arrangement
 | `estimate_ranges` | 同上 | 缺表时的经验推荐范围 |
 | `standards_prompt` / `edr_prompt` | `app/design/heat/prompt.py` | 填写提示词 |
 | `cp_from_duty` / `side_props` | `app/design/heat/params.py` | cp 反推与两侧物性来源 |
-| `candidates` / `tube_side_flow` / `shell_side_flow` | `app/design/heat/geometry.py` | 几何枚举与两侧水力 |
+| `candidates` / `tube_side_flow` / `shell_side_flow` / `check_combination` | `app/design/heat/geometry.py` | 几何枚举、两侧水力与管壳程组合表核对 |
 | `tube_nusselt` | 同上 | 管程三分区关联式（湍流 / 过渡 / 层流） |
 | `area_basis_ratio` / `wall_resistance` | 同上 | d_o/d_i 折算与管壁热阻 |
 | `u_from_h` | 同上 | 由两侧 h 折到外表面的 U_clean / U_dirty |
@@ -724,7 +742,7 @@ tube_passes, tube_count, area_m2, arrangement
 | `make_gap` / `merge_gaps` | `app/design/heat/prop_gaps.py` | 缺口码生成、按侧与码去重排序 |
 | `gaps_from_side` / `gaps_from_props` / `gaps_from_missing` | 同上 | 单侧、整台、几何旧标签 → 缺口码 |
 | `gap_summary` / `gap_line` | 同上 | 缺口数与一行文案（页面、EDR 导出共用） |
-| `build` | `app/export/hx_schedule.py` | 一览表（L2 几何回退 + 判定汇总） |
+| `build_hx_docx` / `_row_values` | `app/export/hx_schedule.py` | 一览表 Word 构建与行值（L2 几何与型号同源回退） |
 | `load_config` / `save_config` / `reset_config` | `app/store/heat_config.py` | 默认参数库读写与恢复 |
 
 ## 附录 B　版本记录

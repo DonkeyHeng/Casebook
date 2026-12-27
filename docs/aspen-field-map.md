@@ -574,6 +574,12 @@ unit = u() if callable(u) else u
 
 > 已拍板:只记录结构,不做公用工程识别 / 成本判断(用户模型的公用工程命名没有统一规律)。
 
+**2026-12-27 补充实测（Aspen Plus V15，默认源公用工程 U-1~U-22）**：
+- `Input` 下实测存在 `UTILITY_TYPE`（如 `STEAM` / `WATER` / `GENERAL` / `REFRIGERATIO` / `ELECTRICITY`，制冷原始码为 12 字符截断 `REFRIGERATIO`）、`TIN` / `TOUT`（单位 `C`）、`PRES` / `PRES_OUT`（单位读 `node.UnitString`，实测 U-12 为 `atm`、未填节点默认标 `bar`）、`DESCRIPTION` 与 `VFRAC`。
+- 蒸汽类源公用工程多按温度指定：`U-2` `TIN=175 / TOUT=174`、`PRES=None`（描述标称 127 psia），`U-3` `TIN=250 / TOUT=249`、`PRES=None`（描述标称 572 psia），`U-1` `TIN=125 / TOUT=124`、`PRES=None` 且描述未标压力；`U-12` 冷却水 `PRES=PRES_OUT=1.0 atm`。压力须按 `UnitString` 经 `units.convert('pressure', ...)` 换算，不能假定固定 bar。
+- `Output` 下除 `UTL_IN_TEMP / UTL_OUT_TEMP` 外，实测节点存在 `UTL_IN_PRES` / `UTL_OUT_PRES`；本次读取的 `Simulation 1` 未运行、无工艺块，这些 Output 压力字段值均为 None（**已运行模型中的非空读数尚未实测**，故当前未将其作为压力来源）。
+- ROT 注册形态：从模板新建未另存的模拟（窗口标题 `Simulation 1 - Aspen Plus V15`）在 ROT 中的 moniker 为 `...\GUI\Templates\BlankSimulation.apt`，后缀是 `.apt`；`connect.py` 的 `MODEL_SUFFIXES` 已加入 `.apt`，实测 `GetObject` 直接复用原进程不重开文件。
+
 ### 12.5 焓平衡判定口径(2026-11-01 落地,`app/aspen/balance.py`)
 
 | 设备 | 参照值 | 判据 | 备注 |

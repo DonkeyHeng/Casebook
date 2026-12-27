@@ -30,6 +30,7 @@ def build_row(block: dict, conns, streams, stored: dict, selection: dict, config
         margin=stored.get("margin") if stored.get("margin") is not None else 0.30,
         f_correction=stored.get("f_correction"),
         area_manual_m2=stored.get("area_manual_m2"),
+        utility_p_op_bar=stored.get("utility_p_op_bar"),
     )
 
     # 人工覆盖的设计条件优先(保留计算值在 case.design 里供对照)
@@ -75,6 +76,49 @@ def build_row(block: dict, conns, streams, stored: dict, selection: dict, config
         "selection": selection,
         "model_code": code,
     }
+
+
+def code_for_geometry(case: dict, stored: dict, geom: dict | None = None) -> dict:
+    """按给定几何(缺省取 `stored.geom_*`)生成型号编码。
+
+    Word 与 EDR 在回退 L2 推荐几何时把同一份几何传进来,避免「几何列已填推荐值、
+    型号列还是 ? 占位」的两张皮。
+    """
+    stored = stored or {}
+    g = geom or {}
+    length_mm = g.get("tube_length_mm")
+    if length_mm is None:
+        length_mm = stored.get("geom_tube_length_mm")
+    design = (case or {}).get("design") or {}
+    tube_cond = design.get("tube") or {}
+    shell_cond = design.get("shell") or {}
+    return model_code.build_code(
+        front=stored.get("head_code") or "B",
+        shell=stored.get("shell_code") or "E",
+        rear=stored.get("rear_code") or "M",
+        dn_mm=g.get("shell_id_mm")
+        if g.get("shell_id_mm") is not None
+        else stored.get("geom_shell_id_mm"),
+        p_tube_bar=tube_cond.get("p_design_bar"),
+        p_shell_bar=shell_cond.get("p_design_bar"),
+        area_nominal_m2=(
+            g.get("area_nominal_m2")
+            if g.get("area_nominal_m2") is not None
+            else stored.get("area_nominal_m2")
+        ),
+        tube_length_m=(float(length_mm) / 1000.0) if length_mm else None,
+        tube_od_mm=(
+            g.get("tube_od_mm")
+            if g.get("tube_od_mm") is not None
+            else stored.get("geom_tube_od_mm")
+        ),
+        passes=g.get("tube_passes")
+        if g.get("tube_passes") is not None
+        else stored.get("geom_tube_passes"),
+        bundle_class=stored.get("bundle_grade") or "I",
+        tube_vacuum=bool(tube_cond.get("vacuum")),
+        shell_vacuum=bool(shell_cond.get("vacuum")),
+    )
 
 
 def assemble(blocks, conns, streams, designs: dict, selections: dict, configs: dict) -> list[dict]:

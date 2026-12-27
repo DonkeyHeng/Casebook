@@ -185,127 +185,21 @@ def build_workbook(conn, case_id: int) -> bytes:
     # 位号 K 开头的透平在 Aspen 里也是 Pump 类型,但不算泵(见 block_family 注释)
     pumps = [b for b in blocks if _bf.family_of_block(b) == "pump"]
     if pumps:
-        from app.design import pump as pump_rules
-        from app.design import pump_line_context
+        from app.export import pump_rows
 
-        # 全表选型一次算好给所有泵共用:每台泵各跑一遍等于把同一份结果算 27 次
-        table = pump_line_context.pipe_table_for(
-            conn, case_id, blocks=blocks, streams=streams, connections=connections
-        )
-        lines_by_block = {
-            b["name"]: pump_line_context.lines_for(
-                conn,
-                case_id,
-                b,
-                blocks=blocks,
-                streams=streams,
-                connections=connections,
-                pipe_table=table,
-            )
-            for b in pumps
-        }
-
-        def pump_npsh(row):
-            # 口径与页面一致:p_v 只认用户填的值,程序不估算
-            return pump_rules.npsh_available_m(
-                row["p_in_bar"], row["pv_bar"], row["rho_kgm3"], row["pump_vap_frac"]
-            )
-
-        def line_cells(b, side):
-            line = (lines_by_block.get(b["name"]) or {}).get(side) or {}
-            return line.get("dn"), line.get("hf_m")
-
-        def motor_cells(b):
-            motor = (lines_by_block.get(b["name"]) or {}).get("totals", {}).get("motor") or {}
-            if not motor:
-                return b["motor_kw"], "Aspen轴功率（历史建议值）"
-            return motor.get("kw"), motor.get("power_source") or ""
-
-        def pump_message(b):
-            warns = (lines_by_block.get(b["name"]) or {}).get("totals", {}).get("warnings") or []
-            return "；".join(x for x in [b["message"], *warns] if x)
-
+        items = pump_rows.collect_pump_export(conn, case_id, pumps, blocks=blocks)
         ws = wb.create_sheet("泵")
         fill_sheet(
             ws,
+            list(pump_rows.PUMP_HEADERS_ALL),
             [
-                "设备",
-                "状态",
-                "流量 m³/h",
-                "扬程 m",
-                "效率 %",
-                "轴功率 kW",
-                "建议电机 kW",
-                "电机功率口径",
-                "进口压力 bar",
-                "出口压力 bar",
-                "压升 bar",
-                "密度 kg/m³",
-                "粘度 cP",
-                "进口汽化率",
-                "p_v bar",
-                "NPSHₐ m",
-                "NPSHₐ(修正) m",
-                "吸入 DN",
-                "吸入 Σhf m",
-                "排出 DN",
-                "排出 Σhf m",
-                "Σhf 合计 m",
-                "提示",
-            ],
-            [
-                (
-                    b["name"],
-                    status_text.get(b["status"], ""),
-                    b["flow_m3h"],
-                    b["head_m"],
-                    None if b["pump_eff"] is None else round(b["pump_eff"] * 100, 1),
-                    b["power_kw"],
-                    *motor_cells(b),
-                    b["p_in_bar"],
-                    b["p_out_bar"],
-                    b["dp_bar"],
-                    b["rho_kgm3"],
-                    b["mu_cp"],
-                    b["pump_vap_frac"],
-                    b["pv_bar"],
-                    pump_npsh(b),
-                    (lines_by_block.get(b["name"]) or {}).get("npsh", {}).get("corrected_m"),
-                    line_cells(b, "suction")[0],
-                    line_cells(b, "suction")[1],
-                    line_cells(b, "discharge")[0],
-                    line_cells(b, "discharge")[1],
-                    (lines_by_block.get(b["name"]) or {}).get("totals", {}).get("hf_m"),
-                    pump_message(b),
+                tuple(
+                    pump_rows.core_row_values(it, status_text, rounded=False)
+                    + pump_rows.extra_row_values(it)
                 )
-                for b in pumps
+                for it in items
             ],
-            [
-                14,
-                8,
-                12,
-                10,
-                10,
-                12,
-                14,
-                28,
-                14,
-                14,
-                14,
-                12,
-                12,
-                10,
-                12,
-                10,
-                12,
-                14,
-                10,
-                10,
-                10,
-                10,
-                12,
-                50,
-            ],
+            list(pump_rows.PUMP_WIDTHS_ALL),
         )
 
     # --- 换热器(L1 结果;口径与页面/Word 一致)---

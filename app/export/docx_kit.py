@@ -60,6 +60,13 @@ KINDS: dict[str, dict] = {
         "light": "F3E7D8",
         "zebra": "FCF8F3",
     },
+    "pump": {
+        "title": "泵选型一览表",
+        "book": "机泵专业 · 选型册",
+        "accent": "2B4C7E",
+        "light": "DFE8F5",
+        "zebra": "F5F8FC",
+    },
 }
 
 

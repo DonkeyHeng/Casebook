@@ -342,3 +342,246 @@ def check_tube_fluid(kind: str, value: str | None) -> str | None:
     if kind in ("Heater", "HeaterX") and value not in ("process", "utility"):
         return f"{kind} 的 tube_fluid 只能取 process/utility,收到 {value!r}"
     return None
+
+
+# ---- Aspen Plus 内置源公用工程(Source Utilities)参考表 ----
+# 来源:2026-12-27 在用户本机 Aspen Plus V15 默认模板 \Data\Utilities\U-1..U-22 实测读取
+# Input\UTILITY_TYPE、Input\TIN、Input\TOUT、Input\PRES(单位 UnitString)、Input\DESCRIPTION。
+# 压力说明:
+#   * U-2 / U-3 在 Input 里按温度指定(PRES 为空),DESCRIPTION 标称 127 psia / 572 psia,
+#     此处按 1 psi = 0.0689475729 bar 换算为绝压 bar(8.7563 / 39.438 bar);
+#   * U-12 冷却水 Input\PRES = 1.0 atm(UnitString='atm'),换算为 1.01325 bar(绝压);
+#   * 其余源项在 Aspen 定义里未给定压力数值(PRES 为空且描述未标压力),p_op_bar 记 None,
+#     匹配后压力同样留空,不拿饱和温度猜压力填进去。
+SOURCE_UTILITIES: tuple[dict, ...] = (
+    {
+        "key": "U-1",
+        "name": "低压蒸汽",
+        "utility_type": "STEAM",
+        "t_in_c": 125.0,
+        "t_out_c": 124.0,
+        "p_op_bar": None,
+    },
+    {
+        "key": "U-2",
+        "name": "中压蒸汽",
+        "utility_type": "STEAM",
+        "t_in_c": 175.0,
+        "t_out_c": 174.0,
+        "p_op_bar": 8.7563,
+    },
+    {
+        "key": "U-3",
+        "name": "高压蒸汽",
+        "utility_type": "STEAM",
+        "t_in_c": 250.0,
+        "t_out_c": 249.0,
+        "p_op_bar": 39.438,
+    },
+    {
+        "key": "U-4",
+        "name": "热油",
+        "utility_type": "GENERAL",
+        "t_in_c": 280.0,
+        "t_out_c": 250.0,
+        "p_op_bar": None,
+    },
+    {
+        "key": "U-5",
+        "name": "明火加热器",
+        "utility_type": "GENERAL",
+        "t_in_c": 1000.0,
+        "t_out_c": 400.0,
+        "p_op_bar": None,
+    },
+    {
+        "key": "U-6",
+        "name": "明火加热器(2000℃)",
+        "utility_type": "GENERAL",
+        "t_in_c": 2000.0,
+        "t_out_c": 400.0,
+        "p_op_bar": None,
+    },
+    {
+        "key": "U-7",
+        "name": "极高温度",
+        "utility_type": "GENERAL",
+        "t_in_c": 3000.0,
+        "t_out_c": 2999.0,
+        "p_op_bar": None,
+    },
+    {
+        "key": "U-8",
+        "name": "制冷剂 1 生成",
+        "utility_type": "REFRIGERATIO",
+        "t_in_c": -24.0,
+        "t_out_c": -25.0,
+        "p_op_bar": None,
+    },
+    {
+        "key": "U-9",
+        "name": "制冷剂 2 生成",
+        "utility_type": "REFRIGERATIO",
+        "t_in_c": -39.0,
+        "t_out_c": -40.0,
+        "p_op_bar": None,
+    },
+    {
+        "key": "U-10",
+        "name": "制冷剂 3 生成",
+        "utility_type": "REFRIGERATIO",
+        "t_in_c": -64.0,
+        "t_out_c": -65.0,
+        "p_op_bar": None,
+    },
+    {
+        "key": "U-11",
+        "name": "制冷剂 4 生成",
+        "utility_type": "REFRIGERATIO",
+        "t_in_c": -102.0,
+        "t_out_c": -103.0,
+        "p_op_bar": None,
+    },
+    {
+        "key": "U-12",
+        "name": "冷却水",
+        "utility_type": "WATER",
+        "t_in_c": 20.0,
+        "t_out_c": 25.0,
+        "p_op_bar": 1.01325,
+    },
+    {
+        "key": "U-13",
+        "name": "空气",
+        "utility_type": "GENERAL",
+        "t_in_c": 30.0,
+        "t_out_c": 35.0,
+        "p_op_bar": None,
+    },
+    {
+        "key": "U-14",
+        "name": "低压蒸汽生成",
+        "utility_type": "STEAM",
+        "t_in_c": 124.0,
+        "t_out_c": 125.0,
+        "p_op_bar": None,
+    },
+    {
+        "key": "U-15",
+        "name": "中压蒸汽生成",
+        "utility_type": "STEAM",
+        "t_in_c": 174.0,
+        "t_out_c": 175.0,
+        "p_op_bar": None,
+    },
+    {
+        "key": "U-16",
+        "name": "高压蒸汽生成",
+        "utility_type": "STEAM",
+        "t_in_c": 249.0,
+        "t_out_c": 250.0,
+        "p_op_bar": None,
+    },
+    {
+        "key": "U-17",
+        "name": "制冷剂 1",
+        "utility_type": "REFRIGERATIO",
+        "t_in_c": -25.0,
+        "t_out_c": -24.0,
+        "p_op_bar": None,
+    },
+    {
+        "key": "U-18",
+        "name": "制冷剂 2",
+        "utility_type": "REFRIGERATIO",
+        "t_in_c": -40.0,
+        "t_out_c": -39.0,
+        "p_op_bar": None,
+    },
+    {
+        "key": "U-19",
+        "name": "制冷剂 3",
+        "utility_type": "REFRIGERATIO",
+        "t_in_c": -65.0,
+        "t_out_c": -64.0,
+        "p_op_bar": None,
+    },
+    {
+        "key": "U-20",
+        "name": "制冷剂 4 生成(U-20)",
+        "utility_type": "REFRIGERATIO",
+        "t_in_c": -102.0,
+        "t_out_c": -103.0,
+        "p_op_bar": None,
+    },
+    {
+        "key": "U-21",
+        "name": "极低温度",
+        "utility_type": "GENERAL",
+        "t_in_c": -270.0,
+        "t_out_c": -269.0,
+        "p_op_bar": None,
+    },
+    {
+        "key": "U-22",
+        "name": "电力公用工程",
+        "utility_type": "ELECTRICITY",
+        "t_in_c": None,
+        "t_out_c": None,
+        "p_op_bar": None,
+    },
+)
+
+# 源表温度匹配容差(℃):同方向相邻源项温差 >= 9 ℃,1 ℃ 容差不会串档,
+# 同时容忍 Aspen 输出温度相对 Input 定义温度的微小偏差。
+SOURCE_UTILITY_TOL_C = 1.0
+
+_UTILITY_TYPE_ALIASES = {
+    "STEAM": "STEAM",
+    "WATER": "WATER",
+    "GENERAL": "GENERAL",
+    "AIR": "GENERAL",  # U-13 空气在 Aspen 的 UTILITY_TYPE 为 GENERAL,fluid 归为 air
+    "REFRIGERATIO": "REFRIGERATIO",
+    "REFRIGERATION": "REFRIGERATIO",
+    "REFRIGERANT": "REFRIGERATIO",
+    "ELECTRICITY": "ELECTRICITY",
+}
+
+
+def _norm_utility_type(value) -> str:
+    s = str(value or "").strip().upper()
+    return _UTILITY_TYPE_ALIASES.get(s, s)
+
+
+def match_source_utility(
+    utility_type=None,
+    t_in_c=None,
+    t_out_c=None,
+    tol_c: float = SOURCE_UTILITY_TOL_C,
+) -> dict | None:
+    """按 Aspen 原始类型码 + 进出口温度匹配内置源公用工程;不匹配返回 None。
+
+    只看温度与类型,不按名称(U-1 / MS / LS 等位号名不统一):
+    进出口顺序天然区分「蒸汽冷凝 U-1(125→124)」与「蒸汽发生 U-14(124→125)」。
+    """
+    u_type = _norm_utility_type(utility_type)
+    if t_in_c is None or t_out_c is None or not u_type:
+        return None
+    t_in_f, t_out_f = float(t_in_c), float(t_out_c)
+    d_in = t_out_f - t_in_f
+    best = None
+    best_dist = None
+    for ref in SOURCE_UTILITIES:
+        if ref["t_in_c"] is None or ref["t_out_c"] is None:
+            continue
+        if ref["utility_type"] != u_type:
+            continue
+        # 温变方向必须一致:降温(冷凝)不配升温(发生)。否则 U-1(125→124) 与
+        # U-14(124→125) 温差仅 1 ℃,在 1 ℃ 容差圈下会互相串档。
+        d_ref = ref["t_out_c"] - ref["t_in_c"]
+        if (d_in > 0) != (d_ref > 0) or (d_in < 0) != (d_ref < 0):
+            continue
+        dist = max(abs(t_in_f - ref["t_in_c"]), abs(t_out_f - ref["t_out_c"]))
+        if dist <= tol_c and (best_dist is None or dist < best_dist):
+            best, best_dist = ref, dist
+    return dict(best) if best is not None else None

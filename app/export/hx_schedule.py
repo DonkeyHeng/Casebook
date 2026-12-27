@@ -11,7 +11,7 @@ from __future__ import annotations
 import io
 import time
 
-from app.design.heat import standards
+from app.design.heat import assemble, standards
 from app.export import docx_kit as kit
 from app.export import heat as heat_export
 from app.store import db
@@ -108,7 +108,7 @@ def _remark(row: dict, l2: dict | None = None) -> str:
     verdict = {
         "blocked": "已拦截",
         "unknown": "缺数据",
-        "reference": "L1 参考",
+        "reference": "初步估算",
         "pass": "通过",
         "fail": "不合格",
     }.get(case.get("verdict"), "未判定")
@@ -121,8 +121,8 @@ def _remark(row: dict, l2: dict | None = None) -> str:
     if missing:
         parts.append("缺:" + "/".join(str(m) for m in missing))
     geom = heat_export._selected_geometry(row, l2 or {})
-    if not stored.get("area_nominal_m2") and geom.get("area_nominal_m2"):
-        parts.append("公称面积取推荐标准行")
+    if not stored.get("geom_tube_od_mm") and geom.get("area_nominal_m2"):
+        parts.append("几何取 L2 推荐")
     warnings = case.get("warning_text") or case.get("warnings") or []
     for warning in warnings:
         parts.append(str(warning))
@@ -133,10 +133,14 @@ def _row_values(row: dict, l2: dict | None = None) -> list[str]:
     case = row["case"]
     stored = row.get("design_row") or {}
     selection = row.get("selection") or {}
-    code = row.get("model_code") or {}
     area = case.get("area") or {}
     geom = heat_export._selected_geometry(row, l2 or {})
-    nominal = stored.get("area_nominal_m2") or geom.get("area_nominal_m2")
+    code = assemble.code_for_geometry(case, stored, geom)
+    nominal = (
+        stored.get("area_nominal_m2")
+        if stored.get("area_nominal_m2") is not None
+        else geom.get("area_nominal_m2")
+    )
     area_value = nominal if nominal is not None else area.get("used_m2")
     length_mm = stored.get("geom_tube_length_mm") or geom.get("tube_length_mm")
     return [

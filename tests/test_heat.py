@@ -556,19 +556,28 @@ def test_heat_blockers() -> None:
     case2 = params.build_design(block2, connections, streams)
     check("heat: 温度交叉被拦截", "TEMP_CROSS" in case2["blockers"], str(case2["blockers"]))
 
-    # 近等温:工艺侧进出口只差 1 ℃
+    # 近等温退化:工艺侧进出口只差 0.2 ℃(<0.5 K)硬拦截;5 ℃ 水冷器只告警
     streams2 = [
         _stream("HOT_IN", 100, 5, 10000),
-        _stream("HOT_OUT", 99, 5, 10000),
+        _stream("HOT_OUT", 99.8, 5, 10000),
         _stream("COLD_IN", 20, 3, 12000),
         _stream("COLD_OUT", 90, 3, 12000),
     ]
     case3 = params.build_design(_heatx_block(), connections, streams2)
     check(
-        "heat: 近等温被拦截",
+        "heat: 近等温退化(<0.5 K)被拦截",
         "NEAR_ISOTHERMAL_PROCESS" in case3["blockers"],
         str(case3["blockers"]),
     )
+    cooler_sides = [
+        _stream("HOT_IN", 40, 3, 20000),
+        _stream("HOT_OUT", 35, 3, 20000),
+        _stream("COLD_IN", 25, 3, 30000),
+        _stream("COLD_OUT", 33, 3, 30000),
+    ]
+    cooler = params.build_design(_heatx_block(duty_kw=500.0), connections, cooler_sides)
+    check("heat: 40→35 ℃ 液冷器不被误拦", "NEAR_ISOTHERMAL_PROCESS" not in cooler["blockers"])
+    check("heat: 40→35 ℃ 液冷器给温差小告警", "NEAR_ISOTHERMAL_PROCESS" in cooler["warnings"])
 
 
 def test_heat_utility_isothermal() -> None:
@@ -919,10 +928,10 @@ def test_heat_exports_and_config_reset() -> None:
         check_eq("末列是备注", headers[-1], "备注")
         first = [c.text for c in tables[0].rows[1].cells]
         check_eq("数据行 15 列", len(first), 15)
-        check(any(v == "—" for v in first), "缺值写 — 而不是 0")
+        check("缺值写 — 而不是 0", any(v == "—" for v in first))
 
         book = openpyxl.load_workbook(io.BytesIO(workbook.build_workbook(conn, case_id)))
-        check("换热器" in book.sheetnames, "整本 Excel 有换热器页")
+        check("整本 Excel 有换热器页", "换热器" in book.sheetnames)
         ws = book["换热器"]
         head = [c.value for c in next(ws.iter_rows(max_row=1))]
         check_eq("Excel 换热页 15 + 判定 + 缺失项", len(head), 17)
@@ -931,11 +940,11 @@ def test_heat_exports_and_config_reset() -> None:
         _zdata, _zname = aipack.build_zip(conn, case_id)
         zf = zipfile.ZipFile(io.BytesIO(_zdata))
         names = zf.namelist()
-        check("heat_exchangers.csv" in names, "AI 包含 heat_exchangers.csv")
-        check("hx_prompt.md" in names, "AI 包含 hx_prompt.md")
+        check("AI 包含 heat_exchangers.csv", "heat_exchangers.csv" in names)
+        check("AI 包含 hx_prompt.md", "hx_prompt.md" in names)
         header = zf.read("heat_exchangers.csv").decode("utf-8-sig").splitlines()[0]
         for field in ("area_source", "utility_source", "verdict"):
-            check(field in header, f"CSV 含 {field}")
+            check(f"CSV 含 {field}", field in header)
     finally:
         conn.close()
 

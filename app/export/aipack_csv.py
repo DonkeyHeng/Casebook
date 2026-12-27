@@ -338,62 +338,32 @@ def _line_cells(lines: dict | None, side: str) -> tuple:
     return (line.get("dn"), _num(line.get("hf_m")))
 
 
-def _pumps_csv(pumps, lines_by_block: dict | None = None) -> bytes:
-    """泵参数(只有 Pump 块)。
+def _pumps_csv(pumps, lines_by_block: dict | None = None, items: list[dict] | None = None) -> bytes:
+    """泵参数与选型台账(只有 Pump 块);列值与 Excel 泵表同源。
 
-    两个值必须标清楚是**算的**,不能让读包的 AI 当成 Aspen 实测:
-      * 建议电机kW = **设计扬程口径**的 ρ·Q·H_设计·g/(3.6×10⁶·η) 为基准,
-        两侧管段齐全且非两相时优先用它;否则回退 Aspen 轴功率
-        (BRAKE_POWER;ELEC_POWER 回退时先 ×0.95 折回轴功率);
-        基准功率再 ÷ 传动效率 × **分段裕量**(<22 kW 1.25;22–55 kW 1.15;>55 kW 1.10);
-      * NPSHa m  = (进口压力 − p_v)×10⁵ ÷ (ρ·g),**只在有 p_v 时才有值**;
-      * NPSHa修正 m = 进口基准值 − ΔZ_吸 − Σhf_吸,三态判据用它;
-      * 吸入/排出 DN 与 Σhf 来自与管道页共享的管段记录。
+    建议电机、NPSHa(静压项)、NPSHa修正(按 NPSH 基准的有效值)均经 compute_view 计算;
     空 = 没算,不是"不会汽蚀"。
     """
-    from app.design import pump as pump_rules
+    from app.design import pump_selection
+    from app.export import pump_rows
 
-    lines_by_block = lines_by_block or {}
-    rows = []
-    for b in pumps:
-        npsh = pump_rules.npsh_available_m(
-            b["p_in_bar"], b["pv_bar"], b["rho_kgm3"], b["pump_vap_frac"]
-        )
-        lines = lines_by_block.get(b["name"]) or {}
-        npsh_corrected = (lines.get("npsh") or {}).get("corrected_m")
-        hf_total = (lines.get("totals") or {}).get("hf_m")
-        motor = (lines.get("totals") or {}).get("motor") or {}
-        suction = _line_cells(lines, "suction")
-        discharge = _line_cells(lines, "discharge")
-        warns = (lines.get("totals") or {}).get("warnings") or []
-        message = "；".join(x for x in [b["message"], *warns] if x)
-        rows.append(
-            [
-                b["name"],
-                STATUS_TEXT.get(b["status"], ""),
-                _num(b["flow_m3h"]),
-                _num(b["head_m"]),
-                _num(None if b["pump_eff"] is None else round(b["pump_eff"] * 100, 1)),
-                _num(b["power_kw"]),
-                _num(motor.get("kw") if motor else b["motor_kw"]),
-                (motor.get("power_source") or "") if motor else "Aspen轴功率（历史建议值）",
-                _num(b["p_in_bar"]),
-                _num(b["p_out_bar"]),
-                _num(b["dp_bar"]),
-                _num(b["rho_kgm3"]),
-                _num(b["mu_cp"]),
-                _num(b["pump_vap_frac"]),
-                _num(b["pv_bar"]),
-                _num(npsh),
-                _num(npsh_corrected),
-                suction[0],
-                suction[1],
-                discharge[0],
-                discharge[1],
-                _num(hf_total),
-                message,
-            ]
-        )
+    if items is None:
+        lines_by_block = lines_by_block or {}
+        items = []
+        for b in pumps:
+            lines = lines_by_block.get(b["name"])
+            view = (
+                pump_selection.compute_view(dict(b), None, {}, lines=lines)
+                if lines
+                else (pump_selection.compute_view(dict(b), None, {}))
+            )
+            items.append({"block": dict(b), "saved": {}, "lines": lines or {}, "view": view})
+
+    rows = [
+        [_num(v) for v in pump_rows.core_row_values(it, STATUS_TEXT, rounded=False)]
+        + [_num(v) for v in pump_rows.extra_row_values(it)]
+        for it in items
+    ]
     return _csv_bytes(PUMP_HEADERS, rows)
 
 

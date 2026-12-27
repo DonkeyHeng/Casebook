@@ -21,6 +21,8 @@ import { SEVERITY } from "../lib/ui.js";
    POST /api/read 启动后台任务 → 每 0.6 s 轮询 /api/read/status → 完成后切换至新工况。 */
 export const READ_POLL_MS = 600;
 export const READ_DONE_HIDE_MS = 9000;
+/* 失败提示也不常驻:20 s 后自动收起(悬停暂停),避免长排查清单一直占着工作区顶部。 */
+export const READ_ERROR_HIDE_MS = 20000;
 /* 超过该时长仍未结束则提示可能阻塞:121 流股约 25 s,1000 流股约 76 s;
    >2 min 通常为 Aspen 忙、弹出对话框或许可证排队。 */
 export const READ_STALL_SEC = 120;
@@ -53,7 +55,14 @@ export function showReadError(message) {
   el.innerHTML = `<span class="read-text">${esc(message)}</span>
     <button class="read-close" type="button" title="关闭"><svg class="ico"><use href="#i-close"/></svg></button>`;
   el.querySelector(".read-close").addEventListener("click", () => hideReadStatus());
+  el.onmouseenter = () => {
+    if (el.classList.contains("error")) clearTimeout(readState.hideTimer);
+  };
+  el.onmouseleave = () => {
+    if (el.classList.contains("error")) hideReadStatus(READ_ERROR_HIDE_MS);
+  };
   el.classList.remove("hidden");
+  hideReadStatus(READ_ERROR_HIDE_MS);
 }
 
 export function renderReadRunning(snap) {

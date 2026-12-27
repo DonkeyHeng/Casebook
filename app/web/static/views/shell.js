@@ -23,7 +23,7 @@ import { renderReport } from "./report.js";
 /* ------------------------------------------------------------ 初始化 */
 
 export const EMPTY_HINT = [
-  "无工况:左上「读取当前工况」读取 Aspen。",
+  "无工况:左上「读取当前工况」读取 Aspen,或点「离线解析 bkp 文件」导入。",
   "",
   "无 Aspen:点「载入示例工况」。",
 ].join("\n");
@@ -282,7 +282,7 @@ export function renderHome() {
         const codes = Object.entries(c.status || {})
           .filter(([, v]) => v !== null && v !== undefined)
           .map(([k, v]) => `${k}=${v}`).join(" ") || "—";
-        return `<div class="kv"><span>状态码</span><span title="${esc(codes)}">${esc(codes)}</span></div>`;
+        return `<div class="kv" title="Aspen 运行状态页原始代码,完整值:${esc(codes)}"><span>原始状态码</span><span title="${esc(codes)}">${esc(codes)}</span></div>`;
       })()}
       ${(() => {
         const sm = state.impact && state.impact.summary;

@@ -13,6 +13,14 @@
 | `hx/hx-28712-2.csv` | 换热器标准系列（DN / 管径 / 管心距 / 管程 / 管长 / 管数 / 面积） | GB/T 28712.2-2023 | 表 5（φ19）、表 7（φ25） | 192 | `DN, tube_od_mm, tube_pitch_mm, tube_passes, tube_length_mm` |
 | `hx/hx-pass-combinations.csv` | 壳程 / 管程组合与 F 修正位 | GB/T 28712.2-2023 | §8.2 组合表 | 4 | `shell_passes, tube_passes` |
 | `names/cas-zh-names.csv` | 组分中文名（CAS 号 → 中文名） | Wikidata（CC0） | P231 + 中文标签 | 17,661 | `cas` |
+| `pump/zhonglian-pumps.csv` | 水泵选型性能点表（公开官网数据） | 长沙中联泵业官网水泵选型页（非国标） | 公开产品列表接口导出 | 9,011 | 型号 + 转速（程序清洗分组） |
+
+## `pump/zhonglian-pumps.csv` 说明与哈希
+
+- 文件为 2026-12-27 从长沙中联泵业官网 `https://www.cipump.com/sbxx.html` 公开列表直接下载的原始 12 列 CSV（UTF-8 带 BOM），未手工改值。
+- 12 列：`产品类型, 产品型号, 流量 (M³/h), 流量 (L/s), 扬程 (m), 转速 (r/min), 轴功率 (kw), 电机功率 (kw), 效率 (%), 汽蚀余量 (m), 产品系列, 详情链接`。
+- 解析清洗规则见 `app/design/pump_catalog.py`：原始 9,011 行中清洗得 7,221 组、8,918 个入库点，跳过/合并 93 行。
+- SHA-256：`842cfa31e9cd407a7ebf2ec0d6c97392d9cfd14077866d5e1f75ed746a052dc1`。
 
 ## 列口径
 

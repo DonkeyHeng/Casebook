@@ -1,14 +1,23 @@
 {
   "schema": 1,
   "dataset_version": "2026-12-27",
-  "scope": "内置数据分两类：工程计算所需的客观数值参数（不含国家标准条文原文、说明文字、扫描页或矢量图），以及用于页面显示组分名称的 CAS → 中文名对照表（Wikidata，CC0）。",
+  "scope": "内置数据分两类：工程计算所需的客观数值参数（不含国家标准条文原文、说明文字、扫描页或矢量图），以及用于页面显示组分名称的 CAS → 中文名对照表（Wikidata，CC0）。 另含长沙中联泵业官网公开发布的水泵选型参数表（版权归原厂商所有，作内置泵选型参考）。",
   "license_note": "内置数据不能替代现行有效的官方正版标准；实际设计、施工与安全校核请以官方发布为准。",
   "merge": {
-    "order": ["builtin", "user"],
+    "order": [
+      "builtin",
+      "user"
+    ],
     "builtin_root": "datasets",
     "user_dirs": {
-      "pipe": ["data/preview/std/docx", "data/preview/std/versions/<timestamp>"],
-      "hx": ["data/preview/hx-std/docx", "data/preview/hx-std/versions/<timestamp>"]
+      "pipe": [
+        "data/preview/std/docx",
+        "data/preview/std/versions/<timestamp>"
+      ],
+      "hx": [
+        "data/preview/hx-std/docx",
+        "data/preview/hx-std/versions/<timestamp>"
+      ]
     },
     "rule": "主键相同的行由后加载的用户表覆盖；主键不同的行追加。"
   },
@@ -19,9 +28,21 @@
       "source_standard": "GB/T 17395-2024",
       "source_table": "表 1",
       "rows": 2942,
-      "primary_key": ["D_mm", "S_mm"],
-      "columns": ["表号", "PDF页", "系列", "D_mm", "S_mm", "kg_per_m"],
-      "derived_columns": ["kg_per_m"],
+      "primary_key": [
+        "D_mm",
+        "S_mm"
+      ],
+      "columns": [
+        "表号",
+        "PDF页",
+        "系列",
+        "D_mm",
+        "S_mm",
+        "kg_per_m"
+      ],
+      "derived_columns": [
+        "kg_per_m"
+      ],
       "sha256": "da4088ca3c1e1afeca949faf470cb1b07f3ab829c07d484f5ff2680fef6c1830"
     },
     {
@@ -30,8 +51,17 @@
       "source_standard": "GB/T 17395-2024",
       "source_table": "表 4",
       "rows": 2341,
-      "primary_key": ["D_mm", "S_mm"],
-      "columns": ["表号", "PDF页", "系列", "D_mm", "S_mm"],
+      "primary_key": [
+        "D_mm",
+        "S_mm"
+      ],
+      "columns": [
+        "表号",
+        "PDF页",
+        "系列",
+        "D_mm",
+        "S_mm"
+      ],
       "derived_columns": [],
       "sha256": "a665f15dc0bbd5a02bf80994aff0f8fd999229d69d407a271d0b6bd6bf513589"
     },
@@ -41,7 +71,10 @@
       "source_standard": "GB/T 20801.1-2025",
       "source_table": "表 B.1",
       "rows": 211,
-      "primary_key": ["标准", "牌号"],
+      "primary_key": [
+        "标准",
+        "牌号"
+      ],
       "columns": [
         "标准",
         "牌号",
@@ -95,7 +128,13 @@
       "source_standard": "GB/T 28712.2-2023",
       "source_table": "表 5（φ19）、表 7（φ25）",
       "rows": 192,
-      "primary_key": ["DN", "tube_od_mm", "tube_pitch_mm", "tube_passes", "tube_length_mm"],
+      "primary_key": [
+        "DN",
+        "tube_od_mm",
+        "tube_pitch_mm",
+        "tube_passes",
+        "tube_length_mm"
+      ],
       "columns": [
         "DN",
         "shell_id_mm",
@@ -122,8 +161,17 @@
       "source_standard": "GB/T 28712.2-2023",
       "source_table": "§8.2 组合表（项目内置扩展）",
       "rows": 4,
-      "primary_key": ["shell_passes", "tube_passes"],
-      "columns": ["shell_passes", "tube_passes", "need_f_correction", "allowed", "note"],
+      "primary_key": [
+        "shell_passes",
+        "tube_passes"
+      ],
+      "columns": [
+        "shell_passes",
+        "tube_passes",
+        "need_f_correction",
+        "allowed",
+        "note"
+      ],
       "derived_columns": [],
       "sha256": "3941f719463f30adf3f83f113b9a2b87f0f04c5136f29239354ffb2713a0711e"
     },
@@ -136,10 +184,44 @@
       "source_license": "CC0 1.0",
       "generator": "tools/build_component_names.py",
       "rows": 17661,
-      "primary_key": ["cas"],
-      "columns": ["cas", "zh_name", "wikidata_qid"],
+      "primary_key": [
+        "cas"
+      ],
+      "columns": [
+        "cas",
+        "zh_name",
+        "wikidata_qid"
+      ],
       "notes": "同一 CAS 有多个 Wikidata 条目时取跨语言链接最多的主条目；人工核对名见 app/component_names.py 的 CURATED_CN_BY_CAS，运行时覆盖本表。",
       "sha256": "30adb7a14ed34d0815c612e727532fac904a19bf4f891bd63f999bd76e5cdb09"
+    },
+    {
+      "path": "datasets/pump/zhonglian-pumps.csv",
+      "category": "水泵选型性能点表（中联泵业官网公开列表）",
+      "source_standard": "非国标；长沙中联泵业官网公开产品选型数据",
+      "source_url": "https://www.cipump.com/sbxx.html",
+      "rows": 9011,
+      "primary_key": [
+        "产品型号",
+        "转速 (r/min)",
+        "流量 (M³/h)"
+      ],
+      "columns": [
+        "产品类型",
+        "产品型号",
+        "流量 (M³/h)",
+        "流量 (L/s)",
+        "扬程 (m)",
+        "转速 (r/min)",
+        "轴功率 (kw)",
+        "电机功率 (kw)",
+        "效率 (%)",
+        "汽蚀余量 (m)",
+        "产品系列",
+        "详情链接"
+      ],
+      "derived_columns": [],
+      "sha256": "842cfa31e9cd407a7ebf2ec0d6c97392d9cfd14077866d5e1f75ed746a052dc1"
     }
   ]
 }

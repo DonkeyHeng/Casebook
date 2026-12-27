@@ -715,3 +715,77 @@ def test_pump_export_two_phase_npsh() -> None:
             scratch.unlink(missing_ok=True)
         except OSError:
             pass
+
+
+def test_pump_ledger_roundtrips_all_exports(tmp_path) -> None:
+    """台账型号/材质/台数/配套电机进入分类 Excel、整本 Excel、AI 包 pumps.csv 与泵选型 Word。"""
+    import io
+    import shutil
+    import zipfile
+    from pathlib import Path
+
+    import openpyxl
+    from docx import Document
+
+    from app.export import aipack, family_xlsx, pump_schedule, workbook
+    from app.store import db
+
+    src = Path(__file__).resolve().parents[1] / "samples" / "case-23-error.db"
+    dst = tmp_path / "ledger-export.db"
+    shutil.copyfile(src, dst)
+    conn = db.open_db(str(dst))
+    try:
+        cid = (
+            db.get_case(conn, 23)["id"]
+            if db.get_case(conn, 23)
+            else conn.execute("SELECT id FROM cases ORDER BY id LIMIT 1").fetchone()[0]
+        )
+        pump_row = conn.execute(
+            "SELECT name FROM blocks WHERE case_id=? AND type='Pump' ORDER BY name LIMIT 1",
+            (cid,),
+        ).fetchone()
+        check("样本库应有 Pump 设备", pump_row is not None)
+        pname = pump_row["name"]
+        key = db.model_key(conn, cid)
+        db.save_pump_selection(
+            conn,
+            key,
+            pname,
+            {
+                "model_no": "TEST-MODEL-65X",
+                "pump_name": "测试给料泵",
+                "qty": 2,
+                "material": "S30408",
+            },
+        )
+
+        fdata, _, _ = family_xlsx.build_family_workbook(conn, cid, "pump")
+        ws_f = openpyxl.load_workbook(io.BytesIO(fdata))["泵"]
+        hf = [c.value for c in ws_f[1]]
+        rf = next([c.value for c in r] for r in ws_f.iter_rows(min_row=2) if r[0].value == pname)
+        check_eq("分类 Excel 带出已选型号", rf[hf.index("已选型号")], "TEST-MODEL-65X")
+        check_eq("分类 Excel 带出台数", rf[hf.index("台数")], 2)
+        check_eq("分类 Excel 带出台账材质", rf[hf.index("主体材质")], "S30408")
+        check("分类 Excel 含设计扬程与综合核对列", "设计扬程 m" in hf and "综合核对" in hf)
+
+        wdata = workbook.build_workbook(conn, cid)
+        ws_w = openpyxl.load_workbook(io.BytesIO(wdata))["泵"]
+        hw = [c.value for c in ws_w[1]]
+        rw = next([c.value for c in r] for r in ws_w.iter_rows(min_row=2) if r[0].value == pname)
+        check_eq("整本 Excel 泵页带出已选型号", rw[hw.index("已选型号")], "TEST-MODEL-65X")
+
+        zbytes, _ = aipack.build_zip(conn, cid)
+        with zipfile.ZipFile(io.BytesIO(zbytes)) as zf:
+            csv_text = zf.read("pumps.csv").decode("utf-8-sig").splitlines()
+        check("AI 包 pumps.csv 表头含已选型号", "已选型号" in csv_text[0])
+        check("AI 包 pumps.csv 数据含已选型号", "TEST-MODEL-65X" in "\n".join(csv_text[1:]))
+
+        doc_bytes, _fname = pump_schedule.build_pump_docx(conn, cid)
+        doc = Document(io.BytesIO(doc_bytes))
+        full_text = "\n".join(p.text for p in doc.paragraphs) + "\n".join(
+            cell.text for t in doc.tables for row in t.rows for cell in row.cells
+        )
+        check("Word 泵选型一览表包含已选型号", "TEST-MODEL-65X" in full_text)
+        check("Word 泵选型一览表表格行数正确", len(doc.tables[-1].rows) >= 2)
+    finally:
+        conn.close()

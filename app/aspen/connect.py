@@ -16,8 +16,10 @@ from __future__ import annotations
 import pythoncom
 import win32com.client
 
-# Aspen 文档在 ROT 里的后缀
-MODEL_SUFFIXES = (".apw", ".bkp", ".apwz", ".bkpz")
+# Aspen 文档在 ROT 里的后缀。
+# 2026-12-27 实测:从模板新建、尚未另存的模拟(Simulation 1)在 ROT 里注册为
+# `...\GUI\Templates\BlankSimulation.apt`,不带 .apt 会被漏掉而误报"没有打开模型"。
+MODEL_SUFFIXES = (".apw", ".bkp", ".apwz", ".bkpz", ".apt")
 
 _NOT_RUNNING_HINT = """没有找到打开着的 Aspen 模型。请依次检查:
 

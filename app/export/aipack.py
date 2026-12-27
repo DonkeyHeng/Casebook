@@ -122,25 +122,12 @@ def build_zip(conn, case_id: int) -> tuple[bytes, str]:
         files.append(("connections.csv", _connections_csv(connections)))
     pumps = _pump_blocks(blocks)
     if pumps:
-        from app.design import pump_line_context
+        from app.export import pump_rows
 
-        # 全表选型一次算好,所有泵共用(与设备表、Excel 导出同一口径)
-        table = pump_line_context.pipe_table_for(
-            conn, case_id, blocks=blocks, streams=streams, connections=connections
+        items = pump_rows.collect_pump_export(
+            conn, case_id, pumps, blocks=blocks, streams=streams, connections=connections
         )
-        lines_by_block = {
-            b["name"]: pump_line_context.lines_for(
-                conn,
-                case_id,
-                b,
-                blocks=blocks,
-                streams=streams,
-                connections=connections,
-                pipe_table=table,
-            )
-            for b in pumps
-        }
-        files.append(("pumps.csv", _pumps_csv(pumps, lines_by_block)))
+        files.append(("pumps.csv", _pumps_csv(pumps, items=items)))
         # 选型提示词与工具里「复制选泵提示词」按钮、分类 Excel 的「选泵提示词」
         # 工作表同一份(app/design/pump_prompt.py)
         from app.design import pump_prompt

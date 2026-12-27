@@ -170,7 +170,7 @@ export function bannerVerdict(c) {
   if (c.severity === "warning") {
     const bits = [];
     if (warns) bits.push(`${warns} 个模块告警`);
-    if (badTears.length) bits.push(`${badTears.length} 条撕裂流误差超过容差`);
+    if (badTears.length) bits.push(`${badTears.length} 条循环物流(撕裂流)误差超限`);
     const what = bits.length ? bits.join(" + ") : "有情况需要核对";
     return `${what};无报错。数据可用,引用时注明。`;
   }
@@ -179,5 +179,5 @@ export function bannerVerdict(c) {
   if (errors) {
     return `本次运行 ${errors} 个模块报错:不宜用于收率、能耗或工况对比;其余流股仅作定性参考。`;
   }
-  return "收敛块报错(CVSTAT 非 0):不宜作定量结论。";
+  return "收敛计算报错(CVSTAT 非 0):不宜作定量结论。";
 }

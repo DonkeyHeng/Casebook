@@ -7,8 +7,9 @@
 from __future__ import annotations
 
 import json
+import math
 
-from app.design import hydraulics, pump_line_context
+from app.design import block_family, hydraulics, pump_line_context
 from app.design import pipe as pipe_calc
 from app.design import pump_selection as selection_rules
 from app.design.pipe.constants import TablesNotReady
@@ -560,6 +561,13 @@ class PumpRoutes:
                 raise ValueError("qty 必须是 1~999 的整数")
             else:
                 values["qty"] = qty
+            basis = body.get("npsh_basis")
+            if basis in (None, ""):
+                values["npsh_basis"] = None
+            elif basis not in ("flange", "surface"):
+                raise ValueError("npsh_basis 只能是 flange(泵口)或 surface(上游液面)")
+            else:
+                values["npsh_basis"] = basis
             for field in num_fields:
                 raw = body.get(field)
                 if raw in (None, ""):
@@ -570,6 +578,29 @@ class PumpRoutes:
                 if not 0 <= float(raw) <= 100000:
                     raise ValueError(f"{field} 超出合理范围(0~100000)")
                 values[field] = float(raw)
+            p_surf = body.get("p_surface_bar")
+            if p_surf in (None, ""):
+                values["p_surface_bar"] = None
+            elif (
+                isinstance(p_surf, bool)
+                or not isinstance(p_surf, (int, float))
+                or not 0 < float(p_surf) <= 500
+            ):
+                raise ValueError("p_surface_bar 须在 0~500 bar(绝压)之间且大于 0")
+            else:
+                values["p_surface_bar"] = float(p_surf)
+            for field in ("cv_dp_bar", "equip_dp_bar"):
+                raw = body.get(field)
+                if raw in (None, ""):
+                    values[field] = None
+                elif (
+                    isinstance(raw, bool)
+                    or not isinstance(raw, (int, float))
+                    or not 0 <= float(raw) <= 1000
+                ):
+                    raise ValueError(f"{field} 须在 0~1000 bar 之间")
+                else:
+                    values[field] = float(raw)
         except ValueError as exc:
             self._error(str(exc))
             return
@@ -660,3 +691,218 @@ class PumpRoutes:
     def post_pump_inherit_pv(self, m, query):
         """POST /api/cases/{id}/pumps/inherit-pv —— 从同模型更早工况沿用 p_v。"""
         self._inherit_pump_pv(m["case_id"])
+
+    def get_export_pumps_docx(self, conn, case, m, query):
+        """GET /api/cases/{id}/pumps.docx —— 泵选型一览表 Word。"""
+        from app.export import pump_schedule
+
+        case_id = int(m["case_id"])
+        try:
+            data, filename = pump_schedule.build_pump_docx(conn, case_id)
+        except LookupError as exc:
+            self._error(str(exc), 404)
+            return
+        except ImportError:
+            self._error(
+                "服务器没有安装 python-docx,无法导出 Word。请先 pip install python-docx",
+                500,
+            )
+            return
+
+        self.send_response(200)
+        self.send_header(
+            "Content-Type",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        )
+        self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    # ------------------------------------------------------------ 厂商曲线库
+
+    def get_pump_catalog(self, m, query):
+        """GET /api/pump-catalog —— 当前曲线库元信息与曲线摘要。"""
+        conn = db.open_db(self.db_path)
+        try:
+            status = db.pump_catalog_status(conn)
+        finally:
+            conn.close()
+        self._json({"ok": True, **status})
+
+    def post_pump_catalog(self, m, query):
+        """POST /api/pump-catalog —— 导入厂商曲线 CSV 或中联官网 CSV/XLSX(解析校验后单事务替换)。
+
+        支持两种请求体:
+          * `{csv_text, source_name}`:文本 CSV(旧契约,严格单曲线规则);
+          * `{file_b64, filename}`:base64 文件字节(.csv 自动识别 UTF-8/GBK 与中联 12 列格式;
+            .xlsx 用 openpyxl 读首表)。
+        """
+        from app.design import pump_catalog as catalog_rules
+
+        body = self._read_json_body(max_bytes=12 * 1024 * 1024)
+        if not isinstance(body, dict):
+            self._error("请求体必须是 JSON 对象")
+            return
+        try:
+            if isinstance(body.get("file_b64"), str):
+                parsed = catalog_rules.parse_catalog_b64(
+                    str(body.get("filename") or ""), body["file_b64"]
+                )
+                curves = parsed["curves"]
+                row_count = parsed["row_count"]
+                source_kind = parsed["source_kind"]
+                skipped_count = parsed["skipped_count"]
+            elif isinstance(body.get("csv_text"), str):
+                curves, row_count = catalog_rules.parse_catalog_csv(body["csv_text"])
+                source_kind = "generic"
+                skipped_count = 0
+            else:
+                self._error("请求体必须包含 csv_text 或 file_b64 字段")
+                return
+        except ValueError as exc:
+            self._error(str(exc), 400)
+            return
+        source_name = str(
+            body.get("filename") or body.get("source_name") or "pump-catalog.csv"
+        ).strip()[:200]
+        conn = db.open_db(self.db_path)
+        try:
+            db.save_pump_catalog(conn, source_name, curves, row_count, source_kind, skipped_count)
+            status = db.pump_catalog_status(conn)
+        finally:
+            conn.close()
+        self._json({"ok": True, **status})
+
+    def delete_pump_catalog(self, m, query):
+        """DELETE /api/pump-catalog —— 清空用户导入的曲线库。"""
+        conn = db.open_db(self.db_path)
+        try:
+            db.clear_pump_catalog(conn)
+        finally:
+            conn.close()
+        self._json({"ok": True})
+
+    def get_pump_catalog_template(self, m, query):
+        """GET /api/pump-catalog-template —— 下载曲线 CSV 模板(UTF-8 BOM)。"""
+        from app.design import pump_catalog as catalog_rules
+
+        data = ("\ufeff" + catalog_rules.TEMPLATE_CSV).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/csv; charset=utf-8")
+        self.send_header("Content-Disposition", 'attachment; filename="pump-catalog-template.csv"')
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def get_pump_catalog_match(self, conn, case, m, query):
+        """GET /api/cases/{id}/pumps/{block}/catalog-match —— 按当前工况匹配曲线库。"""
+        from app.design import pump_catalog as catalog_rules
+
+        case_id = int(m["case_id"])
+        block = m["block"]
+        status = db.pump_catalog_status(conn)
+        block_row = next(
+            (dict(b) for b in db.read_blocks(conn, case_id) if b["name"] == block), None
+        )
+        if block_row is None:
+            self._error(f"没有位号 {block} 的设备", 404)
+            return
+
+        def _empty(note: str) -> dict:
+            return {
+                "available": bool(status["available"]),
+                "ok": False,
+                "block": block,
+                "source_name": status.get("source_name"),
+                "imported_at": status.get("imported_at"),
+                "candidates": [],
+                "counts": {"ok": 0, "reference": 0, "fail": 0},
+                "note": note,
+            }
+
+        if block_family.family_of_block(block_row) != "pump":
+            self._json(_empty(f"{block} 不是泵设备,不做泵曲线匹配"))
+            return
+        if not status["available"]:
+            self._json(_empty("尚未导入厂商曲线 CSV,可先下载模板按格式导入"))
+            return
+
+        def qfloat(name: str, lo: float, hi: float):
+            raw = query.get(name)
+            if isinstance(raw, (list, tuple)):
+                raw = raw[0] if raw else None
+            if raw in (None, ""):
+                return None
+            try:
+                val = float(raw)
+            except (TypeError, ValueError):
+                raise ValueError(f"{name} 必须是数字") from None
+            if not math.isfinite(val) or not (lo <= val <= hi):
+                raise ValueError(f"{name} 须在 {lo:g}~{hi:g} 之间")
+            return val
+
+        try:
+            flow_ov = qfloat("flow_m3h", 1e-6, 1e7)
+            head_ov = qfloat("design_head_m", 1e-6, 1e5)
+            hm_ov = qfloat("head_margin", 0.0, 0.5)
+            limit_q = qfloat("limit", 1, 50)
+        except ValueError as exc:
+            self._error(str(exc), 400)
+            return
+
+        saved = db.find_pump_selection(conn, case_id, block)["row"]
+        lines = pump_line_context.lines_for(conn, case_id, block_row, saved=saved)
+        view = selection_rules.compute_view(block_row, None, saved, lines=lines)
+        suc = lines.get("suction") or {}
+        flow_val = (
+            flow_ov
+            if flow_ov is not None
+            else (suc.get("flow_m3h") if suc.get("flow_m3h") is not None else view.get("flow_m3h"))
+        )
+        design_h = view.get("design_head_m")
+        head_used_note = ""
+        if head_ov is not None:
+            head_val = head_ov
+        elif design_h is not None:
+            head_val = design_h
+        else:
+            # 管段 L/Σζ/ΔZ 未填齐时设计扬程为空,回退 Aspen 压升扬程 HEAD_CAL 供选型参考,
+            # 并在结果里明示未计入外部管损与位差(不拿 None 直接拒绝选泵)。
+            head_val = (lines.get("totals") or {}).get("head_m") or block_row.get("head_m")
+            if head_val is not None:
+                head_used_note = (
+                    "管段参数未齐、设计扬程缺失,本次回退用 Aspen 压升扬程 HEAD_CAL 匹配"
+                    "(未含外部管损与位差,填齐管段或手输设计扬程后可重算)"
+                )
+        rho_val = suc.get("rho_kgm3") or block_row.get("rho_kgm3")
+        margin_m = view.get("margin_used_m") if view.get("margin_used_m") is not None else 0.5
+        duty = {
+            "flow_m3h": flow_val,
+            "design_head_m": head_val,
+            "head_margin": (hm_ov if hm_ov is not None else catalog_rules.DEFAULT_HEAD_MARGIN),
+            "npsh_a_m": view.get("npsh_a_corrected_m"),
+            "npsh_margin_m": margin_m,
+            "rho_kgm3": rho_val,
+        }
+        catalog = db.read_pump_catalog(conn) or {"curves": []}
+        result = catalog_rules.evaluate_catalog(catalog["curves"], duty, limit=int(limit_q or 10))
+        result.update(
+            {
+                "block": block,
+                "source_name": status.get("source_name"),
+                "imported_at": status.get("imported_at"),
+                "source_kind": status.get("source_kind"),
+                "basis": {
+                    "design_head_m": view.get("design_head_m"),
+                    "selection_head_m": view.get("selection_head_m"),
+                    "npsh_a_eff_m": view.get("npsh_a_corrected_m"),
+                    "npsh_basis": view.get("npsh_basis"),
+                    "margin_used_m": margin_m,
+                    "head_used_note": head_used_note,
+                },
+            }
+        )
+        self._json(result)

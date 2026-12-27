@@ -33,7 +33,16 @@ SKIPPED: list[str] = []
 
 
 def check(label: str, cond: bool, detail: str = "") -> None:
-    """断言一条;不通过就抛 AssertionError(消息里带标签与细节)。"""
+    """断言一条;不通过就抛 AssertionError(消息里带标签与细节)。
+
+    label 必须是字符串:历史上部分用例写成 `check(cond, label)`,非空标签被当成
+    条件求值而恒真,形成假绿灯;这里直接拦截参数顺序写反。
+    """
+    if not isinstance(label, str):
+        raise AssertionError(
+            f"check() 第一个参数 label 必须是字符串,收到 {type(label).__name__}:{label!r};"
+            "请确认按 check(label, cond) 传参"
+        )
     if cond:
         PASSED.append(label)
         return

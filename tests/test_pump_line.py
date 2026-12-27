@@ -72,7 +72,7 @@ def _conns():
 
 
 def test_pump_line_formula():
-    """H = 压升 + 两侧 ΔZ + 两侧 Σhf;修正 NPSH 只扣吸入段。"""
+    """H = 压升 + 两侧 ΔZ + 两侧 Σhf + 附加压降;NPSH 法兰基准不重复扣吸入段,液面基准扣吸入段。"""
     runs = {
         "S1": {"l_m": 10.0, "zeta_sum": 5.0, "dz_m": 2.0, "version": 3},
         "S2": {"l_m": 20.0, "zeta_sum": 10.0, "dz_m": 3.0, "version": 0},
@@ -87,16 +87,60 @@ def test_pump_line_formula():
         saved={"npshr_m": 3.0, "margin_m": 0.5},
     )
     s, d = view["suction"], view["discharge"]
-    check(s["hf_m"] > 0 and d["hf_m"] > 0, "两侧 Σhf 都应算出")
+    check("两侧 Σhf 都应算出", s["hf_m"] > 0 and d["hf_m"] > 0)
     expected = 20.0 + 2.0 + 3.0 + s["hf_m"] + d["hf_m"]
-    check(abs(view["totals"]["design_head_m"] - expected) < 1e-6, "合计公式")
+    check("合计公式", abs(view["totals"]["design_head_m"] - expected) < 1e-6)
     check_eq("选型扬程", view["totals"]["selection_head_m"], math.ceil(round(expected * 1.1, 9)))
 
     device = (2.0 - 0.5) * 1e5 / (1000.0 * 9.80665)
-    check(abs(view["npsh"]["device_m"] - device) < 1e-6, "装置 NPSHₐ")
-    corrected = device - 2.0 - s["hf_m"]
-    check(abs(view["npsh"]["corrected_m"] - corrected) < 1e-6, "修正 NPSHₐ 只扣吸入段")
+    v_head = (s["u_ms"] ** 2) / (2.0 * pump_rules.G)
+    check("装置 NPSHₐ 为进口静压项", abs(view["npsh"]["device_m"] - device) < 1e-6)
+    check_eq("默认 NPSH 基准为 flange", view["npsh"]["basis"], "flange")
+    corrected = device + v_head
+    check(
+        "法兰基准 = 进口静压项 + 入口速度头(不再重复扣吸入段)",
+        abs(view["npsh"]["corrected_m"] - corrected) < 1e-6,
+    )
     check_eq("3.0+0.5 ≤ 修正值时应判满足", view["npsh"]["state"], "ok")
+
+    # 法兰基准不依赖吸入管段 L/Σζ 是否填齐
+    flange_no_pipe = pump_line.compute(
+        _block(),
+        _conns(),
+        [_stream("S1"), _stream("S2")],
+        _rows(),
+        [],
+        runs={},
+        saved={"npshr_m": 3.0},
+    )
+    check("管段未填时法兰基准 NPSH 仍可算", flange_no_pipe["npsh"]["corrected_m"] is not None)
+
+    # 液面基准:用上游液面压力扣吸入 ΔZ 与 Σhf;缺液面压力判 unknown
+    surf = pump_line.compute(
+        _block(),
+        _conns(),
+        [_stream("S1"), _stream("S2")],
+        _rows(),
+        [],
+        runs=runs,
+        saved={"npshr_m": 3.0, "margin_m": 0.5, "npsh_basis": "surface", "p_surface_bar": 4.0},
+    )
+    exp_surf = (4.0 - 0.5) * 1e5 / (1000.0 * pump_rules.G) - 2.0 - s["hf_m"]
+    check("液面基准扣吸入位差与管损", abs(surf["npsh"]["corrected_m"] - exp_surf) < 1e-6)
+    surf_missing = pump_line.compute(
+        _block(),
+        _conns(),
+        [_stream("S1"), _stream("S2")],
+        _rows(),
+        [],
+        runs=runs,
+        saved={"npshr_m": 3.0, "npsh_basis": "surface"},
+    )
+    check_eq("液面基准缺上游液面压力判 unknown", surf_missing["npsh"]["state"], "unknown")
+    check(
+        "液面基准缺项写明上游液面压力",
+        any("上游液面压力" in m for m in surf_missing["npsh"]["missing"]),
+    )
 
     # 保存后回显:前端要拿 run.* 回填输入框,拿 version 做下一次乐观锁。
     check_eq("吸入段 l_m 回显", s["run"]["l_m"], 10.0)
@@ -106,7 +150,7 @@ def test_pump_line_formula():
     # 手算复核吸入段:u = Q/A,Σhf = (λL/D + Σζ)u²/(2g)
     q = 100.0 / 3600.0
     area = math.pi / 4.0 * (s["id_mm"] / 1000.0) ** 2
-    check(abs(s["u_ms"] - q / area) < 1e-6, "流速 = 体积流量 / 内径面积")
+    check("流速 = 体积流量 / 内径面积", abs(s["u_ms"] - q / area) < 1e-6)
 
 
 def test_pump_line_motor_design_first_and_fallback():
@@ -199,7 +243,7 @@ def test_pump_line_zeta_and_lambda_bounds():
         zeta_sum=5.0,
         method="gu",
     )
-    check(re_hi["re"] > 3e6, f"Re 应超上限:{re_hi['re']}")
+    check(f"Re 应超上限:{re_hi['re']}", re_hi["re"] > 3e6)
     check("Re 超 3e6:λ 有值", re_hi["lam"] is not None, str(re_hi["lam"]))
     check_eq("Re 超 3e6:口径标成 colebrook", re_hi["method_used"], "colebrook")
     check("Re 超 3e6:说明写明超上限", "上限" in (re_hi["method_note"] or ""), re_hi["method_note"])
@@ -292,7 +336,7 @@ def test_pump_line_zeta_and_lambda_bounds():
     est = full["totals"]["shaft_kw_estimate"]
     expect = 1000.0 * 100.0 * 20.0 * 9.80665 / (3.6e6 * 0.7)
     check("轴功率照会:压升扬程口径有值", est["check_kw"] is not None, str(est))
-    check(abs(est["check_kw"] - expect) < 1e-9, f"{est['check_kw']} vs {expect}")
+    check(f"{est['check_kw']} vs {expect}", abs(est["check_kw"] - expect) < 1e-9)
     check("轴功率照会:设计扬程口径也有值", est["design_kw"] is not None, str(est))
     check("轴功率照会:写明 design_kw 参与电机选档", "参与电机选档" in est["rule"], est["rule"])
     check("轴功率照会:check_kw 仅照会", "check_kw 仅照会" in est["rule"], est["rule"])
@@ -333,10 +377,10 @@ def test_pump_line_missing_side():
         saved={"npshr_m": 3.0},
     )
     check_eq("排出侧状态", view["discharge"]["status"], "missing")
-    check(view["totals"]["design_head_m"] is None, "缺一侧不给设计扬程")
-    check(view["totals"]["selection_head_m"] is None, "缺一侧不给选型扬程")
-    check(view["totals"]["partial_hf_m"] > 0, "仍显示已计阻力")
-    check(view["npsh"]["corrected_m"] is not None, "吸入段齐全时修正 NPSH 可算")
+    check("缺一侧不给设计扬程", view["totals"]["design_head_m"] is None)
+    check("缺一侧不给选型扬程", view["totals"]["selection_head_m"] is None)
+    check("仍显示已计阻力", view["totals"]["partial_hf_m"] > 0)
+    check("吸入段齐全时修正 NPSH 可算", view["npsh"]["corrected_m"] is not None)
 
 
 def test_pump_line_ambiguous_and_pick():
@@ -359,12 +403,12 @@ def test_pump_line_store():
 
     conn = db.open_db(":memory:")
     key = "model-x"
-    check(db.read_pipe_run(conn, key, "S1") is None, "新库没有管段记录")
+    check("新库没有管段记录", db.read_pipe_run(conn, key, "S1") is None)
 
     saved, version = db.save_pipe_run(
         conn, key, "S1", {"l_m": 10.0, "zeta_sum": 5.0, "lambda_method": "colebrook"}, 0
     )
-    check(saved, "应写入")
+    check("应写入", saved)
     check_eq("第一次写入版本 1", version, 1)
     row = db.read_pipe_run(conn, key, "S1")
     check_eq("读回管长", row["l_m"], 10.0)
@@ -375,21 +419,21 @@ def test_pump_line_store():
     except db.VersionConflict as exc:
         conflict = True
         check_eq("冲突时带当前版本", exc.current_version, 1)
-    check(conflict, "旧版本号应被拒绝")
+    check("旧版本号应被拒绝", conflict)
 
     db.save_pipe_run(conn, key, "S1", {"l_m": 12.0}, 1)
     check_eq("带对版本可覆盖", db.read_pipe_run(conn, key, "S1")["l_m"], 12.0)
 
     db.save_pipe_run(conn, key, "S1", {"note": "清空"}, 2)
     db.save_pipe_run(conn, key, "S1", {}, 3)
-    check(db.read_pipe_run(conn, key, "S1") is None, "全空即删行")
+    check("全空即删行", db.read_pipe_run(conn, key, "S1") is None)
 
-    check(db.read_pipe_options(conn, key) is None, "参数没存过")
+    check("参数没存过", db.read_pipe_options(conn, key) is None)
     db.save_pipe_options(conn, key, {"pressure_factor": 1.15, "velocity": {"liquid": 1.5}})
     opts = db.read_pipe_options(conn, key)
     check_eq("参数读回", opts["pressure_factor"], 1.15)
     db.save_pipe_options(conn, key, {})
-    check(db.read_pipe_options(conn, key) is None, "空参数即删除")
+    check("空参数即删除", db.read_pipe_options(conn, key) is None)
     conn.close()
 
 
@@ -410,9 +454,9 @@ def test_pump_line_selection_corrected():
         saved={"npshr_m": 3.0, "margin_m": 0.5},
     )
     view = pump_selection.compute_view(_block(), None, {"npshr_m": 3.0}, lines=lines)
-    check(view["npsh_a_m"] is not None, "进口基准值保留")
-    check(view["npsh_a_corrected_m"] is not None, "修正值给出现")
-    check(view["npsh_state"] in ("ok", "bad", "unknown"), "三态只能这三值")
+    check("进口基准值保留", view["npsh_a_m"] is not None)
+    check("修正值给出现", view["npsh_a_corrected_m"] is not None)
+    check("三态只能这三值", view["npsh_state"] in ("ok", "bad", "unknown"))
     check_eq("设计扬程同源", view["design_head_m"], lines["totals"]["design_head_m"])
 
     # 用户明确填 0 是合法余量,视图不能把它改写成建议值 0.5。
@@ -576,21 +620,21 @@ def test_pipe_options_validate():
 
     base = line_routes.LineRoutes._validate_options(None, {"velocity": {"liquid": 1.8}})
     check_eq("液体流速按输入", base["velocity"]["liquid"], 1.8)
-    check(base["velocity"]["gas"] > 0, "没填的流速项仍给默认值")
+    check("没填的流速项仍给默认值", base["velocity"]["gas"] > 0)
 
     raised = False
     try:
         line_routes.LineRoutes._validate_options(None, {"velocity": {"nope": 1.2}})
     except ValueError as exc:
         raised = "未知流速项" in str(exc)
-    check(raised, "未知流速项应拒绝")
+    check("未知流速项应拒绝", raised)
 
     raised = False
     try:
         line_routes.LineRoutes._validate_options(None, {"pressure_factor": 99})
     except ValueError:
         raised = True
-    check(raised, "压力系数超范围应拒绝")
+    check("压力系数超范围应拒绝", raised)
 
     # K_p < 1 会算出低于操作表压的设计压力，属于工程死区；下限与前端 min=1 对齐。
     raised = False
@@ -598,7 +642,7 @@ def test_pipe_options_validate():
         line_routes.LineRoutes._validate_options(None, {"pressure_factor": 0.99})
     except ValueError:
         raised = True
-    check(raised, "压力系数 0.99 应拒绝")
+    check("压力系数 0.99 应拒绝", raised)
     line_routes.LineRoutes._validate_options(None, {"pressure_factor": 1.0})
     from app.design import pump_line_context
 
@@ -618,7 +662,7 @@ def test_pipe_options_validate():
         line_routes.LineRoutes._validate_run(None, {"lambda_method": "manual", "lambda_manual": 0})
     except ValueError:
         raised = True
-    check(raised, "管段 λ: 0 应拒绝")
+    check("管段 λ: 0 应拒绝", raised)
     raised = False
     try:
         line_routes.LineRoutes._validate_run(
@@ -626,7 +670,7 @@ def test_pipe_options_validate():
         )
     except ValueError:
         raised = True
-    check(raised, "管段 λ: 负值应拒绝")
+    check("管段 λ: 负值应拒绝", raised)
     raised = False
     try:
         line_routes.LineRoutes._validate_run(
@@ -634,7 +678,7 @@ def test_pipe_options_validate():
         )
     except ValueError:
         raised = True
-    check(raised, "管段 λ: 非有限值应拒绝")
+    check("管段 λ: 非有限值应拒绝", raised)
 
     # 自定义规格必须满足 2×壁厚 < 外径;历史脏数据仍由 overrides/pump_line 运行期兜底。
     raised = False
@@ -644,7 +688,7 @@ def test_pipe_options_validate():
         )
     except ValueError as exc:
         raised = "2×壁厚" in str(exc)
-    check(raised, "自定义规格: 2×壁厚 = 外径应拒绝")
+    check("自定义规格: 2×壁厚 = 外径应拒绝", raised)
     raised = False
     try:
         line_routes.LineRoutes._validate_run(
@@ -652,7 +696,7 @@ def test_pipe_options_validate():
         )
     except ValueError as exc:
         raised = "2×壁厚" in str(exc)
-    check(raised, "自定义规格: 2×壁厚 > 外径应拒绝")
+    check("自定义规格: 2×壁厚 > 外径应拒绝", raised)
     values, _ = line_routes.LineRoutes._validate_run(
         None, {"od_override_mm": 108.0, "wall_override_mm": 4.0}
     )
@@ -909,8 +953,8 @@ def test_pump_line_lambda_transition():
         _block(), _conns(), [_stream("S1"), _stream("S2")], _rows(), [], runs=runs
     )
     side = view["suction"]
-    check(side["re"] is not None and 2300 <= side["re"] < 3000, f"Re={side['re']}")
-    check(side["lam"] is not None, "过渡区仍给出 λ")
+    check(f"Re={side['re']}", side["re"] is not None and 2300 <= side["re"] < 3000)
+    check("过渡区仍给出 λ", side["lam"] is not None)
     check_eq("过渡区回退口径", side["lambda_method_used"], "colebrook")
     check("过渡区有说明", "过渡区" in side["lambda_note"], side["lambda_note"])
     check(
@@ -918,3 +962,149 @@ def test_pump_line_lambda_transition():
         "顾毓珍清洁钢管公式" in side["lambda_note"] and "3×10³ ≤ Re ≤ 3×10⁶" in side["lambda_note"],
         side["lambda_note"],
     )
+
+
+def test_pump_line_extra_dp_pick_and_twophase_pipe():
+    """调节阀/设备压降进水头合计;人工指定吸入流股用其压力算 NPSH;两相管段触发电机回退与告警。"""
+    runs = {
+        "S1": {"l_m": 10.0, "zeta_sum": 5.0, "dz_m": 2.0},
+        "S2": {"l_m": 20.0, "zeta_sum": 10.0, "dz_m": 3.0},
+    }
+    base = pump_line.compute(
+        _block(), _conns(), [_stream("S1"), _stream("S2")], _rows(), [], runs=runs
+    )
+    extra = pump_line.compute(
+        _block(),
+        _conns(),
+        [_stream("S1"), _stream("S2")],
+        _rows(),
+        [],
+        runs=runs,
+        saved={"cv_dp_bar": 0.5, "equip_dp_bar": 0.2},
+    )
+    rho = 1000.0
+    dh_extra = 0.7 * 1e5 / (rho * pump_rules.G)
+    check(
+        "附加 Δp 换算水头",
+        abs(extra["totals"]["h_cv_m"] + extra["totals"]["h_equip_m"] - dh_extra) < 1e-6,
+    )
+    check(
+        "设计扬程计入调节阀与设备压降",
+        abs(extra["totals"]["design_head_m"] - (base["totals"]["design_head_m"] + dh_extra)) < 1e-6,
+    )
+
+    # 多进口人工指定:压力取所选流股 S1b(3.5 bar)而不是泵块默认首条 2.0 bar
+    conns = [
+        {"block": "P1", "stream": "S1", "direction": "in"},
+        {"block": "P1", "stream": "S1b", "direction": "in"},
+        {"block": "P1", "stream": "S2", "direction": "out"},
+    ]
+    streams = [_stream("S1"), {**_stream("S1b"), "pressure_bar": 3.5}, _stream("S2")]
+    rows = [*_rows(), {**_rows()[0], "stream": "S1b"}]
+    picked = pump_line.compute(
+        _block(p_in_bar=2.0), conns, streams, rows, [], runs=runs, picks={"suction": "S1b"}
+    )
+    expected_dev = (3.5 - 0.5) * 1e5 / (1000.0 * pump_rules.G)
+    check(
+        "人工指定 S1b 后 NPSH 压力取 S1b 的 3.5 bar",
+        abs(picked["npsh"]["device_m"] - expected_dev) < 1e-6,
+    )
+
+    # 排出侧两相管段:Σhf 有告警,电机不按单相设计扬程选档而回退 Aspen 轴功率
+    s2_two = {**_stream("S2"), "vap_frac": 0.3}
+    two_pipe = pump_line.compute(
+        _block(pump_vap_frac=0.0, power_kw=10.0, power_source="BRAKE_POWER"),
+        _conns(),
+        [_stream("S1"), s2_two],
+        _rows(),
+        [],
+        runs=runs,
+    )
+    check("排出流股两相标志识别", two_pipe["discharge"]["two_phase"] is True)
+    check("排出两相不触发进口 NPSH 拒算", two_pipe["npsh"]["device_m"] is not None)
+    check_eq("两相管段电机不采用设计口径", two_pipe["totals"]["motor"]["basis"], "aspen")
+    check("两相管段电机回退写明两相管段", "两相管段" in two_pipe["totals"]["motor"]["power_source"])
+    check("顶层 warnings 含两相管段提示", any("两相管段" in w for w in two_pipe["warnings"]))
+
+
+def test_pump_ledger_motor_checks_and_selection_state(tmp_path):
+    """配套电机与建议档位/轴功率基准核对;综合结论受型号、NPSH、电机共同约束;部分清空不误删整行。"""
+    runs = {
+        "S1": {"l_m": 10.0, "zeta_sum": 5.0, "dz_m": 2.0},
+        "S2": {"l_m": 20.0, "zeta_sum": 10.0, "dz_m": 3.0},
+    }
+    ok_seed = {"model_no": "IS80-50-200", "npshr_m": 3.0, "margin_m": 0.5}
+    lines = pump_line.compute(
+        _block(power_kw=5.0, power_source="BRAKE_POWER", pump_eff=0.7),
+        _conns(),
+        [_stream("S1"), _stream("S2")],
+        _rows(),
+        [],
+        runs=runs,
+        saved=ok_seed,
+    )
+    motor_sug = lines["totals"]["motor"]["kw"]
+    basis_kw = lines["totals"]["motor"]["basis_kw"]
+    check("前置条件:建议电机已算出", motor_sug is not None and basis_kw is not None)
+
+    ok_saved = {**ok_seed, "motor_kw": motor_sug}
+    v_ok = pump_selection.compute_view(_block(), None, ok_saved, lines=lines)
+    check_eq("型号/电机/NPSH 均满足时综合结论 ok", v_ok["selection_state"], "ok")
+    check_eq("配套电机满足时 motor_state ok", v_ok["motor_state"], "ok")
+
+    v_low_motor = pump_selection.compute_view(
+        _block(), None, {**ok_saved, "motor_kw": round(basis_kw * 0.5, 3)}, lines=lines
+    )
+    check_eq("配套电机小于轴功率基准判 bad", v_low_motor["motor_state"], "bad")
+    check_eq("任一关键项 bad 综合结论 bad", v_low_motor["selection_state"], "bad")
+
+    if motor_sug > basis_kw * 1.05:
+        v_warn = pump_selection.compute_view(
+            _block(),
+            None,
+            {**ok_saved, "motor_kw": round((basis_kw + motor_sug) / 2.0, 3)},
+            lines=lines,
+        )
+        check_eq("介于轴功率与建议档位之间为 warn", v_warn["motor_state"], "warn")
+        check_eq("功率裕量不足综合不给 ok", v_warn["selection_state"], "unknown")
+
+    v_no_model = pump_selection.compute_view(
+        _block(), None, {**ok_saved, "model_no": None}, lines=lines
+    )
+    check_eq("未填型号综合结论 unknown", v_no_model["selection_state"], "unknown")
+    check("综合理由写明未填型号", "未填泵型号" in v_no_model["selection_reason"])
+
+    # 存储:部分更新清空一个字段不再误删整行;台账新列支持落库
+    from app.store import db
+
+    conn = db.open_db(str(tmp_path / "sel.db"))
+    try:
+        db.save_pump_selection(
+            conn, "k1", "P1", {"model_no": "IS80", "motor_kw": 5.0, "cv_dp_bar": 0.3}
+        )
+        db.save_pump_selection(conn, "k1", "P1", {"motor_kw": None})
+        row = db.read_pump_selection(conn, "k1", "P1")
+        check("部分清空一个字段后整行仍在", row is not None)
+        check_eq("未传的型号保留", row["model_no"], "IS80")
+        check_eq("cv_dp_bar 保存读回", row["cv_dp_bar"], 0.3)
+        db.save_pump_selection(conn, "k1", "P1", dict.fromkeys(db.SELECTION_FIELDS))
+        check("全字段清空后删除行", db.read_pump_selection(conn, "k1", "P1") is None)
+    finally:
+        conn.close()
+
+    # API 校验:npsh_basis 与新增压降范围在连库前拒绝非法值
+    from app.api.server import Handler
+
+    handler = object.__new__(Handler)
+    handler.db_path = str(tmp_path / "must_not_open.db")
+    errors, replies = [], []
+    handler._read_json_body = lambda: {"model_no": "P", "npsh_basis": "bad"}
+    handler._error = lambda msg, code=400: errors.append((msg, code))
+    handler._json = lambda payload, code=200: replies.append(payload)
+    handler._set_pump_selection("1", "P1")
+    check("非法 npsh_basis 在连库前拒绝", bool(errors) and "npsh_basis" in errors[0][0])
+    check("非法请求未创建库文件", not (tmp_path / "must_not_open.db").exists())
+
+    handler._read_json_body = lambda: {"model_no": "P", "cv_dp_bar": -0.1}
+    handler._set_pump_selection("1", "P1")
+    check("负调节阀压降被拒", len(errors) == 2 and not replies)

@@ -1,7 +1,7 @@
 """泵选型台账的实时计算层 —— 只算,不存。
 
-台账表 `pump_selection` 只放**人工决定**的字段(型号 / 名称 / 台数 /
-材质 / 配套电机 / NPSHᵣ / 余量 / 备注)。这里算出来的设计点一律来自
+台账表 `pump_selection` 放**人工决定与设计输入**字段(型号 / 名称 / 台数 /
+材质 / 配套电机 / NPSHᵣ / 余量 / NPSH 基准与液面压力 / 调节阀与设备压降 / 备注)。设计点一律来自
 当前工况:Aspen 读数 + 人填的 ΔZ / Σhf,不从任何外部 Excel 导入、
 不反推、不写回库 —— 换工况后数值自动跟着变。
 
@@ -116,12 +116,53 @@ def compute_view(
 
     motor = ((lines or {}).get("totals") or {}).get("motor") or {}
     warnings = list(((lines or {}).get("totals") or {}).get("warnings") or [])
-    if _num(b.get("pump_vap_frac")) is None:
+    vap_in_block = _num(b.get("pump_vap_frac"))
+    if vap_in_block is None:
         vap_note = "缺汽化率，暂按液相估算，请复核"
         if vap_note not in reason:
             reason = f"{reason}；{vap_note}" if reason else vap_note
         if vap_note not in warnings:
             warnings.append(vap_note)
+    basis_used = (
+        str((lines.get("npsh") or {}).get("basis") or s.get("npsh_basis") or "flange")
+        if lines is not None
+        else "flange"
+    )
+
+    motor_suggested = _num(motor.get("kw")) if motor else _num(b.get("motor_kw"))
+    motor_basis = _num(motor.get("basis_kw")) if motor else None
+    saved_motor = _num(s.get("motor_kw"))
+    if saved_motor is None:
+        motor_state, motor_check_text = "unknown", "未填配套电机"
+    elif saved_motor <= 0:
+        motor_state, motor_check_text = "bad", "配套电机功率须大于 0"
+    elif motor_basis is not None and motor_basis > 0 and saved_motor + 1e-9 < motor_basis:
+        motor_state = "bad"
+        motor_check_text = f"配套电机 {saved_motor:g} kW 小于轴功率基准 {motor_basis:.2f} kW"
+    elif motor_suggested is None:
+        motor_state, motor_check_text = "unknown", "建议电机档位缺失,未核对功率裕量"
+    elif saved_motor + 1e-9 < motor_suggested:
+        motor_state = "warn"
+        motor_check_text = f"配套电机 {saved_motor:g} kW 低于建议档位 {motor_suggested:g} kW"
+    else:
+        motor_state, motor_check_text = "ok", f"配套电机 {saved_motor:g} kW 满足建议档位"
+
+    model_no = str(s.get("model_no") or "").strip()
+    reasons_all: list[str] = []
+    if state == "ok":
+        reasons_all.append("NPSH 满足")
+    else:
+        reasons_all.append(f"NPSH:{reason}")
+    reasons_all.append(motor_check_text)
+    if not model_no:
+        reasons_all.append("未填泵型号")
+
+    if state == "bad" or motor_state == "bad":
+        selection_state = "bad"
+    elif model_no and state == "ok" and motor_state == "ok":
+        selection_state = "ok"
+    else:
+        selection_state = "unknown"
 
     return {
         # 实时设计点(全部来自当前工况,不落库)
@@ -135,16 +176,21 @@ def compute_view(
         "pump_eff": _num(b.get("pump_eff")),
         "npsh_a_m": npsh_a,
         "npsh_a_corrected_m": corrected,
-        "motor_suggested_kw": (_num(motor.get("kw")) if motor else _num(b.get("motor_kw"))),
+        "motor_suggested_kw": motor_suggested,
         "motor_power_source": (
             str(motor.get("power_source") or "") if motor else "Aspen轴功率（历史建议值）"
         ),
-        "motor_basis_kw": _num(motor.get("basis_kw")) if motor else None,
+        "motor_basis_kw": motor_basis,
         "motor_margin": _num(motor.get("margin")) if motor else None,
         "motor_note": str(motor.get("note") or "") if motor else "",
         "motor_basis": str(motor.get("basis") or "") if motor else "aspen",
         # 判据与三态
+        "npsh_basis": basis_used,
         "npsh_state": state,  # ok / bad / unknown
+        "motor_state": motor_state,
+        "motor_check_text": motor_check_text,
+        "selection_state": selection_state,
+        "selection_reason": "；".join(reasons_all),
         "npsh_reason": reason,
         "npsh_threshold_m": threshold,
         "margin_used_m": margin,

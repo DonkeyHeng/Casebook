@@ -8,6 +8,8 @@
 依赖由 import 明说；本文件不含内联脚本与全局隐式耦合。
 */
 
+import { saveFromUrl } from "../download.js";
+import { renderPumpCatalogPanel } from "./pump-catalog.js";
 import { npshWhy, pumpNpsh, pvSourceText } from "./table.js";
 import { api, apiPost, esc, fmt, fmtVisc } from "../lib/core.js";
 import { state } from "../lib/store.js";
@@ -186,8 +188,9 @@ export function openPump(block) {
   panel.classList.remove("hidden");
   markDrawerOpened();
   focusIntoDrawer(panel);
-  // 悬浮窗左右两列各自滚动,回到顶部而不是找已经不存在的整条滚动容器
-  panel.querySelectorAll(".pump-modal-col").forEach((col) => { col.scrollTop = 0; });
+  // 泵参数卡共用 .pump-body-scroll 一条滚动容器,切泵回到顶部
+  const bodyScroll = panel.querySelector(".pump-body-scroll");
+  if (bodyScroll) bodyScroll.scrollTop = 0;
 
   const margin = state.pump.margin || 1;
   const spec = state.pumpSpec;
@@ -214,8 +217,8 @@ export function openPump(block) {
       fmt(row.power_kw, 2),
       row.power_source === "ELEC_POWER" ? "Aspen 电功率" : "Aspen",
       row.power_source === "ELEC_POWER"
-        ? "ELEC_POWER(轴功率缺失);反向工况为负"
-        : "BRAKE_POWER,反向工况为负",
+        ? "电功率折算(轴功率未输出;反向工况为负)"
+        : "Aspen 轴功率读数(反向工况为负)",
     ),
     kv(
       "建议电机 kW",
@@ -230,7 +233,7 @@ export function openPump(block) {
     kv("进口压力 bar", fmt(row.p_in_bar, 3), "进口流股"),
     kv("出口压力 bar", fmt(row.p_out_bar, 3), "出口流股"),
     kv("压升 bar", fmt(row.dp_bar, 3), "Aspen", "IN_PRES"),
-    kv("密度 kg/m³", fmt(row.rho_kgm3, 1), "计算", "进口流股 m/V;两相或缺流量时用 RHO_LIQ×MW_LIQ"),
+    kv("密度 kg/m³", fmt(row.rho_kgm3, 1), "计算", "进口流股质量/体积;两相或缺体积流量时按液相密度折算"),
     kv("粘度 cP", fmtVisc(row.mu_cp), "进口流股",
        row.mu_cp == null
          ? "模型未输出粘度:物性组加 MUMX(cP),重跑后重读工况;或在下方「管路阻力」手填"
@@ -396,7 +399,7 @@ export function refreshPumpDesignSum(row) {
   const npsh = view.npsh || {};
   const head = pumpDesignNum(totals.head_m) ?? pumpDesignNum(row.head_m);
   const npshText = npsh.corrected_m == null
-    ? `<span class="muted">NPSHₐ(修正) 待吸入段</span>`
+    ? `<span class="muted">NPSHₐ(修正) 待基准输入</span>`
     : `NPSHₐ(修正) <b>${fmt(npsh.corrected_m, 2)} m</b>`
       + ` <span class="pump-sel-state-mini" data-state="${esc(npsh.state || "unknown")}">${
         { ok: "满足", bad: "不满足", unknown: "无法判定" }[npsh.state] || "无法判定"
@@ -421,10 +424,12 @@ export function refreshPumpDesignSum(row) {
   if (est.check_kw != null) estBits.push(`压升扬程 ${fmt(est.check_kw, 2)} kW`);
   if (est.design_kw != null) estBits.push(`设计扬程 ${fmt(est.design_kw, 2)} kW`);
   const estText = estBits.length
-    ? `<br><span class="muted">估算轴功率(仅供参考,不参与电机选档):${estBits.join(" · ")}</span>`
+    ? `<br><span class="muted">估算轴功率(设计口径参与选档,压升照会仅对照):${estBits.join(" · ")}</span>`
     : "";
+  const extraH = (pumpDesignNum(totals.h_cv_m) || 0) + (pumpDesignNum(totals.h_equip_m) || 0);
+  const extraTxt = extraH ? ` + 阀/设备附加 ${fmt(extraH, 2)}` : "";
   el.innerHTML =
-    `${fmt(head, 2)} + ΔZ ${fmt(totals.dz_m, 2)} + Σhf ${fmt(totals.hf_m, 2)}`
+    `${fmt(head, 2)} + ΔZ ${fmt(totals.dz_m, 2)} + Σhf ${fmt(totals.hf_m, 2)}${extraTxt}`
     + ` = <b>${fmt(totals.design_head_m, 2)} m</b> · ×${PUMP_DESIGN_MARGIN} 取整 `
     + `<b>${fmt(totals.selection_head_m, 0)} m</b><br>${npshText}`
     + estText;
@@ -515,15 +520,15 @@ function renderLineDetail(side, label) {
         line.mu_cp == null ? "自动" : "",
         "粘度",
       )}</label>
-      <label>λ 口径
-        <select class="pump-design-select pump-line-lambda" data-side="${side}" aria-label="λ 口径">
+      <label title="沿程阻力系数 λ 的计算公式">阻力系数算法
+        <select class="pump-design-select pump-line-lambda" data-side="${side}" aria-label="阻力系数算法">
           <option value="colebrook"${e.lambda_method === "colebrook" ? " selected" : ""}>Colebrook</option>
           <option value="gu"${e.lambda_method === "gu" ? " selected" : ""}>顾毓珍</option>
           <option value="manual"${e.lambda_method === "manual" ? " selected" : ""}>手填</option>
         </select>
       </label>
       ${e.lambda_method === "manual"
-        ? `<label>λ 值 ${lineInput(side, "lambda_manual", e.lambda_manual, "如 0.028", "λ")}</label>`
+        ? `<label title="手动输入沿程阻力系数 λ">λ 值 ${lineInput(side, "lambda_manual", e.lambda_manual, "如 0.028", "λ")}</label>`
         : ""}
     </div>
     <div class="pump-design-fits">
@@ -558,8 +563,8 @@ export function renderPumpDesign(row) {
     : "";
   const legacy = state.pumpDesign.legacy;
   const legacyNote = legacy && legacy.needs_choice
-    ? `<p class="pump-design-note">存在旧 Σhf(${fmt(legacy.hf_m, 2)} m)未归入吸入 / 排出。
-        <button class="link-btn pump-legacy-open">迁移</button></p>`
+    ? `<p class="pump-design-note">存在旧管路阻力 Σhf(${fmt(legacy.hf_m, 2)} m)未归入吸入 / 排出。
+        <button class="link-btn pump-legacy-open">指定归入侧</button></p>`
     : "";
   const tablesError = state.pumpDesign.view && state.pumpDesign.view.tables_error
     ? `<p class="pump-design-note">管道选型未完成:${esc(state.pumpDesign.view.tables_error)}</p>`
@@ -669,24 +674,30 @@ export function renderPumpDesign(row) {
 async function migrateLegacy(row) {
   const legacy = state.pumpDesign.legacy || {};
   const pick = window.prompt(
-    `旧 Σhf ${fmt(legacy.hf_m, 2)} m 归入哪一侧?输入 suction / discharge / total(合计)`,
-    "suction",
+    `旧管路阻力 Σhf ${fmt(legacy.hf_m, 2)} m 归入哪一侧?请输入:吸入 / 排出 / 合计`,
+    "吸入",
   );
   if (!pick) return;
-  if (!["suction", "discharge", "total"].includes(pick)) {
-    reportNotice("只能填 suction / discharge / total", "warn");
+  const sideMap = {
+    "吸入": "suction", "吸": "suction", suction: "suction",
+    "排出": "discharge", "排": "discharge", discharge: "discharge",
+    "合计": "total", total: "total",
+  };
+  const side = sideMap[pick.trim()] || sideMap[pick.trim().toLowerCase()];
+  if (!side) {
+    reportNotice("请填写:吸入 / 排出 / 合计", "warn");
     return;
   }
   try {
     const res = await apiPost(
       `/api/cases/${state.current.id}/pump-lines/migrate`,
-      { block: row.name, split: pick },
+      { block: row.name, split: side },
     );
     if (res.warnings && res.warnings.length) reportNotice(res.warnings.join(";"), "warn");
     await loadPumpDesign(row);
     loadPumpSelection(row);
   } catch (err) {
-    reportNotice(`迁移失败:${err.message}`, "warn");
+    reportNotice(`归入失败:${err.message}`, "warn");
   }
 }
 
@@ -775,14 +786,22 @@ export function renderPumpSelection(row, data) {
     }</b></span>`;
   const stateText = { ok: "满足", bad: "不满足", unknown: "无法判定" }[data.npsh_state]
     || "无法判定";
+  const selStateText = { ok: "满足", bad: "不满足", unknown: "待完善" }[data.selection_state]
+    || "待完善";
   const modelBrief = s.model_no
     ? `<span class="muted">${esc(String(s.model_no))}</span>`
     : '<span class="muted">未填型号</span>';
+  const basisVal = s.npsh_basis || "flange";
+  const basisSel = `<select class="pump-design-select pump-sel-input" data-sel="npsh_basis" aria-label="npsh_basis">
+    <option value="flange"${basisVal === "flange" ? " selected" : ""}>泵口法兰(含速度头)</option>
+    <option value="surface"${basisVal === "surface" ? " selected" : ""}>上游液面压力基准</option>
+  </select>`;
   box.innerHTML = `
-    <div class="pump-block-head" title="只记「选了什么」,数值以当前工况为准">
+    <div class="pump-block-head" title="数值按当前工况实时算,台账记录人工选型结果">
       <span class="pump-block-title">选型台账</span>
       ${modelBrief}
-      <span class="pump-sel-state-mini" data-state="${esc(data.npsh_state)}">${stateText}</span>
+      <span class="pump-sel-state-mini" data-state="${esc(data.npsh_state)}">NPSH ${stateText}</span>
+      <span class="pump-sel-state-mini" data-state="${esc(data.selection_state || "unknown")}">综合 ${selStateText}</span>
     </div>
     ${srcNote}
     <div class="pump-sel-live">
@@ -798,8 +817,11 @@ export function renderPumpSelection(row, data) {
       ${data.margin_is_default
         ? `<span class="muted">(余量用建议值 ${fmt(data.margin_used_m, 2)} m)</span>` : ""}
     </p>
+    <p class="pump-sel-state" data-state="${esc(data.motor_state || "unknown")}">
+      电机核对:${esc(data.motor_check_text || "未填配套电机")} · 综合:${esc(data.selection_reason || "")}
+    </p>
     <div class="pump-design-inputs">
-      <label>型号 ${input("model_no", "人工填写")}</label>
+      <label>型号 ${input("model_no", "人工填写或下方曲线库填入")}</label>
       <label>名称 ${input("pump_name")}</label>
       <label>材质 ${input("material")}</label>
     </div>
@@ -810,14 +832,54 @@ export function renderPumpSelection(row, data) {
       <label>余量 m ${input("margin_m", "0.5~1.0")}</label>
     </div>
     <div class="pump-design-inputs">
-      <label>备注 ${input("note")}</label>
+      <label>NPSH 基准 ${basisSel}</label>
+      <label>上游液面压力 bar(绝) ${input("p_surface_bar", "液面基准必填")}</label>
+      <label>调节阀压降 bar ${input("cv_dp_bar", "如 0.5")}</label>
+      <label>设备压降 bar ${input("equip_dp_bar", "如 0.2")}</label>
+    </div>
+    <div class="pump-design-inputs">
+      <label>选型备注 ${input("note", "腐蚀/毒性/特殊要求")}</label>
     </div>
     <div class="pump-design-actions">
       <button class="link-btn" id="pumpSelSave">保存台账</button>
-      <span class="muted" id="pumpSelMsg">缺 p_v 或 NPSHᵣ 时只能判「无法判定」</span>
+      <button class="link-btn" id="pumpWordBtn" type="button">导出泵选型 Word</button>
+      <span class="muted" id="pumpSelMsg">缺 p_v、NPSHᵣ 或配套电机时综合为「待完善」</span>
     </div>`;
   const btn = document.getElementById("pumpSelSave");
   if (btn) btn.onclick = () => savePumpSelection(row);
+  const wordBtn = document.getElementById("pumpWordBtn");
+  if (wordBtn) {
+    wordBtn.onclick = async () => {
+      const url = `/api/cases/${state.current.id}/pumps.docx`;
+      const selMsg = document.getElementById("pumpSelMsg");
+      if (await saveFromUrl(url)) {
+        if (selMsg) selMsg.textContent = "泵选型一览表已保存到 data/exports/";
+        return;
+      }
+      window.location.href = url;
+      if (selMsg) selMsg.textContent = "正在生成泵选型一览表,请留意浏览器下载栏";
+    };
+  }
+  renderPumpCatalogPanel(row, {
+    onFill: (patch) => {
+      const cur = state.pumpSelection || {};
+      const merged = { ...(cur.saved || {}), ...patch };
+      state.pumpSelection = { ...cur, saved: merged };
+      // 只就地更新上方台账表单输入框的值,不重绘整个面板:
+      // 保留曲线库面板已输入的流量/扬程覆盖与列表状态,避免重载闪屏。
+      const selBox = document.getElementById("pumpSelection");
+      if (selBox && typeof selBox.querySelectorAll === "function") {
+        selBox.querySelectorAll("[data-sel]").forEach((el) => {
+          const k = el.dataset.sel;
+          if (Object.prototype.hasOwnProperty.call(patch, k)) {
+            el.value = patch[k] === null || patch[k] === undefined ? "" : String(patch[k]);
+          }
+        });
+      }
+      const selMsg = document.getElementById("pumpSelMsg");
+      if (selMsg) selMsg.textContent = "已回填台账表单(含来源备注),核对后点「保存台账」入库";
+    },
+  });
 }
 
 export async function loadPumpSelection(row) {
@@ -841,7 +903,7 @@ export async function savePumpSelection(row) {
     const raw = input.value.trim();
     body[input.dataset.sel] = raw === "" ? null : raw;
   });
-  for (const key of ["qty", "motor_kw", "npshr_m", "margin_m"]) {
+  for (const key of ["qty", "motor_kw", "npshr_m", "margin_m", "p_surface_bar", "cv_dp_bar", "equip_dp_bar"]) {
     if (body[key] === null || body[key] === undefined) continue;
     const n = Number(body[key]);
     if (!isFinite(n)) {

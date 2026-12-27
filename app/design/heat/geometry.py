@@ -18,7 +18,7 @@ import math
 
 from app.design import hydraulics
 
-from . import params, standards, utility_props
+from . import data, params, standards, utility_props
 
 # ---------------------------------------------------------------- 口径常量
 
@@ -48,7 +48,10 @@ SHELL_RE_MIN_H = 2000.0
 SHELL_RE_MIN_DP = 400.0
 
 WARN_TEXT = {
-    "TUBE_VELOCITY": "管程流速超出建议区间 0.5–1.5 m/s",
+    "TUBE_VELOCITY": "管程流速超出建议区间 0.5–1.5 m/s(可能冲蚀或偏流)",
+    "DP_ALLOW_UNKNOWN": "允许压降未确定(缺操作压力或人工允许压降):压降校核未完成",
+    "PASS_COMBINATION": "管程数不在允许的单壳程/管程组合表内",
+    "SHELL_PASSES": "壳体非单壳程(E):F_T 与 Kern 壳程关联式仅按单壳程粗算",
     "H_OUT_OF_RANGE": "膜系数超出 20–20000 W/(m²·K):物性或几何可能异常",
     "U_MISMATCH": "反算 U 与几何计算 U 偏差超过 30%",
     "NOZZLE_ESTIMATED": "接管口径按目标流速估算并圆整:未做接管压降核算",
@@ -138,7 +141,13 @@ def tube_nusselt(
     return 0.023 * reynolds**0.8 * prandtl**n_exp, "turbulent"
 
 
-def tube_side_flow(row: dict, side: dict, props: dict, tube_fluid: str | None) -> dict:
+def tube_side_flow(
+    row: dict,
+    side: dict,
+    props: dict,
+    tube_fluid: str | None,
+    heating: bool | None = None,
+) -> dict:
     """管程:流速、Re、Pr、Nu、h、压降。
 
     `row` 是标准行 dict(或手填几何,字段同名),`side` 是 L1 的侧记录。
@@ -195,9 +204,8 @@ def tube_side_flow(row: dict, side: dict, props: dict, tube_fluid: str | None) -
         out["prandtl"] = round(mu * cp / (1000.0 * k), 3)
 
     if out["reynolds"] and out["prandtl"] and k:
-        nu, regime = tube_nusselt(
-            out["reynolds"], out["prandtl"], di, length_mm, side_is_cold(tube_fluid)
-        )
+        is_heating = side_is_cold(tube_fluid) if heating is None else bool(heating)
+        nu, regime = tube_nusselt(out["reynolds"], out["prandtl"], di, length_mm, is_heating)
         out["nusselt_regime"] = regime
         if nu:
             out["nusselt"] = round(nu, 2)
@@ -500,11 +508,37 @@ def _row_geometry(row) -> dict:
     return dict(row)
 
 
+def check_combination(
+    shell_passes: int | None,
+    tube_passes: int | None,
+    combos=None,
+) -> str | None:
+    """核对壳程/管程组合是否在组合表且允许使用;合法返回 None,否则返回原因。
+
+    支持 dict 或标准表 `PassCombo` 行;组合表未给时回退内置默认四行。
+    """
+    combos = list(combos) if combos else data.pass_combinations()
+    sp = int(shell_passes or 1)
+    tp = int(tube_passes or 0)
+
+    def _cfield(obj, key, default=None):
+        return obj.get(key, default) if isinstance(obj, dict) else getattr(obj, key, default)
+
+    for item in combos:
+        if (
+            int(_cfield(item, "shell_passes", 0) or 0) == sp
+            and int(_cfield(item, "tube_passes", 0) or 0) == tp
+        ):
+            allowed = int(_cfield(item, "allowed", 0) or 0) == 1
+            return None if allowed else f"组合 {sp}/{tp} 在组合表中被禁用"
+    return f"组合 {sp}/{tp} 不在允许组合表内"
+
+
 def candidates(
     case: dict,
     side_props: dict | None = None,
     snap: standards.Snapshot | None = None,
-    limit: int = 8,
+    limit: int | None = 8,
 ) -> dict:
     """枚举标准行候选并做水力估算。
 
@@ -512,7 +546,7 @@ def candidates(
         case: `assemble.build_row()["row"]["case"]`(含 sides / lmtd / area / u / fouling)
         side_props: `hx_props.get()` 的 `sides` 段({hot: {mu_cp,...}});缺省时按无物性处理
         snap: 标准表快照;缺省取当前生效快照
-        limit: 返回候选条数上限(默认 8,方案 §9.1)
+        limit: 返回候选条数上限(默认 8;传 None 返回全量供先判后截断)
 
     返回:
         {
@@ -578,33 +612,45 @@ def candidates(
             break
     (case.get("sides") or {}).get(shell_key) if shell_key else None
 
-    rows = _filter_rows(source, a_req)
+    combos = data.pass_combinations(source.passes or None)
+    rows = [
+        r
+        for r in _filter_rows(source, a_req)
+        if check_combination(1, getattr(r, "tube_passes", None), combos) is None
+    ]
     if not rows:
-        notes.append("标准表里没有管长 1.5~6 m、管径 19/25 的行可用")
+        notes.append("组合表中允许的单壳程管程规格在标准系列表里无匹配行")
         return base
 
+    shell_code = str(
+        (case.get("design") or {}).get("shell_code") or (case.get("shell_code") or "E")
+    ).upper()
     built = []
     for st in rows:
         geom = _row_geometry(st)
-        built.append(
-            _build_candidate(
-                case,
-                geom,
-                side_props,
-                tube_fluid,
-                shell_key,
-                a_req,
-                duty,
-                dt,
-                std_row_key=geom.get("key"),
-            )
+        cand = _build_candidate(
+            case,
+            geom,
+            side_props,
+            tube_fluid,
+            shell_key,
+            a_req,
+            duty,
+            dt,
+            std_row_key=geom.get("key"),
         )
+        if shell_code != "E":
+            cand["warnings"] = list(dict.fromkeys([*(cand.get("warnings") or []), "SHELL_PASSES"]))
+            cand["shell_passes_supported"] = False
+        else:
+            cand["shell_passes_supported"] = True
+        built.append(cand)
 
     base["candidates"] = _rank(built, limit)
     kept = len(base["candidates"])
     if kept < len(built):
         notes.append(
-            f"共 {len(built)} 条标准行符合几何条件,按面积与需求面积的接近程度取前 {kept} 条"
+            f"共 {len(built)} 条标准行符合管程组合条件,按面积需求比接近 1 排序返回前 {kept} 条"
         )
     return base
 
@@ -630,19 +676,28 @@ def manual_candidate(case: dict, geom: dict, side_props: dict | None = None) -> 
     dt = _num((case.get("lmtd") or {}).get("used_c"))
     if not dt:
         return None
+    wall = _num(geom.get("tube_wall_mm")) or 0.0
+    length_mm = _num(geom.get("tube_length_mm"))
+    count = int(_num(geom.get("tube_count")) or 0) or None
+    area = _num(geom.get("area_nominal_m2"))
+    if area is None and length_mm and length_mm > 60 and count:
+        # 未手填公称面积时按管外表面积估算:π·d_o·(L − 60 mm 管板)·n,不拿 0 顶替
+        area = round(math.pi * (do / 1000.0) * ((length_mm - 60.0) / 1000.0) * count, 2)
     full = {
         "std_row_key": None,
         "dn_mm": _num(geom.get("shell_id_mm")),
         "shell_id_mm": _num(geom.get("shell_id_mm")),
         "tube_od_mm": do,
-        "tube_wall_mm": _num(geom.get("tube_wall_mm")) or 0.0,
-        "tube_id_mm": do - 2 * (_num(geom.get("tube_wall_mm")) or 0.0),
-        "tube_length_mm": _num(geom.get("tube_length_mm")),
-        "tube_pitch_mm": _num(geom.get("tube_pitch_mm")),
+        "tube_wall_mm": wall,
+        "tube_id_mm": do - 2 * wall,
+        "tube_length_mm": length_mm,
+        # 管心距留空按 1.25·d_o 估,与标准表常见间距量级一致
+        "tube_pitch_mm": _num(geom.get("tube_pitch_mm")) or round(do * 1.25, 1),
         "tube_passes": int(_num(geom.get("tube_passes")) or 1),
-        "tube_count": int(_num(geom.get("tube_count")) or 0) or None,
-        "area_m2": _num(geom.get("area_nominal_m2")),
+        "tube_count": count,
+        "area_m2": area,
         "arrangement": geom.get("arrangement") or "triangular",
+        "baffle_mm": _num(geom.get("baffle_mm") or geom.get("baffle_spacing_mm")),
         "geom_source": "manual",
     }
     return _build_candidate(case, full, side_props or {}, tube_fluid, shell_key, a_req, duty, dt)
@@ -679,8 +734,13 @@ def _build_candidate(
         )
     dt_eff = round(dt_base * f_t, 3) if (dt_base and f_t) else None
 
-    b = baffle_spacing_mm(geom.get("shell_id_mm"))
-    t = tube_side_flow(geom, tube_side or {}, side_props.get(tube_fluid or "", {}), tube_fluid)
+    b = _num(geom.get("baffle_mm")) or baffle_spacing_mm(geom.get("shell_id_mm"))
+    t_in = _num((tube_side or {}).get("t_in_c"))
+    t_out = _num((tube_side or {}).get("t_out_c"))
+    heating = (t_out > t_in) if (t_in is not None and t_out is not None) else None
+    t = tube_side_flow(
+        geom, tube_side or {}, side_props.get(tube_fluid or "", {}), tube_fluid, heating=heating
+    )
     s = shell_side_flow(geom, shell_side or {}, side_props.get(shell_key or "", {}), b)
 
     # 公用工程侧是等温相变(饱和蒸汽)时,单相 Dittus-Boelter / Kern 不适用:
@@ -737,9 +797,20 @@ def _build_candidate(
         "f_t": f_t,
         "f_t_note": f_note,
         "dt_eff_c": dt_eff,
-        "area_needed_m2": (
+        "area_physical_m2": (
             round(duty * 1000.0 / (u["u_dirty_wm2k"] * dt_eff), 1)
-            if (u["u_dirty_wm2k"] and dt_eff and duty)
+            if (u["u_dirty_wm2k"] and dt_eff and dt_eff > 0 and duty)
+            else None
+        ),
+        "area_needed_m2": (
+            round(
+                duty
+                * 1000.0
+                / (u["u_dirty_wm2k"] * dt_eff)
+                * (1.0 + max(0.0, _num((case.get("area") or {}).get("margin")) or 0.0)),
+                1,
+            )
+            if (u["u_dirty_wm2k"] and dt_eff and dt_eff > 0 and duty)
             else None
         ),
         "tube": t,
@@ -770,30 +841,27 @@ def _build_candidate(
     return item
 
 
-def _filter_rows(source: standards.Snapshot, a_req: float | None) -> list:
-    """只保留能覆盖 A_req 的行;没有够大的就取最大三档,避免给一堆小壳。"""
-    rows = list(source.rows)
-    if not rows:
-        return []
-    if a_req:
-        adequate = [r for r in rows if r.area_m2 >= a_req * 0.85]
-        if adequate:
-            return adequate
-        rows.sort(key=lambda r: r.area_m2, reverse=True)
-        return rows[:6]
-    return rows
+def _filter_rows(source: standards.Snapshot, a_req: float | None = None) -> list:
+    """返回全部标准行:不按 L1 经验 U 估出的 A_req 预筛,避免挤掉按 L2 自算 U 可行的行。"""
+    return sorted(source.rows, key=lambda r: (r.area_m2, r.key))
 
 
-def _rank(items: list[dict], limit: int) -> list[dict]:
-    """按"需求面积/公称面积"最接近 1 排序(判定与压降由 `rating` 做,这里不越界)。
+def _rank(items: list[dict], limit: int | None) -> list[dict]:
+    """按「需求面积 / 公称面积」最接近 1 排序;limit=None 时返回全量(供先判后截断)。"""
+    return (
+        sorted(items, key=_closeness_key)[:limit]
+        if limit is not None
+        else sorted(items, key=_closeness_key)
+    )
 
-    有 `A_need` 时以它为准 —— `A_req` 是 L1 经验 U 的产物,只作对照。
-    """
 
-    def key(item):
-        ratio = item.get("area_need_ratio")
-        if ratio is None:
-            ratio = item.get("area_ratio")
-        return abs((ratio or 0) - 1.0)
-
-    return sorted(items, key=key)[:limit]
+def _closeness_key(item: dict):
+    ratio = item.get("area_need_ratio")
+    if ratio is None:
+        ratio = item.get("area_ratio")
+    distance = abs(ratio - 1.0) if isinstance(ratio, (int, float)) else 1e9
+    return (
+        distance,
+        ratio if isinstance(ratio, (int, float)) else 1e9,
+        item.get("area_std_m2") or 1e9,
+    )

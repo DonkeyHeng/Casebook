@@ -13,7 +13,8 @@
 ----------
 * 缺输入就返回 `None` 并写明缺什么,不拿 0 或常见值顶替;
 * 两侧分别算,合计 = 两项相加;缺一侧时只给「已计阻力」,设计扬程不给;
-* 修正 NPSHₐ 必须由**吸入段自己的**位压头与 Σhf 扣出来,拆不出就判 `unknown`。
+* NPSHₐ 默认 `flange` 基准取泵口静压项加入口速度头(不再重复扣吸入管段);
+  仅 `surface` 液面基准由上游液面压力扣吸入段 ΔZ 与 Σhf,缺项判 `unknown`。
 """
 
 from __future__ import annotations
@@ -221,6 +222,9 @@ def _line_common(role: str, stream: str, status: str, reason: str = "") -> dict:
         "fittings": {},
         "missing": [],
         "note": "",
+        "vap_frac": None,
+        "two_phase": False,
+        "warnings": [],
     }
 
 
@@ -275,6 +279,17 @@ def compute_line(
     else:
         out["mu_cp"] = _num(block.get("mu_cp"))
         out["mu_source"] = "aspen" if out["mu_cp"] is not None else ""
+    vap_side = _num(block.get("pump_vap_frac")) if role == "suction" else None
+    if vap_side is None:
+        vap_side = _num(s.get("vap_frac"))
+    vap_stream = _num(s.get("vap_frac"))
+    out["vap_frac"] = vap_side
+    out["two_phase"] = bool(
+        (vap_side is not None and vap_side > pump_rules.TWO_PHASE_VAP_LIMIT)
+        or (vap_stream is not None and vap_stream > pump_rules.TWO_PHASE_VAP_LIMIT)
+    )
+    if out["two_phase"]:
+        out["warnings"].append("该侧管段为两相流:Σhf 按单相达西估算,压降低估风险")
 
     l_m = _num(run.get("l_m"))
     zeta = _num(run.get("zeta_sum"))
@@ -431,6 +446,7 @@ def _motor_suggestion(block: dict, totals: dict) -> dict:
     """
     design_head = _num(totals.get("design_head_m"))
     hf_complete = bool(totals.get("hf_complete"))
+    motor_design_ready = bool(totals.get("motor_design_ready", hf_complete))
     shaft = totals.get("shaft_kw_estimate") or {}
     design_kw = _num(shaft.get("design_kw"))
     reverse = bool(totals.get("reverse"))
@@ -447,7 +463,7 @@ def _motor_suggestion(block: dict, totals: dict) -> dict:
             else "反向/自流工况,不选电机",
         }
 
-    if hf_complete and design_kw is not None:
+    if motor_design_ready and design_kw is not None:
         if design_kw <= 0:
             return {
                 "kw": None,
@@ -471,11 +487,13 @@ def _motor_suggestion(block: dict, totals: dict) -> dict:
     aspen_kw = _num(block.get("power_kw"))
     if aspen_kw is not None and block.get("power_source") == "ELEC_POWER":
         aspen_kw = aspen_kw * pump_rules.MOTOR_EFF
+    vap = _num(block.get("pump_vap_frac"))
+    two_phase = vap is not None and vap > pump_rules.TWO_PHASE_VAP_LIMIT
     missing = []
     if not hf_complete:
         missing.append("管段未齐")
-    vap = _num(block.get("pump_vap_frac"))
-    two_phase = vap is not None and vap > pump_rules.TWO_PHASE_VAP_LIMIT
+    elif not motor_design_ready and not two_phase:
+        missing.append("两相管段")
     if two_phase:
         # 两相门禁先判:design_kw 是被汽化率拒掉的,不是流量/密度缺了,
         # 不能靠 shaft.note 反猜原因(那会把"存在"的流量/密度报成缺失)。
@@ -563,36 +581,102 @@ def compute(
         eps_mm=eps_mm,
     )
 
+    s_in = _stream_index(streams).get(suction.get("stream") or "", {})
+    p_in_block = _num(block.get("p_in_bar"))
+    p_in_stream = _num(s_in.get("pressure_bar")) if suction.get("stream") else None
+    p_in = p_in_stream if p_in_stream is not None else p_in_block
+
+    rho_line = _num(suction.get("rho_kgm3"))
+    rho = rho_line if (rho_line and rho_line > 0) else _num(block.get("rho_kgm3"))
+    p_v = _num(block.get("pv_bar"))
+    v_block = _num(block.get("pump_vap_frac"))
+    v_stream = _num(s_in.get("vap_frac"))
+    vap = v_block if v_block is not None else v_stream
+    vap_missing = v_block is None
+    two_phase = bool(
+        (v_block is not None and v_block > pump_rules.TWO_PHASE_VAP_LIMIT)
+        or (v_stream is not None and v_stream > pump_rules.TWO_PHASE_VAP_LIMIT)
+    )
+    pipe_two_phase = bool(suction.get("two_phase") or discharge.get("two_phase"))
+
     hf = _sum([suction.get("hf_m"), discharge.get("hf_m")])
     hf_complete = hf is not None
     dz = _sum([suction.get("dz_m"), discharge.get("dz_m")])
     head = _num(block.get("head_m"))
-    design = _sum([head, dz, hf]) if head is not None else None
-    # H ≤ 0 是反向/自流工况,不给选型扬程(不拿负值取整冒充结论)
+    cv_dp = _num(saved.get("cv_dp_bar"))
+    equip_dp = _num(saved.get("equip_dp_bar"))
+    h_cv = cv_dp * 1e5 / (rho * pump_rules.G) if (cv_dp is not None and rho and rho > 0) else None
+    h_equip = (
+        equip_dp * 1e5 / (rho * pump_rules.G)
+        if (equip_dp is not None and rho and rho > 0)
+        else None
+    )
+    add_cv = 0.0 if cv_dp is None else h_cv
+    add_eq = 0.0 if equip_dp is None else h_equip
+    design = _sum([head, dz, hf, add_cv, add_eq]) if head is not None else None
     reverse = design is not None and design <= 0
     selection = pump_rules.selection_head_m(design)
 
-    # 缺一侧时给「已计」值:看得见进展,但不让它冒充设计扬程
     partial_hf = sum(v for v in (suction.get("hf_m"), discharge.get("hf_m")) if _num(v) is not None)
     partial_dz = sum(v for v in (suction.get("dz_m"), discharge.get("dz_m")) if _num(v) is not None)
     partial = _num(head) + partial_hf + partial_dz if _num(head) is not None else None
 
-    p_in = _num(block.get("p_in_bar"))
-    p_v = _num(block.get("pv_bar"))
-    rho = _num(block.get("rho_kgm3"))
-    vap = _num(block.get("pump_vap_frac"))
-    two_phase = vap is not None and vap > pump_rules.TWO_PHASE_VAP_LIMIT
-    # 与管道页一致:汽化率缺失时不阻断计算,按液相暂估,但必须留下可复核提示。
-    # 不能用 two_phase 判断——缺值恰好会被算成 False,正是最容易静默的一侧。
     warnings: list[str] = []
-    if vap is None:
+    warnings.extend(suction.get("warnings") or [])
+    warnings.extend(discharge.get("warnings") or [])
+    if vap_missing:
         warnings.append("缺汽化率，暂按液相估算，请复核")
+    if pipe_two_phase:
+        warnings.append("两相管段压降按单相估算,设计扬程与电机不按设计口径选档")
+    if picks.get("suction") and s_in:
+        warnings.append("多进口人工指定流股:压力取所选流股,p_v 仍取泵块进口泡点压力")
+
+    # HEAD_CAL 与流股进出口压差反算交叉校核(说明书 2.1 节口径落到代码)。
+    head_dp = pump_rules.head_from_dp(
+        p_in_block, _num(block.get("p_out_bar")), _num(block.get("rho_kgm3"))
+    )
+    if (
+        head is not None
+        and head_dp is not None
+        and abs(head - head_dp) > max(0.2, 0.05 * abs(head))
+    ):
+        warnings.append(
+            f"HEAD_CAL({head:.2f} m)与 Δp/(ρg) 反算({head_dp:.2f} m)偏差超 5%,请复核密度口径"
+        )
+
+    warnings = list(dict.fromkeys(warnings))
     device = pump_rules.npsh_available_m(p_in, p_v, rho, vap)
 
-    # 轴功率照会:check 用 Aspen 压升扬程与 BRAKE_POWER 互校,
-    # design 用设计扬程 H(未乘 1.1),两侧管段齐全且非两相时参与电机选档。
-    # Q 口径:check 用泵块 VFLOW(与 Aspen 功率同源);design 用吸入段流股体积流量
-    # (与 Σhf、ΔZ 的管段口径一致)。两者不等时给提示,不静默二选一。
+    basis = str(saved.get("npsh_basis") or "flange")
+    if basis not in ("flange", "surface"):
+        basis = "flange"
+    u_suc = _num(suction.get("u_ms"))
+    velocity_head = (
+        u_suc * u_suc / (2.0 * pump_rules.G) if (u_suc is not None and u_suc >= 0) else None
+    )
+    flange_val = (
+        (device + velocity_head) if (device is not None and velocity_head is not None) else device
+    )
+    if device is not None and velocity_head is None:
+        warnings.append("缺吸入流速,NPSHₐ 未计速度头")
+        warnings = list(dict.fromkeys(warnings))
+
+    p_surface = _num(saved.get("p_surface_bar"))
+    surface_val = None
+    if (
+        not two_phase
+        and p_v is not None
+        and p_v > 0
+        and rho
+        and rho > 0
+        and p_surface is not None
+        and p_surface > 0
+    ):
+        dz_s = _num(suction.get("dz_m"))
+        hf_s = _num(suction.get("hf_m"))
+        if dz_s is not None and hf_s is not None:
+            surface_val = (p_surface - p_v) * 1e5 / (rho * pump_rules.G) - dz_s - hf_s
+
     q_block = _num(block.get("flow_m3h"))
     q_in = _num(suction.get("flow_m3h"))
     flow_note = None
@@ -601,50 +685,55 @@ def compute(
             f"泵块 VFLOW {q_block:.2f} m³/h 与进口流股体积流量 {q_in:.2f} m³/h 不一致:"
             "管段阻力用流股值、压升照会用 VFLOW,请复核模型流量"
         )
-    # 两相进口的密度不能代表液相 cp 与 NPSHₐ;同一门禁也适用于轴功率照会:
-    # 用纯液相密度乘两相总体积流量会把扬程功高估,宁可留空。
+    motor_design_ready = bool(hf_complete and not pipe_two_phase)
     shaft_est = {
         "check_kw": (None if two_phase else _shaft_kw(rho, q_block, head, block.get("pump_eff"))),
         "design_kw": (
             None
-            if two_phase
-            else (
-                _shaft_kw(rho, q_in, design, block.get("pump_eff"))
-                if hf_complete and q_in is not None
-                else None
-            )
+            if not motor_design_ready
+            else (_shaft_kw(rho, q_in, design, block.get("pump_eff")) if q_in is not None else None)
         ),
         "rule": "P = ρ·Q·H·g ÷ (3.6×10⁶·η);design_kw 参与电机选档(设计扬程口径),check_kw 仅照会",
-        "note": "含气/两相进口不计算轴功率照会" if two_phase else "",
+        "note": (
+            "含气/两相进口不计算轴功率照会"
+            if two_phase
+            else ("两相管段不采用单相阻力设计功率选档" if pipe_two_phase else "")
+        ),
     }
     motor = _motor_suggestion(
         block,
         {
             "design_head_m": design,
             "hf_complete": hf_complete,
+            "motor_design_ready": motor_design_ready,
             "reverse": reverse,
             "shaft_kw_estimate": shaft_est,
         },
     )
 
     npsh_missing = []
+    corrected = flange_val if basis == "flange" else surface_val
     if two_phase:
         npsh_missing.append("两相进口")
-    if p_v is None:
-        npsh_missing.append("p_v")
-    if p_in is None:
-        npsh_missing.append("进口压力")
-    elif p_in <= 0:
-        npsh_missing.append("进口压力(≤0 非法)")
-    if rho is None or rho <= 0:
-        npsh_missing.append("密度")
-    corrected = None
-    if device is not None:
-        if suction.get("dz_m") is not None and suction.get("hf_m") is not None:
-            corrected = device - suction["dz_m"] - suction["hf_m"]
-        else:
+    if basis == "flange":
+        if p_v is None or p_v <= 0:
+            npsh_missing.append("p_v")
+        if p_in is None:
+            npsh_missing.append("进口压力")
+        elif p_in <= 0:
+            npsh_missing.append("进口压力(≤0 非法)")
+        if rho is None or rho <= 0:
+            npsh_missing.append("密度")
+    else:
+        if p_v is None or p_v <= 0:
+            npsh_missing.append("p_v")
+        if rho is None or rho <= 0:
+            npsh_missing.append("密度")
+        if p_surface is None or p_surface <= 0:
+            npsh_missing.append("上游液面压力(p_surface_bar)")
+        if suction.get("dz_m") is None or suction.get("hf_m") is None:
             npsh_missing.append("吸入段阻力 / 位压头")
-    elif not npsh_missing:
+    if corrected is None and not npsh_missing:
         npsh_missing.append("NPSHₐ(读数不完整)")
 
     npshr = _num(saved.get("npshr_m"))
@@ -652,8 +741,6 @@ def compute(
     margin = margin_given if margin_given is not None else NPSH_MARGIN_SUGGESTED
 
     if two_phase:
-        # 两相进口不是「缺一项读数」,而是公式前提不成立;单独前置,别拼成
-        # 「缺 两相进口,无法判定」这种像少填了某个字段的文案。
         state = "unknown"
         reason = "两相进口不计算 NPSHₐ，无法判定"
         threshold = None
@@ -668,15 +755,21 @@ def compute(
     else:
         threshold = round(npshr + margin, 4)
         state = "ok" if threshold <= corrected else "bad"
-        reason = (
-            f"NPSHᵣ {npshr:g} + 余量 {margin:g} = {threshold:g} m "
-            f"{'≤' if state == 'ok' else '>'} NPSHₐ(修正) {corrected:g} m"
-            + (f"(进口基准值 {device:g} m)" if device is not None else "")
-        )
+        cmp = "≤" if state == "ok" else ">"
+        if basis == "flange":
+            reason = (
+                f"NPSHᵣ {npshr:g} + 余量 {margin:g} = {threshold:g} m {cmp} "
+                f"NPSHₐ(法兰含速度头) {corrected:.2f} m"
+                f"(进口静压项 {device:.2f} m,不再重复扣吸入管段)"
+            )
+        else:
+            reason = (
+                f"NPSHᵣ {npshr:g} + 余量 {margin:g} = {threshold:g} m {cmp} "
+                f"NPSHₐ(液面修正) {corrected:.2f} m(液面压力 {p_surface:g} bar,已扣吸入 ΔZ 与 Σhf)"
+            )
 
-    # 三态判定照常给,但把「缺汽化率」的估算前提追加到理由里;ok/bad/unknown 都可见。
-    vap_note = "缺汽化率，暂按液相估算，请复核" if vap is None else ""
-    if vap_note:
+    vap_note = "缺汽化率，暂按液相估算，请复核" if vap_missing else ""
+    if vap_note and vap_note not in reason:
         reason = f"{reason}；{vap_note}" if reason else vap_note
 
     return {
@@ -685,9 +778,14 @@ def compute(
         "warnings": list(warnings),
         "totals": {
             "head_m": head,
+            "head_dp_m": head_dp,
             "dz_m": dz,
             "hf_m": hf,
             "hf_complete": bool(hf_complete),
+            "cv_dp_bar": cv_dp,
+            "equip_dp_bar": equip_dp,
+            "h_cv_m": h_cv,
+            "h_equip_m": h_equip,
             "design_head_m": design,
             "selection_head_m": selection,
             "reverse": bool(reverse),
@@ -696,11 +794,16 @@ def compute(
             "partial_dz_m": partial_dz,
             "shaft_kw_estimate": shaft_est,
             "motor": motor,
+            "motor_design_ready": motor_design_ready,
             "flow_note": flow_note,
             "warnings": list(warnings),
         },
         "npsh": {
+            "basis": basis,
             "device_m": device,
+            "flange_m": flange_val,
+            "velocity_head_m": velocity_head,
+            "p_surface_bar": p_surface,
             "corrected_m": corrected,
             "npsh_r_m": npshr,
             "margin_used_m": margin,
@@ -711,6 +814,6 @@ def compute(
             "missing": npsh_missing,
         },
         "design_margin": DESIGN_MARGIN,
-        "rule": "H = 压升扬程 + (ΔZ_吸 + ΔZ_排) + (Σhf_吸 + Σhf_排);"
-        "NPSHₐ(修正) = NPSHₐ(进口基准) − ΔZ_吸 − Σhf_吸",
+        "rule": "H = 压升扬程 + (ΔZ_吸 + ΔZ_排) + (Σhf_吸 + Σhf_排) + (Δp_cv + Δp_设备)/(ρg);"
+        "NPSHₐ 按 npsh_basis 取法兰含速度头或上游液面扣吸入位差管损",
     }

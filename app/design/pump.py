@@ -10,7 +10,8 @@
 * 泵块 `RHO_LIQ` 是**摩尔密度**(kmol/m³),质量密度 = `RHO_LIQ × MW_LIQ`;
 * 扬程优先用 Aspen 的 `HEAD_CAL`;`head_from_dp()` 只做交叉校验,不当主值;
 * `NPSH-AVAIL` 实测不可靠(多处为 0、量级也对不上),所以 NPSHₐ 自算:
-  `NPSHₐ = (p_in − p_v) × 10⁵ ÷ (ρ·g)`,速度头忽略(< 0.5 m);
+  静压项 `(p_in − p_v) × 10⁵ ÷ (ρ·g)`;有效值按 `npsh_basis` 取法兰含速度头
+  或液面扣管损(见 pump_line.py);
 * 建议电机 = `轴功率 ÷ 传动效率(直联 1.0) × 裕量`,再向上取功率档位
   —— 电机铭牌是轴输出功率,不再除电机效率;效率只用于电功率折回轴功率。
 
@@ -62,7 +63,10 @@ G = 9.80665  # m/s²
 # 进口汽化率超过该值视为两相:ρ=m/V 已是混合密度,汽蚀公式前提不成立,四出口统一不计算。
 # 与管道侧 `pipe.constants.PHASE_EPS` 同一常量(app/values.py),避免同一流股两处判成不同相态。
 TWO_PHASE_VAP_LIMIT = TWO_PHASE_VAP_EPS
-NPSH_RULE = "NPSHₐ = (p_进口 − p_v) × 10⁵ ÷ (ρ·g),忽略速度头;两相进口不计算"
+NPSH_RULE = (
+    "进口静压项 = (p_进口 − p_v)×10⁵ ÷ (ρ·g);默认法兰有效值另加入口速度头 u²/(2g),"
+    "液面基准用上游液面压力扣吸入位差与管损;两相进口不计算"
+)
 
 
 def selection_head_m(head_m, margin=DEFAULT_MARGIN) -> int | None:

@@ -12,13 +12,13 @@ python -m tools.selftest --db samples/case-23-error.db  # 在原库临时副本�
 python -m tools.selftest --db samples/case-23-error.db --db-only  # 只核对用例发现完整性 + 临时副本库一致性(CI 用,不重复跑 pytest)
 ```
 
-2026-12-27 实测（Python 3.15、ruff/pytest/mcp 在 `.venv/pkgs`）：`pytest tests/ -q` **219 passed**；`tools.selftest --db samples/case-23-error.db` 输出 **219 passed / harness 断言新增 2355 条 / 库内一致性通过**（有 pytest 时经 pytest 跑同一批全量用例，harness 断言数指测试函数内部经 `tests/_harness.py` 累计的断言次数）；`--db-only` 模式只跑覆盖完整性核对与临时副本库一致性检查，供 CI 避免重复跑两遍全量 pytest；`node tools/check_render.mjs` **317 条断言通过**（自动发现 `app.js` 可达 22 个模块 + 全量静态 import 检查 + 子进程原生 `import()` 冒烟）。本仓库 CI 用 Python 3.13 与 Node 20（配置口径见 `pyproject.toml`；本地 Node 22 已实测，未在本地单独跑 Node 20 运行时）。
+2026-12-27 实测（Python 3.15）：`pytest tests/ -q` **237 passed**；`tools.selftest --db samples/case-23-error.db` 输出 **237 passed / harness 断言新增 2640 条 / 库内一致性通过**（有 pytest 时经 pytest 跑同一批全量用例，harness 断言数指测试函数内部经 `tests/_harness.py` 累计的断言次数）；`--db-only` 模式只跑覆盖完整性核对与临时副本库一致性检查，供 CI 避免重复跑两遍全量 pytest；`node tools/check_render.mjs` **343 条断言通过**（自动发现 `app.js` 可达 24 个模块 + 全量静态 import 检查 + 子进程原生 `import()` 冒烟；含曲线库面板与换热器标准规格筛选/自定义尺寸断言）。本仓库 CI 用 Python 3.13 与 Node 20（配置口径见 `pyproject.toml`；本地 Node 22 已实测，未在本地单独跑 Node 20 运行时）。
 
 ## 文件
 
 | 文件 | 内容 |
 | --- | --- |
-| `_harness.py` | 断言与公共辅助：`check` / `check_eq` / `check_close`、`REPO_ROOT`、前端 JS 拼接、`scratch_dir(label)`（在系统 Temp 建目录并注册 `atexit` 自动清理）；失败直接抛 `AssertionError`，pytest 能定位到行 |
+| `_harness.py` | 断言与公共辅助：`check`（强制首参 `label` 为字符串，拦截写反成 `check(cond, label)` 导致的假绿灯）/ `check_eq` / `check_close`、`REPO_ROOT`、前端 JS 拼接、`scratch_dir(label)`（在系统 Temp 建目录并注册 `atexit` 自动清理）；失败直接抛 `AssertionError`，pytest 能定位到行 |
 | `_suite.py` | AST 自动发现 `tests/` 下 `test_*.py` 的顶层 `test_*` 函数（生成 `SPECS` / `CASES` 兼容子集，显式跳过自证用例 `test_suite.py` 防循环 import）与 `fallback_plan()`（挑出支持无参或 `tmp_path` 的子集供无 pytest 降级执行） |
 | `test_judge.py` | `reader.judge()` 判定与空模型 |
 | `test_aspen.py` | 单位表、COM 节点树夹具回放、组成替换、组分字典 CAS / 中文名 |
@@ -26,10 +26,11 @@ python -m tools.selftest --db samples/case-23-error.db --db-only  # 只核对用
 | `test_report.py` | 衡算报告导出、勾选设备、报错波及范围（本机 `data/cases.db` 存在时复制到临时目录再测，绝不动原库） |
 | `test_pipe.py` | 管路十步选型、V1–V22 校核(V1 为历史校验、V14 未实现)、标准表导入 / 版本化、管道等级表、Re / λ / Σhf |
 | `test_pipe_pressure.py` | GB 50235-2010 §8.6 试压:纯函数 / 校验码 V18–V22 / 参数 HTTP 往返 |
-| `test_pump.py` | 泵派生量、p_v 读取 / 存储 / 沿用、设备表泵列、分类导出、选泵提示词 |
-| `test_pump_line.py` | 泵两侧管段：L / Σζ / ΔZ / 管件 → Σhf、缺项与三态、修正 NPSHₐ，以及 `pipe_run` / `pipe_setting` 的读写与版本冲突 |
-| `test_heat.py` | 换热器 L1 纯计算层：单位、LMTD、设计条件、边界拦截、管程分配、型号编码 |
-| `test_hx_l2.py` | 换热器 L2：物性读取、标准表管道、几何水力、五态判定、物性缺口码与 EDR 导出 |
+| `test_pump.py` | 泵派生量、p_v 读取 / 存储 / 沿用、设备表泵列、分类导出、选泵提示词（覆盖全部表头），以及台账在分类/整本 Excel、AI 包与泵 Word 间的往返一致性 |
+| `test_pump_line.py` | 泵两侧管段：L / Σζ / ΔZ / 管件 → Σhf、双 NPSH 基准（法兰含速度头 / 上游液面）、调节阀与设备压降、多流股压力对齐、两相管段保护、台账电机核对与部分清空存储，以及 `pipe_run` / `pipe_setting` 的读写与版本冲突 |
+| `test_pump_catalog.py` | 厂商曲线 CSV 与中联 12 列点表解析清洗、插值不外推与单点窗口匹配、SQLite 事务回滚、HTTP 导入/模板/匹配/清空闭环，以及内置中联官网表只读回退（不写库）、清空停用标记不复活、自定义导入覆盖内置 |
+| `test_heat.py` | 换热器 L1 纯计算层：单位、LMTD、设计条件、边界拦截（<0.5 ℃ 硬拦 / 5 ℃ 内液冷器只告警）、管程分配、型号编码 |
+| `test_hx_l2.py` | 换热器 L2：物性读取、标准表管道、几何水力、五态判定、压降/允许压降缺失禁 pass、污垢未选封顶、margin 进 L2 硬判、全量判定后截断与推荐排序、采用/导出一致性、物性缺口码与 EDR 导出 |
 | `test_calc_manuals_consistency.py` | 计算说明书与 `app/design` 常量、多册公共阈值的一致性；复用 `tools/check_manual_refs.py` 检查全部交叉引用死链（管路 / 泵 / 换热三册）；`manual_facts` 事实抽取覆盖 `reader.py` 与 `reader_*.py` |
 | `test_api.py` | HTTP 路由、请求校验、只读 GET 实跑 |
 | `test_store.py` | SQLite 表结构、模型身份、旧库迁移与库一致性（在传入库 / 样本库的临时副本上跑 `open_db` 迁移，不写原库） |
@@ -44,6 +45,7 @@ python -m tools.selftest --db samples/case-23-error.db --db-only  # 只核对用
 
 ## 约定
 
+- 断言统一写 `check(label, cond, detail)`（`label` 是字符串且放在第一个参数）；`_harness.check` 对非字符串 `label` 直接抛 `AssertionError`，防止历史遗留的 `check(cond, label)` 写法把非空中文标签当条件判真。`check_eq` / `check_close` 同样是标签在前。
 - 新增用例直接写 `test_*.py` 顶层 `def test_xxx(...)`，**pytest 与 `tools.selftest` 都会自动发现，无需再手工登记清单**；改了文件顶部 docstring 不受影响。无 pytest 的降级模式只执行零 fixture 或仅依赖 `tmp_path` 的测试函数，其余用例会在终端明确列出跳过项（CI 与开发环境请安装 `requirements-dev.txt` 跑全量 pytest）。
 - 涉及判定 / 单位 / 焓平衡 / 选型口径的改动，先跑本目录，再回算历史工况。
 - 夹具在 `tools/fixtures/`，样本库在 `samples/`：**用例对仓库样本、夹具与本机 `data/` 原库一律只读**，任何 `open_db`（含触发迁移的 `open_db`）与写库测试都先在系统 Temp 的 `scratch_dir` 或 pytest `tmp_path` 里复制临时副本进行，绝不往仓库写数据、不遗留根目录 `tmp*` 目录。

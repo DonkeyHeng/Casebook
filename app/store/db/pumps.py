@@ -151,6 +151,10 @@ SELECTION_FIELDS = (
     "npshr_m",
     "margin_m",
     "note",
+    "npsh_basis",
+    "p_surface_bar",
+    "cv_dp_bar",
+    "equip_dp_bar",
 )
 
 
@@ -180,12 +184,8 @@ def save_pump_selection(conn: sqlite3.Connection, key: str, block: str, values: 
         return False
     fields = [f for f in SELECTION_FIELDS if f in values]
     vals = [values[f] for f in fields]
-    if not vals or all(v is None or v == "" for v in vals):
-        cur = conn.execute(
-            "DELETE FROM pump_selection WHERE model_key = ? AND block = ?", (key, name)
-        )
-        conn.commit()
-        return cur.rowcount > 0
+    if not vals:
+        return False
     cols = ", ".join(("model_key", "block", *fields, "updated_at"))
     marks = ", ".join("?" for _ in range(len(fields) + 3))
     updates = ", ".join(f"{f} = excluded.{f}" for f in fields)
@@ -197,6 +197,16 @@ def save_pump_selection(conn: sqlite3.Connection, key: str, block: str, values: 
         """,
         (key, name, *vals, _now()),
     )
+    # 部分更新时若只把一个字段清空,不能误删整行;读回合并后的全行全空才清除。
+    merged = read_pump_selection(conn, key, name)
+    substantive = [f for f in SELECTION_FIELDS if f != "npsh_basis"]
+    basis_idle = merged is not None and merged.get("npsh_basis") in (None, "", "flange")
+    if (
+        merged is not None
+        and basis_idle
+        and all(merged[f] is None or merged[f] == "" for f in substantive)
+    ):
+        conn.execute("DELETE FROM pump_selection WHERE model_key = ? AND block = ?", (key, name))
     conn.commit()
     return True
 

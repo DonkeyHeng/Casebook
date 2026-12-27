@@ -100,6 +100,10 @@ def validate_config(name: str, raw) -> str | None:
                 return f"{key}: 缺少 phase(字符串)"
             if row["phase"] not in ("condensing", "boiling", "liquid", "gas"):
                 return f"{key}: phase 只能是 condensing/boiling/liquid/gas"
+            if row.get("p_bar") is not None and not (
+                _is_number(row.get("p_bar")) and 0 < float(row["p_bar"]) <= 1000.0
+            ):
+                return f"{key}: p_bar 为空或 0~1000 bar 之间的数值(绝压)"
 
         else:
             return f"未知配置名 {name!r}"

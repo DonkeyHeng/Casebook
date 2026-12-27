@@ -141,6 +141,10 @@ CREATE TABLE IF NOT EXISTS pump_selection (
     motor_kw   REAL,               -- 配套电机 kW(人工决定,不等于程序建议值)
     npshr_m    REAL,               -- NPSHᵣ m;暂缓,空着就是「无法判定」
     margin_m   REAL,               -- 汽蚀余量 m,§6.3 建议 0.5~1.0
+    npsh_basis TEXT,               -- NULL/flange = 泵口法兰基准;surface = 上游液面压力基准
+    p_surface_bar REAL,            -- surface 基准的上游液面/容器压力 bar(绝压)
+    cv_dp_bar    REAL,             -- 调节阀设计压降 bar(人工输入,换算水头计入设计扬程)
+    equip_dp_bar REAL,             -- 沿途其他设备压降 bar(人工输入,换算水头计入设计扬程)
     note       TEXT,
     updated_at TEXT,
     PRIMARY KEY (model_key, block)
@@ -261,6 +265,7 @@ CREATE TABLE IF NOT EXISTS hx_design (
     utility_t_in_c     REAL,
     utility_t_out_c    REAL,
     utility_phase      TEXT,   -- liquid / vapor / condensing / boiling / unknown
+    utility_p_op_bar   REAL,   -- 公用工程侧操作压力 bar(绝压,人工输入或预设可选 p_bar)
     tube_fluid         TEXT,   -- hot / cold / process / utility
     tube_fluid_source  TEXT,   -- user / rule
 
@@ -347,6 +352,34 @@ CREATE TABLE IF NOT EXISTS hx_props (
 CREATE INDEX IF NOT EXISTS idx_streams_case ON streams(case_id);
 CREATE INDEX IF NOT EXISTS idx_blocks_case  ON blocks(case_id);
 CREATE INDEX IF NOT EXISTS idx_stages_case  ON column_stages(case_id);
+-- 厂商泵选型库(本机用户导入全局一份整体替换;内置中联官网表存 datasets/pump/,未导入时只读回退)。
+CREATE TABLE IF NOT EXISTS pump_catalog_meta (
+    id            INTEGER PRIMARY KEY CHECK (id = 1),
+    source_name   TEXT NOT NULL,
+    imported_at   TEXT NOT NULL,
+    row_count     INTEGER NOT NULL,
+    curve_count   INTEGER NOT NULL,
+    source_kind   TEXT,                -- zhonglian(中联泵业官网表) / generic(通用曲线)
+    skipped_count INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS pump_catalog_point (
+    curve_key  TEXT NOT NULL,
+    seq        INTEGER NOT NULL,
+    model_no   TEXT NOT NULL,
+    rpm        REAL,
+    flow_m3h   REAL NOT NULL,
+    head_m     REAL NOT NULL,
+    eff        REAL,
+    npshr_m    REAL,
+    shaft_kw   REAL,                   -- 厂商样本轴功率(可选)
+    motor_kw   REAL,                   -- 厂商样本配套电机功率(可选)
+    product_type TEXT,                 -- 产品类型(如 自平衡多级泵)
+    series     TEXT,                   -- 产品系列
+    source_url TEXT,                   -- 官网详情链接
+    PRIMARY KEY (curve_key, seq)
+);
+CREATE INDEX IF NOT EXISTS idx_pump_catalog_model ON pump_catalog_point(model_no, rpm);
+
 CREATE INDEX IF NOT EXISTS idx_conn_case   ON connections(case_id);
 CREATE INDEX IF NOT EXISTS idx_conn_block  ON connections(case_id, block);
 """
@@ -459,6 +492,26 @@ _PUMP_DESIGN_ADDED_COLUMNS = (
 
 _HX_PROPS_ADDED_COLUMNS = (("unit_gaps", "TEXT"),)
 
+_HX_DESIGN_ADDED_COLUMNS = (("utility_p_op_bar", "REAL"),)
+
+_PUMP_SELECTION_ADDED_COLUMNS = (
+    ("npsh_basis", "TEXT"),
+    ("p_surface_bar", "REAL"),
+    ("cv_dp_bar", "REAL"),
+    ("equip_dp_bar", "REAL"),
+)
+_PUMP_CATALOG_META_ADDED_COLUMNS = (
+    ("source_kind", "TEXT"),
+    ("skipped_count", "INTEGER NOT NULL DEFAULT 0"),
+)
+_PUMP_CATALOG_POINT_ADDED_COLUMNS = (
+    ("shaft_kw", "REAL"),
+    ("motor_kw", "REAL"),
+    ("product_type", "TEXT"),
+    ("series", "TEXT"),
+    ("source_url", "TEXT"),
+)
+
 
 def _migrate(conn: sqlite3.Connection) -> None:
     have = {row["name"] for row in conn.execute("PRAGMA table_info(cases)")}
@@ -485,3 +538,19 @@ def _migrate(conn: sqlite3.Connection) -> None:
     for name, ddl in _HX_PROPS_ADDED_COLUMNS:
         if name not in have_hx_props:
             conn.execute(f"ALTER TABLE hx_props ADD COLUMN {name} {ddl}")
+    have_hx_design = {row["name"] for row in conn.execute("PRAGMA table_info(hx_design)")}
+    for name, ddl in _HX_DESIGN_ADDED_COLUMNS:
+        if name not in have_hx_design:
+            conn.execute(f"ALTER TABLE hx_design ADD COLUMN {name} {ddl}")
+    have_pump_selection = {row["name"] for row in conn.execute("PRAGMA table_info(pump_selection)")}
+    for name, ddl in _PUMP_SELECTION_ADDED_COLUMNS:
+        if name not in have_pump_selection:
+            conn.execute(f"ALTER TABLE pump_selection ADD COLUMN {name} {ddl}")
+    have_pcm = {row["name"] for row in conn.execute("PRAGMA table_info(pump_catalog_meta)")}
+    for name, ddl in _PUMP_CATALOG_META_ADDED_COLUMNS:
+        if name not in have_pcm:
+            conn.execute(f"ALTER TABLE pump_catalog_meta ADD COLUMN {name} {ddl}")
+    have_pcp = {row["name"] for row in conn.execute("PRAGMA table_info(pump_catalog_point)")}
+    for name, ddl in _PUMP_CATALOG_POINT_ADDED_COLUMNS:
+        if name not in have_pcp:
+            conn.execute(f"ALTER TABLE pump_catalog_point ADD COLUMN {name} {ddl}")

@@ -31,7 +31,9 @@ from app.design import energy_report, mass_balance, stream_table
 from app.design import sections as section_rules
 from app.export import docx_kit as kit
 from app.export.docx_kit import (
-    KINDS,
+    KINDS as _KIT_KINDS,
+)
+from app.export.docx_kit import (
     _body_section,
     _Captions,
     _cover,
@@ -44,6 +46,9 @@ from app.export.docx_kit import (
     kind_meta,
 )
 from app.store import db
+
+# 衡算报告只收 mass / energy / all;docx_kit.KINDS 还含 pipe / hx / pump 选型册主题,不混用。
+KINDS = {k: _KIT_KINDS[k] for k in ("mass", "energy", "all")}
 
 TITLE = "物料与能量衡算报告"
 

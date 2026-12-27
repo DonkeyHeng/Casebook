@@ -19,6 +19,7 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from app.design import block_family
+from app.export import pump_rows
 from app.store import db
 
 STATUS_TEXT = {0: "正常", 1: "错误", 2: "告警"}
@@ -101,57 +102,9 @@ FAMILY_COLUMNS: dict[str, tuple[str, ...]] = {
     "other": ("name", "type", "status", "message"),
 }
 
-# 泵:与整本导出的「泵」页一致(比页面多进出口压力/压升/密度,选型时要用)
-PUMP_HEADERS = (
-    "设备",
-    "状态",
-    "流量 m³/h",
-    "扬程 m",
-    "效率 %",
-    "轴功率 kW",
-    "建议电机 kW",
-    "电机功率口径",
-    "进口压力 bar",
-    "出口压力 bar",
-    "压升 bar",
-    "密度 kg/m³",
-    "粘度 cP",
-    "进口汽化率",
-    "p_v bar",
-    "NPSHₐ m",
-    "NPSHₐ(修正) m",
-    "吸入 DN",
-    "吸入 Σhf m",
-    "排出 DN",
-    "排出 Σhf m",
-    "Σhf 合计 m",
-    "提示",
-)
-PUMP_WIDTHS = (
-    14,
-    8,
-    12,
-    10,
-    10,
-    12,
-    14,
-    28,
-    14,
-    14,
-    12,
-    12,
-    10,
-    12,
-    10,
-    12,
-    14,
-    10,
-    10,
-    10,
-    10,
-    12,
-    50,
-)
+# 泵:与整本导出的「泵」页一致;前 23 列顺序不动,台账与核对列统一追加在尾部
+PUMP_HEADERS = pump_rows.PUMP_HEADERS_ALL
+PUMP_WIDTHS = pump_rows.PUMP_WIDTHS_ALL
 
 
 def build_family_workbook(conn, case_id: int, family: str) -> tuple[bytes, str, str]:
@@ -177,81 +130,13 @@ def build_family_workbook(conn, case_id: int, family: str) -> tuple[bytes, str, 
     ws.title = label
 
     if family == "pump":
-        from app.design import pump as pump_rules
-        from app.design import pump_line_context
-
-        streams = db.read_streams(conn, case_id)
-        connections = db.read_connections(conn, case_id)
-        all_blocks = db.read_blocks(conn, case_id)
-        # 与整本 Excel / AI 包同一口径:全表选型一次,所有泵共用
-        table = pump_line_context.pipe_table_for(
-            conn, case_id, blocks=all_blocks, streams=streams, connections=connections
-        )
-        lines_by_block = {
-            b["name"]: pump_line_context.lines_for(
-                conn,
-                case_id,
-                b,
-                blocks=all_blocks,
-                streams=streams,
-                connections=connections,
-                pipe_table=table,
-            )
-            for b in blocks
-        }
-
-        def npsh(b):
-            return _r(
-                pump_rules.npsh_available_m(
-                    b["p_in_bar"], b["pv_bar"], b["rho_kgm3"], b["pump_vap_frac"]
-                ),
-                2,
-            )
-
-        def line_cells(b, side):
-            line = (lines_by_block.get(b["name"]) or {}).get(side) or {}
-            return _r(line.get("hf_m"), 2), line.get("dn")
-
-        def pump_message(b):
-            lines = lines_by_block.get(b["name"]) or {}
-            warns = (lines.get("totals") or {}).get("warnings") or []
-            return "；".join(x for x in [b["message"], *warns] if x)
-
+        items = pump_rows.collect_pump_export(conn, case_id, blocks, blocks=blocks)
         headers = list(PUMP_HEADERS)
         widths = list(PUMP_WIDTHS)
-        rows = []
-        for b in blocks:
-            lines = lines_by_block.get(b["name"]) or {}
-            suction_hf, suction_dn = line_cells(b, "suction")
-            discharge_hf, discharge_dn = line_cells(b, "discharge")
-            motor = (lines.get("totals") or {}).get("motor") or {}
-            rows.append(
-                [
-                    b["name"],
-                    STATUS_TEXT.get(b["status"], ""),
-                    _r(b["flow_m3h"], 2),
-                    _r(b["head_m"], 2),
-                    None if b["pump_eff"] is None else _r(b["pump_eff"] * 100, 1),
-                    _r(b["power_kw"], 2),
-                    motor.get("kw") if motor else b["motor_kw"],
-                    (motor.get("power_source") or "") if motor else "Aspen轴功率（历史建议值）",
-                    b["p_in_bar"],
-                    b["p_out_bar"],
-                    b["dp_bar"],
-                    _r(b["rho_kgm3"], 1),
-                    _r(b["mu_cp"], 4),
-                    _r(b["pump_vap_frac"], 4),
-                    _r(b["pv_bar"], 4),
-                    npsh(b),
-                    _r((lines.get("npsh") or {}).get("corrected_m"), 2),
-                    suction_dn,
-                    suction_hf,
-                    discharge_dn,
-                    discharge_hf,
-                    _r((lines.get("totals") or {}).get("hf_m"), 2),
-                    pump_message(b),
-                ]
-            )
+        rows = [
+            pump_rows.core_row_values(it, STATUS_TEXT) + pump_rows.extra_row_values(it)
+            for it in items
+        ]
     else:
         cols = FAMILY_COLUMNS[family]
         headers = [_COLS[c][0] for c in cols]

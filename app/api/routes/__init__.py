@@ -78,9 +78,18 @@ ROUTES: list[Route] = [
     route("GET", r"/api/piping-classes", "get_piping_classes", "管道等级表内容"),
     route("POST", r"/api/piping-classes", "post_piping_classes", "保存等级表"),
     route("DELETE", r"/api/piping-classes", "delete_piping_classes", "清空等级表"),
-    # ---- 泵口径常量:不依赖工况 ----
+    # ---- 泵口径常量与厂商曲线库:不依赖工况 ----
     route("GET", r"/api/pump-spec", "get_pump_spec", "泵口径常量"),
     route("GET", r"/api/pump-prompt", "get_pump_prompt", "「复制选泵提示词」的正文"),
+    route("GET", r"/api/pump-catalog", "get_pump_catalog", "厂商曲线库状态与摘要"),
+    route("POST", r"/api/pump-catalog", "post_pump_catalog", "导入厂商曲线 CSV(整体替换)"),
+    route("DELETE", r"/api/pump-catalog", "delete_pump_catalog", "清空厂商曲线库"),
+    route(
+        "GET",
+        r"/api/pump-catalog-template",
+        "get_pump_catalog_template",
+        "下载厂商曲线 CSV 模板",
+    ),
     # ---- 工况:列表与删除(不需要预先开库) ----
     route("GET", r"/api/cases", "get_cases", "工况列表"),
     route("DELETE", _CASE, "delete_case", "删掉一个工况及其明细"),
@@ -182,9 +191,11 @@ CASE_ROUTES: list[Route] = [
     route("GET", _PUMP + r"/hydraulics", "get_pump_hydraulics", "管路阻力 Re / λ / Σhf"),
     route("GET", _PUMP + r"/design-head", "get_pump_design", "设计扬程辅助"),
     route("GET", _PUMP + r"/selection", "get_pump_selection", "选型台账"),
+    route("GET", _PUMP + r"/catalog-match", "get_pump_catalog_match", "按工况匹配厂商曲线库"),
     route("GET", _CASE + r"/export\.xlsx", "get_export_xlsx", "整本 Excel"),
     route("GET", _CASE + r"/export-family\.xlsx", "get_export_family", "当前分类 Excel"),
     route("GET", _CASE + r"/pipes\.docx", "get_export_pipes_docx", "管道选型一览表 Word"),
+    route("GET", _CASE + r"/pumps\.docx", "get_export_pumps_docx", "泵选型一览表 Word"),
     route("GET", _CASE + r"/export\.ai\.zip", "get_export_ai", "AI 分析包"),
     route("GET", _CASE + r"/balance-report\.docx", "get_export_report", "物料与能量衡算报告"),
     route("GET", _CASE + r"/heat", "get_heat_table", "换热器选型 L1 一览"),

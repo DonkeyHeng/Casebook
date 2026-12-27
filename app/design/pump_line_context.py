@@ -150,6 +150,11 @@ def lines_for(
     options = table["options"]
     rows, missing, tables_error = table["rows"], table["missing"], table["error"]
 
+    if saved is None:
+        # 未显式传台账时按位号自动读(含同模型旧版本兜底),避免漏传 saved 导致 NPSHᵣ
+        # 与 NPSH 基准在页面、导出、MCP 之间悄悄不一致。
+        saved = db.find_pump_selection(conn, case_id, block["name"])["row"]
+
     key = db.model_key(conn, case_id)
     picks = db.read_pump_stream_pick(conn, key, block["name"])
     names = pump_line.stream_side(connections, block["name"], "in", picks.get("suction")).get(

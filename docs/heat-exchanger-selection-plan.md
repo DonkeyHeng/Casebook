@@ -1109,3 +1109,14 @@ samples/hx-standards-template/*.csv （入库，仅表头 + 2 行不可用示例
 | --- | --- | --- |
 | 2026-11-23 | 初稿 | 按评审意见确定 L1+L2 两期、外置标准表、溯源标签、边界拦截、EDR 清单交付物 |
 | 2026-12-02 | 公用工程侧物性 | 读 `UTL_ENTH_IN/OUT` 与 `UTILITY_TYPE`；显热侧 cp 由 Δh/ΔT 反推、λ/μ/ρ 取内置饱和水表；等温蒸汽按 Nusselt 冷凝估膜系数（壁温取工艺侧平均温度），结论封顶 reference；设备流量按 `|Q|/|Δh|` 折算，不用管网 `UTL_TRATE` |
+
+---
+
+## 2026-12-27 口径修订补充（现行口径以换热器计算说明书为准）
+
+本节记录本次第一档缺陷修复对旧方案条款的修订，现行公式与判定顺序详见 [`casebook-hx-calc-manual.md`](casebook-hx-calc-manual.md)：
+
+1. **Heater 数据组装补断点**：`build_sides` 为 Heater 工艺侧回填进口流股 `vol_flow_m3h`（修复工艺走管程/壳程压降都算不出的问题），并补出口温度与汽化率兜底；公用工程侧操作压力支持 `utility_p_op_bar` 手填或用户预设 `p_bar`（含老库列迁移），用于该侧设计压力与允许压降。页面 `hx_props._payload` 与导出/MCP 同样下发 `side_props` 全量键。
+2. **判定门禁收紧**：非冷凝豁免侧的压降 `dp_bar` 或允许压降 `dp_allow_bar` 缺失不再给 `pass` 或推荐（转 `unknown`）；污垢热阻未选档写入假设清单（不再静默按 0 判 pass）；`U_BASIS` 等候选顶层告警纳入判定；`TUBE_VELOCITY` / `H_OUT_OF_RANGE` / `SHELL_PASSES` 纳入 `CAP_WARNINGS` 封顶 `reference`。L2 `area_needed_m2` 计入用户 `margin`。
+3. **L1 拦截放宽误杀**：`NEAR_ISOTHERMAL_PROCESS` 仅当温差 < 0.5 ℃（`NEAR_ISOTHERMAL_BLOCK_DT`）硬拦截，0.5–5 ℃ 改为 warning，常规液冷器不再被误拦；Dittus–Boelter 冷热指数按管程温变判断。
+4. **候选排序、采用与导出**：不按 L1 经验 `A_req` 预筛；接入 `check_combination` 过滤允许的单壳程管程组合；先判全量候选再按「判定等级 → 面积需求比最接近 1」截断，`counts` 统计全量。「采用」标准行写 `geom_source="standard"` 不再降级 `reference`，「清除」同步清 `area_nominal_m2`；已选几何时设备级结论跟随已选行。导出不再用首条 `fail` 候选凑几何，Word/EDR 几何与型号经 `code_for_geometry` 同源生成。

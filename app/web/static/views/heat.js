@@ -7,6 +7,7 @@
 preset / assumed / computed,假设值不得显示成校核值。
 */
 
+import { saveFromUrl } from "../download.js";
 import { closeDataDrawers, focusIntoDrawer, markDrawerOpened } from "./pump.js";
 import { api, apiDelete, apiPost, esc, fmt } from "../lib/core.js";
 import { state } from "../lib/store.js";
@@ -14,6 +15,10 @@ import { tipHide, tipShow } from "../lib/tip.js";
 
 const cache = { caseId: null, rows: null, config: null };
 let currentRow = null;
+/* L2 标准行筛选/展开状态:切设备自动重置;后端返回全量判定行,本地过滤不重发请求。 */
+const L2_COLLAPSED_COUNT = 8;
+const l2StdFilter = { block: null, expanded: false, passes: "", length: "", verdict: "" };
+let lastL2Detail = null;
 let configTab = "fouling";
 
 const VERDICT_TEXT = {
@@ -46,12 +51,12 @@ function heatSourceText(row) {
         : utility.source === "manual"
           ? "公用工程人工"
           : "缺公用工程温度";
-  return `管壳式 L1 参考 · 面积来源 ${areaText} · ${utilText}`;
+  return `管壳式初步估算 · 面积来源 ${areaText} · ${utilText}`;
 }
 
 function verdictBadge(verdict) {
   const [text, cls] = VERDICT_TEXT[verdict] || ["未判定", "warn"];
-  return `<span class="badge ${cls}" title="L1 仅给参考结论;合格判定需 EDR rating(本期未实现)">${text}</span>`;
+  return `<span class="badge ${cls}" title="此处仅为初步估算参考;正式合格判定需导入 EDR 严格核算">${text}</span>`;
 }
 
 function srcTag(source) {
@@ -156,10 +161,10 @@ function renderHeatTable(row) {
       kv("ΔTm(Aspen) ℃", fmt(lmtd.aspen_c, 2), "Aspen HX_DTLM", "是否含 F 未验证"),
       kv("F 修正", fmt(lmtd.f, 3), lmtd.source === "computed" ? "未修正" : "Aspen"),
       kv("面积 m²", fmt(area.used_m2, 2), srcTag(area.source),
-        area.source === "aspen" ? "Aspen 简捷面积:按假设 U 推算,非 rating 结果" : ""),
+        area.source === "aspen" ? "Aspen 简捷面积:按设定传热系数推算,未经 EDR 严格核算" : ""),
       kv("U 反算 W/(m²·K)", fmt(u.back_calc_wm2k, 1), "计算 Q/(A·ΔTm)"),
       kv("U(Aspen 设计) W/(m²·K)", fmt(u.aspen_wm2k, 1), "Aspen HX_UAVD",
-        "取值 850:来自简捷设计中人工输入的 U"),
+        "来源:换热器设计中的传热系数设定值"),
       kv("UA W/K", fmt(u.ua_wk, 1), "Aspen HX_UA"),
     );
   }
@@ -207,12 +212,39 @@ function renderHeatForm(row) {
   const presetItems = Object.entries(presets).map(([key, p]) => [key, `${p.label || key}(${p.t_in_c}/${p.t_out_c} ℃)`]);
 
   const manual = stored.utility_mode === "manual";
+  const util = c.utility || {};
+  const utilHasAspenT = util.source === "aspen" && util.t_in_c != null && util.t_out_c != null;
+  const utilPhIn = utilHasAspenT
+    ? (util.builtin_key ? `源表 ${fmt(util.t_in_c, 1)}(匹配 ${util.builtin_key})` : `Aspen ${fmt(util.t_in_c, 1)}(留空采用)`)
+    : "进口(手填)";
+  const utilPhOut = utilHasAspenT
+    ? (util.builtin_key ? `源表 ${fmt(util.t_out_c, 1)}(匹配 ${util.builtin_key})` : `Aspen ${fmt(util.t_out_c, 1)}(留空采用)`)
+    : "出口(手填)";
+  const utilLines = [];
+  if (utilHasAspenT) {
+    utilLines.push("Aspen 已读到公用工程温度,手填温度不生效(优先级:Aspen > 手填 > 预设)");
+  } else {
+    utilLines.push("温度优先级:Aspen > 手填 > 预设");
+  }
+  if (util.builtin_key) {
+    utilLines.push(`已匹配内置公用工程源表 ${util.builtin_key}(${util.builtin_name}),温度按源表 ${fmt(util.t_in_c, 1)}→${fmt(util.t_out_c, 1)} ℃`);
+  }
+  if (util.p_source === "manual") {
+    utilLines.push(`当前公用工程压力 ${fmt(util.p_op_bar, 3)} bar(绝)来自手填;清空压力框并保存可恢复自动规则`);
+  } else if (util.p_source === "builtin") {
+    utilLines.push(`压力自动采用内置源表标称值 ${fmt(util.p_op_bar, 4)} bar(绝),当前生效压力已用于壳/管设计压力与允许压降`);
+  } else if (util.p_source === "preset") {
+    utilLines.push(`压力采用预设值 ${fmt(util.p_op_bar, 3)} bar(绝)`);
+  } else {
+    utilLines.push("压力留空(源表未给压力或未匹配内置源表,不自动填入);请按管网资料手填绝对压力 bar");
+  }
+  utilLines.push("缺公用工程压力时不判「简捷通过」。面积裕量同时计入需求面积与规格面积判据。");
   const form = `
     <div class="pump-block-head"><span class="pump-block-title">人工决定</span></div>
     <label class="heat-field">管程侧
       <select id="heatTube">${optionList(tubeOptions, c.tube_fluid)}</select>
     </label>
-    <p class="muted heat-note">管程分配默认是规则建议(TUBE_FLUID_RULE),判定封顶「参考」;在此确认管程侧并保存后方可进入 pass。</p>
+    <p class="muted heat-note">管程侧当前为程序建议,尚未人工确认,判定上限为「参考」;确认管程侧并保存后可判「简捷通过」。</p>
     <label class="heat-field">管程污垢档
       <select id="heatFoulTube">${foulingOptions(fouling, stored.fouling_tube_key)}</select>
     </label>
@@ -230,12 +262,15 @@ function renderHeatForm(row) {
         <select id="heatPreset">${optionList([["", "— 按 Aspen / 不预设 —"], ...presetItems], stored.utility_key)}</select>
       </label>
       <label class="heat-field">公用工程手填温度 ℃
-        <input id="heatUtilIn" type="number" step="0.1" placeholder="进口" value="${manual ? esc(stored.utility_t_in_c) : ""}">
+        <input id="heatUtilIn" type="number" step="0.1" placeholder="${esc(utilPhIn)}" value="${manual ? esc(stored.utility_t_in_c) : ""}">
       </label>
       <label class="heat-field">出口温度 ℃
-        <input id="heatUtilOut" type="number" step="0.1" placeholder="出口" value="${manual ? esc(stored.utility_t_out_c) : ""}">
+        <input id="heatUtilOut" type="number" step="0.1" placeholder="${esc(utilPhOut)}" value="${manual ? esc(stored.utility_t_out_c) : ""}">
+      </label>
+      <label class="heat-field">公用工程操作压力 bar(绝)
+        <input id="heatUtilP" type="number" step="0.1" min="0.01" max="1000" placeholder="" value="${stored.utility_p_op_bar == null ? "" : esc(stored.utility_p_op_bar)}">
       </label>`}
-    <p class="muted heat-note">优先级:公用工程节点读数 > 预设 > 手填;后两者标注来源。</p>
+    <p class="muted heat-note">${kind === "HeatX" ? "面积裕量同时计入需求面积与规格面积判据。" : utilLines.join("<br>")}</p>
     <button id="heatSave" class="btn primary" type="button">保存这台</button>
     <button id="heatWord" class="btn" type="button" title="§9.2 冻结十五列的《换热器选型一览表》">导出 Word 一览表</button>
     <button id="heatExport" class="btn" type="button" title="按冷热侧/压降/污垢/几何分组的 EDR 录入清单">导出 EDR 清单</button>
@@ -244,11 +279,25 @@ function renderHeatForm(row) {
   document.getElementById("heatForm").innerHTML = form;
   document.getElementById("heatConfigBtn").onclick = openConfigEditor;
   document.getElementById("heatSave").addEventListener("click", () => saveHeat(row));
-  document.getElementById("heatWord").addEventListener("click", () => {
-    window.location.href = `/api/cases/${state.current?.id}/heat.docx`;
+  document.getElementById("heatWord").addEventListener("click", async () => {
+    const url = `/api/cases/${state.current?.id}/heat.docx`;
+    const msg = document.getElementById("heatSaveMsg");
+    if (await saveFromUrl(url)) {
+      if (msg) msg.textContent = "换热器一览表已保存到 data/exports/";
+      return;
+    }
+    window.location.href = url;
+    if (msg) msg.textContent = "正在生成换热器一览表,请留意浏览器下载栏";
   });
-  document.getElementById("heatExport").addEventListener("click", () => {
-    window.location.href = `/api/cases/${state.current?.id}/heat-edr.xlsx`;
+  document.getElementById("heatExport").addEventListener("click", async () => {
+    const url = `/api/cases/${state.current?.id}/heat-edr.xlsx`;
+    const msg = document.getElementById("heatSaveMsg");
+    if (await saveFromUrl(url)) {
+      if (msg) msg.textContent = "EDR 清单已保存到 data/exports/";
+      return;
+    }
+    window.location.href = url;
+    if (msg) msg.textContent = "正在生成 EDR 清单,请留意浏览器下载栏";
   });
 }
 
@@ -286,6 +335,8 @@ async function saveHeat(row) {
       values.utility_t_out_c = null;
       values.utility_phase = null;
     }
+    const utilP = document.getElementById("heatUtilP").value;
+    values.utility_p_op_bar = utilP === "" ? null : Number(utilP);
   }
 
   try {
@@ -313,7 +364,7 @@ export async function openHeat(block) {
   markDrawerOpened();
   focusIntoDrawer(panel);
   document.getElementById("heatTitle").textContent = `换热器选型 · ${block}`;
-  document.getElementById("heatHint").textContent = "正在读取 L1 结果…";
+  document.getElementById("heatHint").textContent = "正在读取初步估算…";
 
   try {
     const data = await loadHeat();
@@ -347,8 +398,8 @@ function loadDetail(block, force = false) {
 function renderL2Loading() {
   tipHide();
   document.getElementById("heatL2").innerHTML =
-    `<div class="pump-block-head"><span class="pump-block-title">L2 几何初选</span></div>
-     <p class="muted">正在读取物性并枚举标准行…</p>`;
+    `<div class="pump-block-head"><span class="pump-block-title">标准规格初选</span></div>
+     <p class="muted">正在读取物性并匹配标准规格…</p>`;
 }
 
 const L2_VERDICT = {
@@ -451,6 +502,14 @@ async function copyGapList(gaps) {
 function renderL2(detail) {
   const el = document.getElementById("heatL2");
   tipHide();   // 重绘会换掉锚点节点,先收起上一版气泡
+  lastL2Detail = detail;
+  if (detail?.block && l2StdFilter.block !== detail.block) {
+    l2StdFilter.block = detail.block;
+    l2StdFilter.expanded = false;
+    l2StdFilter.passes = "";
+    l2StdFilter.length = "";
+    l2StdFilter.verdict = "";
+  }
   const l2 = detail?.l2 || {};
   const props = detail?.props || {};
   const std = detail?.std_state || {};
@@ -487,7 +546,7 @@ function renderL2(detail) {
     } else {
       banners.push(`<p class="muted">公用工程侧(${esc(utilSide.utility_id)})非物料流股:Aspen 只在 Utilities 下给进出口温度与焓差。<br>
         当前缺物性(介质不是水/蒸汽,或缺进出口温度),算不出膜系数,判定止于「缺数据」。<br>
-        水/蒸汽公用工程请重读一次工况(读取 UTL_ENTH_IN/OUT);旧快照没有这几列。</p>`);
+        水/蒸汽公用工程请重读一次工况以读取进出口焓;较早读取的数据未包含这两项。</p>`);
     }
   }
   const assumptions = l2.assumptions || [];
@@ -500,9 +559,29 @@ function renderL2(detail) {
   // 每行的判定依据先攒成数组,innerHTML 落地后再按序号绑悬停;
   // 气泡正文取自后端 reasons(带实值),老缓存只有 notes 时退回纯文本。
   const tips = [];
-  const rows = (l2.candidates || []).map((c) => {
+  const selKey = detail?.selected?.std_row_key || detail?.manual?.std_row_key;
+  const allStd = (l2.candidates || []).filter((c) => c.std_row_key);
+  const passOptions = [...new Set(allStd.map((c) => Number(c.tube_passes)).filter(Number.isFinite))]
+    .sort((a, b) => a - b);
+  const lengthOptions = [...new Set(allStd.map((c) => Number(c.tube_length_mm)).filter(Number.isFinite))]
+    .sort((a, b) => a - b);
+  const isFiltering = !!(l2StdFilter.passes || l2StdFilter.length || l2StdFilter.verdict);
+  const filteredStd = allStd.filter((c) =>
+    (!l2StdFilter.passes || String(c.tube_passes) === String(l2StdFilter.passes))
+    && (!l2StdFilter.length || String(c.tube_length_mm) === String(l2StdFilter.length))
+    && (!l2StdFilter.verdict || c.verdict === l2StdFilter.verdict));
+  const showAllStd = isFiltering || l2StdFilter.expanded;
+  const visibleStd = showAllStd ? filteredStd : filteredStd.slice(0, L2_COLLAPSED_COUNT);
+
+  const optFor = (cur, value, label) =>
+    `<option value="${esc(value)}"${String(value) === String(cur) ? " selected" : ""}>${esc(label)}</option>`;
+  const verdictOptions = ["pass", "reference", "fail", "unknown", "blocked"]
+    .filter((k) => allStd.some((c) => c.verdict === k))
+    .map((k) => [k, allStd.find((c) => c.verdict === k)?.verdict_text || (VERDICT_TEXT[k] || [k])[0]]);
+
+  const stdRowsHtml = visibleStd.map((c) => {
     const key = c.std_row_key || "—";
-    const picked = c.std_row_key && c.std_row_key === detail?.manual?.std_row_key;
+    const picked = c.std_row_key && c.std_row_key === selKey;
     tips.push(verdictTip(c));
     return `<tr${picked ? ' class="is-picked"' : ""}>
       <td class="name">${esc(key)}</td>
@@ -515,6 +594,36 @@ function renderL2(detail) {
     </tr>`;
   }).join("");
 
+  const stdBarHtml = allStd.length
+    ? `<div class="l2-std-bar">
+        <label>管程<select id="l2FilterPasses"><option value="">全部管程</option>
+          ${passOptions.map((p) => optFor(l2StdFilter.passes, p, `${p} 管程`)).join("")}</select></label>
+        <label>管长<select id="l2FilterLen"><option value="">全部管长</option>
+          ${lengthOptions.map((v) => optFor(l2StdFilter.length, v, `${fmt(v, 0)} mm`)).join("")}</select></label>
+        <label>判定<select id="l2FilterVerdict"><option value="">全部判定</option>
+          ${verdictOptions.map(([k, label]) => optFor(l2StdFilter.verdict, k, label)).join("")}</select></label>
+        <button id="l2ToggleAll" class="link-btn" type="button" ${isFiltering ? "disabled" : ""}
+          title="${isFiltering ? "筛选时显示全部命中行;清空筛选条件后可收起" : "展开全部判定行或收起为前 8 条"}">${
+            l2StdFilter.expanded ? "收起为前 8 条" : `展开全部(${allStd.length})`
+          }</button>
+        <span class="muted l2-std-count">${
+          isFiltering
+            ? `筛选命中 ${filteredStd.length} / ${allStd.length} 条`
+            : (l2StdFilter.expanded ? `已展开全部 ${visibleStd.length} 条` : `共判定 ${allStd.length} 条,显示前 ${visibleStd.length} 条`)
+        }</span>
+      </div>`
+    : "";
+
+  const stdTableHtml = stdRowsHtml
+    ? `${stdBarHtml}<div class="table-wrap small${showAllStd ? " l2-std-scroll" : ""}"><table>
+      <thead><tr><th scope="col">标准行</th><th scope="col" class="num">标准面积 m²</th>
+      <th scope="col" class="num" title="面积比 = 标准公称面积 / L1含裕量需求面积;L2按自算U另核面积">面积比</th>
+      <th scope="col" class="num">U 计算</th>
+      <th scope="col" class="num">Δp 管/壳 bar</th>
+      <th scope="col" title="悬停或聚焦徽标查看判定依据(实值 / 允许值)">判定</th><th></th></tr></thead>
+      <tbody>${stdRowsHtml}</tbody></table></div>`
+    : (allStd.length ? `${stdBarHtml}<p class="muted">没有符合当前筛选条件的标准行。</p>` : "");
+
   const estimate = l2.estimate;
   const estimateHtml = estimate?.cases?.length
     ? `<table class="table-wrap small"><thead><tr><th scope="col">管径 mm</th><th scope="col">管长 mm</th>
@@ -524,7 +633,7 @@ function renderL2(detail) {
           <td>${x.count_min} ~ ${x.count_max}</td>
           <td>${fmt(estimate.shell_mm?.[String(x.tube_od_mm)] ?? estimate.shell_mm?.[String(Number(x.tube_od_mm))], 0)}</td></tr>`).join("")}
         </tbody></table>
-        <p class="muted">经验范围:仅估量级,非标准规格,不进型号。</p>`
+        <p class="muted">经验范围:仅供参考数量级,非标准规格,不写入型号。</p>`
     : "";
 
   const manual = detail?.manual;
@@ -533,11 +642,18 @@ function renderL2(detail) {
     tips.push(verdictTip(manual));
     manualTip = tips.length - 1;
   }
-  const manualHtml = manual
-    ? `<p class="muted">人工覆盖:壳径 ${fmt(manual.shell_id_mm, 0)} mm、φ${fmt(manual.tube_od_mm, 0)}×${fmt(manual.tube_wall_mm, 1)}、
-       长 ${fmt(manual.tube_length_mm, 0)} mm,${fmt(manual.tube_count, 0)} 根,${fmt(manual.tube_passes, 0)} 管程
-       ${manualTip >= 0 ? `· ${l2Badge(manual, manualTip)}` : ""}
-       <button id="heatClearGeom" class="btn small" type="button">清除覆盖</button></p>`
+  const chosen = manual || detail?.selected;
+  let chosenTip = -1;
+  if (!manual && chosen?.verdict) {
+    tips.push(verdictTip(chosen));
+    chosenTip = tips.length - 1;
+  }
+  const chosenBadgeTip = manual ? manualTip : chosenTip;
+  const manualHtml = chosen
+    ? `<p class="muted">${manual ? "人工覆盖" : "已采用标准行"}:壳径 ${fmt(chosen.shell_id_mm, 0)} mm、φ${fmt(chosen.tube_od_mm, 0)}×${fmt(chosen.tube_wall_mm, 1)}、
+       长 ${fmt(chosen.tube_length_mm, 0)} mm,${fmt(chosen.tube_count, 0)} 根,${fmt(chosen.tube_passes, 0)} 管程
+       ${chosenBadgeTip >= 0 ? `· ${l2Badge(chosen, chosenBadgeTip)}` : ""}
+       <button id="heatClearGeom" class="btn small" type="button">清除几何</button></p>`
     : "";
 
   // 键格式说明取首个标准行作示例,避免用户从键值反推字段。
@@ -551,21 +667,16 @@ function renderL2(detail) {
     : "";
 
   el.innerHTML = `
-    <div class="pump-block-head"><span class="pump-block-title">L2 几何初选</span>
+    <div class="pump-block-head"><span class="pump-block-title">标准规格初选</span>
       <span class="muted">${esc(l2.verdict_text || "")}</span></div>
     ${banners.join("")}
-    ${rows ? `<div class="table-wrap small"><table>
-      <thead><tr><th scope="col">标准行</th><th scope="col" class="num">标准面积 m²</th>
-      <th scope="col" class="num" title="面积裕度比 = 标准公称面积 / 需求面积;越接近 1 越合适">面积比</th>
-      <th scope="col" class="num">U 计算</th>
-      <th scope="col" class="num">Δp 管/壳 bar</th>
-      <th scope="col" title="悬停或聚焦徽标查看判定依据(实值 / 允许值)">判定</th><th></th></tr></thead>
-      <tbody>${rows}</tbody></table></div>
-      ${keyHelp}` : ""}
+    ${stdTableHtml}
+    ${keyHelp}
     ${estimateHtml}
     ${manualHtml}
-    <p class="muted heat-note">排序规则:按面积裕度比(A_std / A_req)趋近 1 优先。<br>
-      「简捷通过」仅基于 Darcy-Kern 单相粗算(未含两相分段与流致振动校核);<br>
+    ${manualGeomFormHtml(detail)}
+    <p class="muted heat-note">共判定 ${l2.total_judged ?? allStd.length} 条标准行。排序:判定等级优先,同级按面积需求比(标准面积 ÷ 含裕量需求面积)趋近 1 优先。<br>
+      「简捷通过」仅基于 Darcy-Kern 单相粗算(未含两相分段与流致振动校核);压降或允许压降缺失不判通过;<br>
       终版设计须导入 EDR 复核。</p>
     <div class="muted">标准系列表:${esc(std.label || std.state || "未加载")}${std.rows ? ` · ${std.rows} 条记录` : ""}
       ${std.version ? ` (${esc(std.version)})` : ""}</div>
@@ -581,6 +692,43 @@ function renderL2(detail) {
   el.querySelectorAll("[data-pick]").forEach((btn) => {
     btn.addEventListener("click", () => pickGeometry(btn.dataset.pick, l2));
   });
+  const bindStdFilter = (id, field) => {
+    const sel = document.getElementById(id);
+    if (!sel) return;
+    sel.addEventListener("change", () => {
+      l2StdFilter[field] = sel.value || "";
+      if (lastL2Detail) renderL2(lastL2Detail);
+    });
+  };
+  bindStdFilter("l2FilterPasses", "passes");
+  bindStdFilter("l2FilterLen", "length");
+  bindStdFilter("l2FilterVerdict", "verdict");
+  const toggleAll = document.getElementById("l2ToggleAll");
+  if (toggleAll) {
+    toggleAll.addEventListener("click", () => {
+      l2StdFilter.expanded = !l2StdFilter.expanded;
+      if (lastL2Detail) renderL2(lastL2Detail);
+    });
+  }
+  const mgArea = document.getElementById("mgArea");
+  if (mgArea) {
+    mgArea.addEventListener("input", () => { mgArea.dataset.auto = "0"; });
+  }
+  ["mgTubeOd", "mgLength", "mgCount"].forEach((id) => {
+    const inp = document.getElementById(id);
+    if (!inp) return;
+    inp.addEventListener("input", () => {
+      if (!mgArea || mgArea.dataset.auto === "0") return;
+      const next = estimateTubeAreaText(
+        document.getElementById("mgTubeOd")?.value,
+        document.getElementById("mgLength")?.value,
+        document.getElementById("mgCount")?.value,
+      );
+      mgArea.value = next;
+    });
+  });
+  const mgSave = document.getElementById("heatManualSave");
+  if (mgSave) mgSave.addEventListener("click", () => saveManualGeometry());
   el.querySelectorAll("[data-verdict-tip]").forEach((node) => {
     const html = tips[Number(node.dataset.verdictTip)];
     if (!html) return;
@@ -608,7 +756,7 @@ async function pickGeometry(key, l2) {
   const item = (l2.candidates || []).find((c) => c.std_row_key === key);
   if (!item) return;
   const values = {
-    geom_source: "manual",
+    geom_source: "standard",
     std_row_key: key,
     geom_shell_id_mm: item.shell_id_mm,
     geom_shell_od_mm: item.shell_od_mm,
@@ -626,9 +774,135 @@ async function pickGeometry(key, l2) {
     await apiPost(`/api/cases/${state.current?.id}/heat/${encodeURIComponent(currentRow.block)}/design`, values);
     const detail = await loadDetail(currentRow.block);
     renderL2(detail);
-    cache.rows = null;
+    await refreshLeftTable();
   } catch (err) {
     document.getElementById("heatL2Msg").textContent = `采用失败:${err.message}`;
+  }
+}
+
+/* 公称面积估算:π·d_o·(L − 60 mm 管板)·n,与后端 manual_candidate 兜底口径一致 */
+function estimateTubeAreaText(od, lengthMm, count) {
+  const a = Number(od);
+  const l = Number(lengthMm);
+  const n = Number(count);
+  if (!(a > 0 && l > 60 && n > 0)) return "";
+  return String(Math.round(Math.PI * (a / 1000) * ((l - 60) / 1000) * n * 100) / 100);
+}
+
+function manualGeomFormHtml(detail) {
+  const src = detail?.manual || detail?.l2?.selected || detail?.l2?.recommended || {};
+  const num = (v) => (v === null || v === undefined || Number.isNaN(Number(v)) ? "" : String(v));
+  const od = num(src.tube_od_mm);
+  const len = num(src.tube_length_mm);
+  const cnt = num(src.tube_count);
+  const arr = src.arrangement || "triangular";
+  const isManual = detail?.manual != null;
+  const field = (id, label, key, val, step, ph = "") =>
+    `<label>${label}<input id="${id}" data-mg="${key}" type="number" step="${step}" value="${esc(val)}" placeholder="${esc(ph)}"></label>`;
+  return `<details id="heatManualBox" class="l2-manual-box"${isManual ? " open" : ""}>
+    <summary>自定义尺寸(非标准规格)——手填尺寸参数,同样做校核</summary>
+    <div class="l2-manual-grid">
+      ${field("mgShellId", "壳内径 mm", "shell_id_mm", num(src.shell_id_mm), "1")}
+      ${field("mgTubeOd", "管外径 mm", "tube_od_mm", od, "0.5")}
+      ${field("mgWall", "管壁厚 mm", "tube_wall_mm", num(src.tube_wall_mm) || "2.5", "0.1")}
+      ${field("mgLength", "管长 mm", "tube_length_mm", len, "100")}
+      ${field("mgPasses", "管程数", "tube_passes", num(src.tube_passes) || "1", "1")}
+      ${field("mgCount", "管根数", "tube_count", cnt, "1")}
+      ${field("mgPitch", "管心距 mm(选填)", "tube_pitch_mm", num(src.tube_pitch_mm), "0.5", "默认1.25×外径")}
+      ${field("mgBaffle", "折流板间距 mm(选填)", "baffle_mm", num(src.baffle_mm), "10", "默认按壳内径取")}
+      <label>排列方式<select id="mgArr" data-mg="arrangement">
+        <option value="triangular"${arr === "triangular" ? " selected" : ""}>正三角形</option>
+        <option value="square"${arr === "square" ? " selected" : ""}>正方形</option>
+        <option value="rotated_square"${arr === "rotated_square" ? " selected" : ""}>转角正方形</option>
+      </select></label>
+      ${field("mgArea", "公称面积 m²(选填)", "area_nominal_m2",
+        detail?.manual?.area_std_m2 != null
+          ? num(Math.round(detail.manual.area_std_m2 * 100) / 100)
+          : estimateTubeAreaText(od, len, cnt), "0.1", "留空按管外表面积估算")}
+    </div>
+    <div class="l2-manual-actions">
+      <button id="heatManualSave" class="btn small" type="button">保存并校核自定义尺寸</button>
+      <span class="muted">按单壳程计算;结果标记「人工指定尺寸」,判定上限为「参考」,并用于型号编码与导出。</span>
+    </div>
+  </details>`;
+}
+
+async function saveManualGeometry() {
+  const msg = document.getElementById("heatL2Msg");
+  const readNum = (id) => {
+    const raw = String(document.getElementById(id)?.value ?? "").trim();
+    if (raw === "") return null;
+    const n = Number(raw);
+    return Number.isFinite(n) ? n : NaN;
+  };
+  const v = {
+    shell: readNum("mgShellId"), od: readNum("mgTubeOd"), wall: readNum("mgWall"),
+    len: readNum("mgLength"), passes: readNum("mgPasses"), count: readNum("mgCount"),
+    pitch: readNum("mgPitch"), baffle: readNum("mgBaffle"), area: readNum("mgArea"),
+  };
+  const required = [
+    ["壳内径", v.shell], ["管外径", v.od], ["管壁厚", v.wall],
+    ["管长", v.len], ["管程数", v.passes], ["管根数", v.count],
+  ];
+  for (const [label, val] of required) {
+    if (!(val > 0)) {
+      if (msg) msg.textContent = `请填写有效的${label}(大于 0 的数字)`;
+      return;
+    }
+  }
+  if (!Number.isInteger(v.passes) || !Number.isInteger(v.count)) {
+    if (msg) msg.textContent = "管程数与管根数必须是整数";
+    return;
+  }
+  if (2 * v.wall >= v.od) {
+    if (msg) msg.textContent = "管壁厚过大:须满足 2×壁厚 < 管外径(保证管内径大于 0)";
+    return;
+  }
+  if (v.pitch !== null && v.pitch <= v.od) {
+    if (msg) msg.textContent = "管心距须大于管外径,或留空按默认估算";
+    return;
+  }
+  if ((v.baffle !== null && v.baffle <= 0) || (v.area !== null && v.area <= 0)) {
+    if (msg) msg.textContent = "折流板间距与公称面积须大于 0,或留空自动估算";
+    return;
+  }
+  const values = {
+    geom_source: "manual",
+    std_row_key: null,
+    geom_shell_id_mm: v.shell,
+    geom_tube_od_mm: v.od,
+    geom_tube_wall_mm: v.wall,
+    geom_tube_length_mm: v.len,
+    geom_tube_passes: v.passes,
+    geom_tube_count: v.count,
+    geom_tube_pitch_mm: v.pitch,
+    geom_arrangement: document.getElementById("mgArr")?.value || "triangular",
+    geom_baffle_spacing_mm: v.baffle,
+    area_nominal_m2: v.area,
+  };
+  try {
+    if (msg) msg.textContent = "正在保存并校核自定义尺寸…";
+    await apiPost(`/api/cases/${state.current?.id}/heat/${encodeURIComponent(currentRow.block)}/design`, values);
+    renderL2(await loadDetail(currentRow.block));
+    await refreshLeftTable();
+  } catch (err) {
+    const el = document.getElementById("heatL2Msg");
+    if (el) el.textContent = `保存自定义尺寸失败:${err.message}`;
+  }
+}
+
+async function refreshLeftTable() {
+  try {
+    cache.rows = null;
+    const data = await loadHeat(true);
+    const row = data.rows.find((r) => r.block === currentRow?.block);
+    if (!row) return;
+    currentRow = row;
+    renderHeatTable(row);
+    const hint = document.getElementById("heatHint");
+    if (hint) hint.textContent = heatSourceText(row);
+  } catch (_) {
+    // 左侧列表刷新失败不影响已经保存成功的 L2 几何结果
   }
 }
 
@@ -636,6 +910,7 @@ async function clearGeometry() {
   const values = {
     geom_source: null,
     std_row_key: null,
+    area_nominal_m2: null,
     geom_shell_id_mm: null,
     geom_shell_od_mm: null,
     geom_tube_od_mm: null,
@@ -650,6 +925,7 @@ async function clearGeometry() {
   try {
     await apiPost(`/api/cases/${state.current?.id}/heat/${encodeURIComponent(currentRow.block)}/design`, values);
     renderL2(await loadDetail(currentRow.block));
+    await refreshLeftTable();
   } catch (err) {
     document.getElementById("heatL2Msg").textContent = `清除失败:${err.message}`;
   }
@@ -666,7 +942,7 @@ const CONFIG_TABS = {
   },
   "u-reference": {
     label: "经验 U 区间",
-    hint: "单位 W/(m²·K);default 须落在 min–max 之间。",
+    hint: "单位 W/(m²·K);U 取值须在下限与上限之间。",
     fields: [
       ["min", "U 下限", "number"],
       ["default", "U 取值", "number"],
@@ -675,7 +951,7 @@ const CONFIG_TABS = {
   },
   "utility-presets": {
     label: "公用工程预设",
-    hint: "单位 ℃;相态决定是否按等温相变放行(仅工艺侧拦截)。",
+    hint: "单位 ℃;相态决定温差是否按恒温相变(温差为 0)处理。",
     fields: [
       ["label", "名称", "text"],
       ["t_in_c", "进口 ℃", "number"],
@@ -727,7 +1003,7 @@ function renderConfigEditor(message = "") {
     <div class="heat-config-card" role="document">
       <header class="heat-config-head">
         <div>
-          <h3>换热器默认参数库</h3>
+          <h3>参数预设(默认参数库)</h3>
           <p class="muted">当前「${tab.label}」:${source}。保存写入 data/config,仅覆盖本页。</p>
         </div>
         <button type="button" class="close" id="heatConfigClose" title="关闭"><svg class="ico"><use href="#i-close"/></svg></button>

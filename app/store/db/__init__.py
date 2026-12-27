@@ -38,6 +38,12 @@ from .lines import (
     save_pipe_options,
     save_pipe_run,
 )
+from .pump_catalog import (
+    clear_pump_catalog,
+    pump_catalog_status,
+    read_pump_catalog,
+    save_pump_catalog,
+)
 from .pumps import (
     SELECTION_FIELDS,
     find_pump_design,
@@ -80,6 +86,7 @@ __all__ = [
     "SELECTION_FIELDS",
     "VersionConflict",
     "balance_summary",
+    "clear_pump_catalog",
     "delete_case",
     "find_component_cas",
     "find_pipe_run",
@@ -97,6 +104,7 @@ __all__ = [
     "model_key",
     "open_db",
     "pipe_runs_for",
+    "pump_catalog_status",
     "previous_case_same_model",
     "previous_model_case",
     "read_all_composition",
@@ -111,6 +119,7 @@ __all__ = [
     "read_hx_selection",
     "read_pipe_options",
     "read_pipe_run",
+    "read_pump_catalog",
     "read_pump_design",
     "read_pump_design_legacy",
     "read_pump_selection",
@@ -119,6 +128,7 @@ __all__ = [
     "read_streams",
     "save_case",
     "save_component_cas",
+    "save_pump_catalog",
     "save_components",
     "save_hx_design",
     "save_hx_props",

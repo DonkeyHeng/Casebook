@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import io
+import math
 import time
 
 from app.design.heat import assemble, standards
@@ -22,6 +23,63 @@ def _one(value):
     if isinstance(value, (list, tuple)):
         return value[0] if value else None
     return value
+
+
+GEOM_ARRANGEMENTS = ("triangular", "square", "rotated_square")
+
+
+def _pos_num(val) -> bool:
+    return (
+        isinstance(val, (int, float))
+        and not isinstance(val, bool)
+        and math.isfinite(val)
+        and val > 0
+    )
+
+
+def validate_geom_source(values: dict) -> str | None:
+    """校验人工几何写入:非法返回中文错误原因,合法返回 None。"""
+    src = values.get("geom_source")
+    if src is None or src == "standard":
+        return None
+    if src != "manual":
+        return "geom_source 只支持 standard 或 manual"
+
+    for key, lo, hi in (
+        ("geom_shell_id_mm", 50.0, 5000.0),
+        ("geom_tube_od_mm", 5.0, 100.0),
+        ("geom_tube_length_mm", 100.0, 20000.0),
+    ):
+        v = values.get(key)
+        if not _pos_num(v) or not lo <= float(v) <= hi:
+            return f"{key} 须为 {lo:g}~{hi:g} 之间的数值"
+
+    wall = values.get("geom_tube_wall_mm")
+    if not _pos_num(wall) or 2.0 * float(wall) >= float(values["geom_tube_od_mm"]):
+        return "管壁厚须大于 0 且 2×壁厚小于管外径(管内径须大于 0)"
+
+    for key, hi in (("geom_tube_count", 20000), ("geom_tube_passes", 16)):
+        v = values.get(key)
+        if not _pos_num(v) or float(v) != int(float(v)) or not 1 <= int(v) <= hi:
+            return f"{key} 须为 1~{hi} 的整数"
+
+    pitch = values.get("geom_tube_pitch_mm")
+    if pitch is not None and (
+        not _pos_num(pitch) or float(pitch) <= float(values["geom_tube_od_mm"])
+    ):
+        return "管心距须大于管外径(或留空按 1.25×管外径估算)"
+
+    for key, hi in (("area_nominal_m2", 100000.0), ("geom_baffle_spacing_mm", 5000.0)):
+        v = values.get(key)
+        if v is not None and (not _pos_num(v) or float(v) > hi):
+            return f"{key} 须为大于 0 的数值或留空"
+
+    arr = values.get("geom_arrangement")
+    if arr is not None and arr not in GEOM_ARRANGEMENTS:
+        return "排列方式只支持 triangular / square / rotated_square"
+
+    values["std_row_key"] = None
+    return None
 
 
 class HeatRoutes:
@@ -97,11 +155,13 @@ class HeatRoutes:
         # L2:标准行枚举 → 五态判定(纯函数;物性缺项不影响 L1)
         from app.design.heat import rating
 
+        # limit=None 返回全部判定后的标准行,供前端筛选与展开全部;计算量与截断前一致
         l2 = rating.evaluate(
             row["case"],
             props.get("sides"),
             stored=ctx["designs"].get(block) or {},
             snap=standards.snapshot(),
+            limit=None,
         )
         manual = l2.pop("manual", None)
 
@@ -193,6 +253,30 @@ class HeatRoutes:
                 ):
                     self._error(f"{key} 必须是数值或 null")
                     return
+            if values.get("utility_p_op_bar") is not None:
+                p_util = values["utility_p_op_bar"]
+                if isinstance(p_util, bool) or not isinstance(p_util, (int, float)):
+                    self._error("utility_p_op_bar 必须是数值或 null")
+                    return
+                if not 0.01 <= float(p_util) <= 1000.0:
+                    self._error("utility_p_op_bar 须在 0.01~1000 bar(绝压)之间")
+                    return
+                values["utility_p_op_bar"] = float(p_util)
+            if values.get("margin") is not None and not 0.0 <= float(values["margin"]) <= 1.0:
+                self._error("margin 须在 0~1 之间")
+                return
+            for key in ("dp_allow_tube_bar", "dp_allow_shell_bar"):
+                if values.get(key) is None:
+                    continue
+                raw_dp = values[key]
+                if isinstance(raw_dp, bool) or not isinstance(raw_dp, (int, float)) or raw_dp <= 0:
+                    self._error(f"{key} 必须是大于 0 的数值或 null")
+                    return
+
+            geom_problem = validate_geom_source(values)
+            if geom_problem:
+                self._error(geom_problem)
+                return
 
             model_key = db.model_key(conn, case_id)
             if not model_key:

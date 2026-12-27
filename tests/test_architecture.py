@@ -130,4 +130,4 @@ def test_future_mcp_layer_does_not_depend_on_http_api():
     for file in mcp_dir.rglob("*.py"):
         imports = _imported_modules(file)
         bad = _has_internal_edge(imports, "app.api") or _has_internal_edge(imports, "http.server")
-        check(not bad, f"mcp 层反向依赖入口/HTTP 层: {file.name}")
+        check(f"mcp 层反向依赖入口/HTTP 层: {file.name}", not bad)

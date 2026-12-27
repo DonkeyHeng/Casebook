@@ -7,7 +7,7 @@
 
 ## 接口一览
 
-截至 2026-12-25 按代码清点，`app/api/routes/__init__.py` 中 `ROUTES`（47 条）与 `CASE_ROUTES`（26 条）共 **73 条**接口，
+截至 2026-12-27 按代码清点，`app/api/routes/__init__.py` 中 `ROUTES`（51 条）与 `CASE_ROUTES`（28 条）共 **79 条**接口，
 下表四组完整覆盖、无遗漏（含方法、路径与处理函数；运行期 `test_routes()` 也会核对表中 handler 均真实存在）。
 新增接口只在对应域模块加方法、在 `ROUTES` 或 `CASE_ROUTES` 加一行，不要在 `do_GET` / `do_POST` / `do_DELETE` 里加分支。
 
@@ -30,7 +30,7 @@
 | GET | `/api/compare` | 两个工况并排对比（**查询参数必填** `base=<id>` 与 `other=<id>`，缺或非法回 400） | `meta.py:get_compare` |
 | GET | `/api/block-families` | 设备类型 → 设备家族（9 个页签分类键，`/export-family.xlsx?family=...` 用它） | `meta.py:get_block_families` |
 
-### 2. 标准表、管道等级表、配置、提示词与说明书（20 条，`ROUTES`）
+### 2. 标准表、管道等级表、曲线库、配置、提示词与说明书（24 条，`ROUTES`）
 
 全局配置与标准表导入入口；导入类接口对 body 大小与 JSON 结构的特殊约定见「通用约定」。
 
@@ -47,6 +47,10 @@
 | DELETE | `/api/piping-classes` | 清空用户管道等级表覆盖配置 | `pipes.py:delete_piping_classes` |
 | GET | `/api/pump-spec` | 泵口径常量与阈值（NPSH、裕量等） | `pumps.py:get_pump_spec` |
 | GET | `/api/pump-prompt` | 「复制选泵提示词」正文 | `pumps.py:get_pump_prompt` |
+| GET | `/api/pump-catalog` | 当前厂商曲线库元信息与曲线摘要（本机未导入时只读回退内置中联官网表，不写库；手动清空写入 `builtin_cleared` 停用标记后返回 `available=false`） | `pumps.py:get_pump_catalog` |
+| POST | `/api/pump-catalog` | **导入厂商选型库**：支持通用曲线 CSV（body `{"csv_text", "source_name?"}`）或文件上传（body `{"file_b64", "filename"}`，支持 `.csv` 含 UTF-8/GBK 与中联官网 12 列格式、`.xlsx` 经 `openpyxl` 读首表；单事务替换；JSON body 上限 12 MiB、文件字节上限 6 MiB；解析失败返回 400 且不改原库，中联点表脏行跳过计数） | `pumps.py:post_pump_catalog` |
+| DELETE | `/api/pump-catalog` | 清空本地厂商曲线库并停用内置回退（幂等；不影响已保存的泵选型台账） | `pumps.py:delete_pump_catalog` |
+| GET | `/api/pump-catalog-template` | 下载厂商曲线 CSV 空模板（UTF-8 BOM，含虚构示例行演示格式） | `pumps.py:get_pump_catalog_template` |
 | GET | `/api/heat-config` | 换热器三份配置（污垢、参考 U、公用工程预设）及每项来源（builtin / user） | `heat.py:get_heat_config` |
 | POST | `/api/heat-config` | 保存换热器配置覆盖（整体覆盖；写 `data/config/hx-*.json`） | `heat.py:post_heat_config` |
 | DELETE | `/api/heat-config` | 删除用户配置覆盖、恢复内置默认 | `heat.py:delete_heat_config` |
@@ -57,7 +61,7 @@
 | GET | `/api/hx-standards-template.zip` | 下载换热器标准表空模板 zip | `heat.py:get_hx_standards_template` |
 | GET | `/api/hx-edr-prompt` | EDR 送审提示词正文 | `heat.py:get_hx_edr_prompt` |
 
-### 3. 工况查询与导出（27 条：`GET /api/cases` + `CASE_ROUTES` 26 条）
+### 3. 工况查询与导出（29 条：`GET /api/cases` + `CASE_ROUTES` 28 条）
 
 `CASE_ROUTES` 为按工况 GET 子路由：服务端先匹配路由（不认识的先回 404，不碰数据库），再校验 `case_id` 为整数并打开库、确认工况存在（不存在回 404），最后把已查出的 `case` 行交给 handler。
 
@@ -80,14 +84,16 @@
 | GET | `/api/cases/{case_id}/sections` | 工段边界：自动草稿 + 已确认 + 合并结果与配置文件现状 | `meta.py:get_case_sections` |
 | GET | `/api/cases/{case_id}/pumps/{block}/hydraulics` | 算 Σhf 的默认输入：进/出口流股、流量、密度、粘度、管路 DN 与内径、默认粗糙度 | `pumps.py:get_pump_hydraulics` |
 | GET | `/api/cases/{case_id}/pumps/{block}/design-head` | 泵手填 ΔZ / Σhf / 管长 / Σζ / λ 口径；借自同模型旧版本时带 `source` | `pumps.py:get_pump_design` |
-| GET | `/api/cases/{case_id}/pumps/{block}/selection` | 泵选型台账：`saved` 手填值 + 当前实时设计点与判定（数值不落库）；带 `sources` 来源 | `pumps.py:get_pump_selection` |
+| GET | `/api/cases/{case_id}/pumps/{block}/selection` | 泵选型台账：`saved` 手填值（含 `npsh_basis` / `p_surface_bar` / `cv_dp_bar` / `equip_dp_bar`）+ 实时设计点、有效 NPSH 三态、电机核对（`motor_state` / `motor_check_text`）与综合结论（`selection_state` / `selection_reason`）；数值不落库，带 `sources` 来源 | `pumps.py:get_pump_selection` |
+| GET | `/api/cases/{case_id}/pumps/{block}/catalog-match` | 用本地曲线库匹配该泵工作点（分段线性插值、样本流量区间外不外推）；查询参数可选 `flow_m3h` / `design_head_m`（手工覆盖设计点）、`head_margin`（默认 0.10，0~0.5）、`limit`（默认 10，1~50） | `pumps.py:get_pump_catalog_match` |
 | GET | `/api/cases/{case_id}/export.xlsx` | 导出整本 Excel（标准表可用时含管路相关页签；管道一览表 Word 走 `/pipes.docx`） | `exports.py:get_export_xlsx` |
 | GET | `/api/cases/{case_id}/export-family.xlsx` | 按设备分类导出当前分类 Excel（`family` 查询参数，键见 `/api/block-families`） | `exports.py:get_export_family` |
 | GET | `/api/cases/{case_id}/pipes.docx` | 管道选型一览表 Word（九列，三线表骨架） | `exports.py:get_export_pipes_docx` |
+| GET | `/api/cases/{case_id}/pumps.docx` | 泵选型一览表 Word（15 列：实时设计点 + 人工台账 + NPSH/电机综合核对，与 Excel 同源） | `pumps.py:get_export_pumps_docx` |
 | GET | `/api/cases/{case_id}/export.ai.zip` | 导出 AI 分析包 zip（含 CSV 数据与说明） | `exports.py:get_export_ai` |
 | GET | `/api/cases/{case_id}/balance-report.docx` | 物料与能量衡算报告 Word（`blocks` / `families` 查询参数取并集，不给为全部设备） | `exports.py:get_export_report` |
 | GET | `/api/cases/{case_id}/heat` | 换热器选型 L1 一览 | `heat.py:get_heat_table` |
-| GET | `/api/cases/{case_id}/heat/{block}` | 单台换热器详情（部分物性按需从当前 Aspen 会话补读并缓存） | `heat.py:get_heat_detail` |
+| GET | `/api/cases/{case_id}/heat/{block}` | 单台换热器详情（`l2.candidates` 全量返回判定行供筛选展开；部分物性按需从当前 Aspen 会话补读并缓存） | `heat.py:get_heat_detail` |
 | GET | `/api/cases/{case_id}/heat-edr.xlsx` | 换热器 EDR 输入参数清单 Excel（四页签，含 `EDR物性`） | `heat.py:get_export_heat_edr_xlsx` |
 | GET | `/api/cases/{case_id}/heat.docx` | 换热器选型一览表 Word（15 列） | `heat.py:get_export_heat_docx` |
 
@@ -100,7 +106,7 @@
 | DELETE | `/api/cases/{case_id}` | 物理删除该工况及其明细（流股 / 设备 / 连接 / 塔剖面 / 组成等）；id 不存在返回 404 | `cases.py:delete_case` |
 | POST | `/api/cases/{case_id}/pumps/{block}/pv` | 保存泵进口饱和蒸气压 `p_v` | `pumps.py:post_pump_pv` |
 | POST | `/api/cases/{case_id}/pumps/{block}/design-head` | 保存设计扬程手填参数（body `{dz_m, hf_m, l_m, zeta_json}` 等；全空表示清除） | `pumps.py:post_pump_design` |
-| POST | `/api/cases/{case_id}/pumps/{block}/selection` | 整份保存人工选型台账字段（型号/材质/电机/NPSHᵣ 等；不收计算值，全空清除） | `pumps.py:post_pump_selection` |
+| POST | `/api/cases/{case_id}/pumps/{block}/selection` | 整份保存人工选型台账与附加设计输入（型号/名称/材质/台数/配套电机/NPSHᵣ/余量/`note`，以及 `npsh_basis`（`flange`/`surface`）、`p_surface_bar`（0.01~500 bar 绝）、`cv_dp_bar` 与 `equip_dp_bar`（0~1000 bar）；不收计算值，除默认 `flange` 基准外全空清除） | `pumps.py:post_pump_selection` |
 | POST | `/api/cases/{case_id}/pumps/{block}/head-loss` | 按管路参数算 Σhf（body `{l_m, zeta_sum, d_mm?, eps_mm?, mu_cp?, method?, lam?}`，`method` 为 `colebrook` / `gu` / `manual`；**只算不存**） | `pumps.py:post_pump_head_loss` |
 | POST | `/api/cases/{case_id}/pumps/{block}/streams` | 人工指定泵的吸入 / 排出侧流股 | `pumps.py:post_pump_streams` |
 | POST | `/api/cases/{case_id}/pumps/inherit-pv` | 从同一模型更早工况沿用泵 `p_v`（带来源说明） | `pumps.py:post_pump_inherit_pv` |
@@ -110,7 +116,7 @@
 | POST | `/api/cases/{case_id}/pipe-settings` | 保存管道页默认计算参数 | `lines.py:post_pipe_settings` |
 | POST | `/api/cases/{case_id}/pump-lines/migrate` | 旧单一 Σhf 归属到吸入侧管段的迁移写入 | `lines.py:post_pump_lines_migrate` |
 | POST | `/api/cases/{case_id}/components/cas` | **手填组分 CAS**（body `{component, cas}`，`cas` 为空表示清除）；按模型身份保存，只补空缺、不覆盖 Aspen 读到的 CAS | `meta.py:post_case_component_cas` |
-| POST | `/api/cases/{case_id}/heat/{block}/design` | 保存单台换热器 L1/L2 设计输入 | `heat.py:post_heat_design` |
+| POST | `/api/cases/{case_id}/heat/{block}/design` | 保存单台换热器 L1/L2 设计输入（含 `utility_p_op_bar` 公用工程操作压力绝压 bar，0.01~1000；`margin` 0~1；`dp_allow_*` 须 >0；采用标准行写 `geom_source="standard"`；自定义几何写 `geom_source="manual"` 并校验尺寸/管程管数/管心距，非法返回 400） | `heat.py:post_heat_design` |
 | POST | `/api/cases/{case_id}/heat/{block}/selection` | 保存单台换热器人工选型台账 | `heat.py:post_heat_selection` |
 | POST | `/api/import/preview` | **离线工况导入预览**（不写库）：已运行 `.bkp` 或分层 CSV / ZIP / Excel 模板解析 → 返回 `preview_id`、计数、收敛判定、告警与缺失项（见下文专节） | `imports.py:post_import_preview` |
 | POST | `/api/import/commit` | **确认离线导入**：核对文件 sha256 与预览收据一致后单事务入库；预览后文件被改返回 409 `conflict` | `imports.py:post_import_commit` |
@@ -299,7 +305,7 @@ CLI 是**扁平 flag 组合**而非子命令（如 `python -m app.cli --cases --
 | `app/api/server.py` | HTTP 外壳:安全闸、响应、静态文件、查表分发、启停 |
 | `app/api/routes/__init__.py` | **接口清单的唯一来源**:路由表 `ROUTES` / `CASE_ROUTES` |
 | `app/api/routes/cases.py` | 工况:列表、明细、流股 / 设备 / 拓扑、工段、组成、删除 |
-| `app/api/routes/pumps.py` | 泵:设计扬程、水力、p_v、选型台账 |
+| `app/api/routes/pumps.py` | 泵:设计扬程、水力、p_v、选型台账、厂商曲线库与泵选型 Word |
 | `app/api/routes/pipes.py` | 管路:一览表、标准表导入、管道等级表、模板下载 |
 | `app/api/routes/lines.py` | 两侧管段 `pipe_run` 读写与旧 Σhf 迁移 |
 | `app/api/routes/heat.py` | 换热器选型表、详情、设计输入/台账、配置与标准表、EDR 与换热器 Word 导出 |

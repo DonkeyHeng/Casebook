@@ -1409,6 +1409,130 @@ has("⑱ 老响应按短名兜底", byId("heatL2").innerHTML, "物性缺失:cp�
 ok("⑱ 兜底分支同样不出现 undefined", !byId("heatL2").innerHTML.includes("undefined"));
 
 
+/* ⑱-b 标准行展开/筛选与自定义几何表单骨架 */
+vm.runInContext(`
+  __l2Detail = {
+    block: "E-L2-FILTER",
+    row: { case: { sides: {} } },
+    props: { source: "live", missing: [], gaps: [] },
+    std_state: { state: "ok", label: "内置标准表", rows: 185 },
+    l2: {
+      verdict_text: "参考", total_judged: 12, assumptions: [],
+      candidates: Array.from({ length: 12 }, (_, i) => ({
+        std_row_key: "K" + i + "|25|32|" + (i % 3 === 0 ? "2" : "1") + "|2000",
+        tube_passes: i % 3 === 0 ? 2 : 1,
+        tube_length_mm: 2000,
+        tube_wall_mm: 2.5, tube_od_mm: 25, shell_id_mm: 325, area_std_m2: 8.5,
+        area_ratio: 1.1, u_dirty_wm2k: 500, verdict: "reference", verdict_text: "参考",
+        tube: { dp_bar: 0.02 }, shell: { dp_bar: 0.01 },
+      })),
+    },
+  };
+  renderL2(__l2Detail);
+`, ctx);
+const pickCount = () => (byId("heatL2").innerHTML.match(/data-pick=/g) || []).length;
+ok("⑱ L2 默认收起只渲染前 8 条标准行", pickCount() === 8, `实际 ${pickCount()}`);
+has("⑱ 渲染管程/管长/判定筛选下拉", byId("heatL2").innerHTML, 'id="l2FilterPasses"');
+has("⑱ 渲染自定义几何折叠表单", byId("heatL2").innerHTML, 'id="heatManualBox"');
+has("⑱ 自定义表单预填管长不 undefined", byId("heatL2").innerHTML, 'id="mgLength"');
+ok("⑱ 展开筛选区不出现 undefined/NaN",
+  !byId("heatL2").innerHTML.includes("undefined") && !byId("heatL2").innerHTML.includes("NaN"));
+
+vm.runInContext("document.getElementById('l2ToggleAll').listeners.click[0]()", ctx);
+ok("⑱ 点展开全部后渲染 12 条候选", pickCount() === 12, `实际 ${pickCount()}`);
+has("⑱ 展开全部提示文案", byId("heatL2").innerHTML, "已展开全部 12 条");
+has("⑱ 展开态表容器启用限高滚动", byId("heatL2").innerHTML, "l2-std-scroll");
+
+vm.runInContext(`
+  document.getElementById('l2FilterPasses').value = "2";
+  document.getElementById('l2FilterPasses').listeners.change[0]();
+`, ctx);
+ok("⑱ 按管程=2 筛选只显示 4 条命中行", pickCount() === 4, `实际 ${pickCount()}`);
+has("⑱ 筛选计数显示命中数", byId("heatL2").innerHTML, "筛选命中 4 / 12 条");
+
+/* 自定义几何非法壁厚在前端拦截,不发写请求 */
+vm.runInContext(`
+  renderL2(__l2Detail);
+  document.getElementById("mgShellId").value = "325";
+  document.getElementById("mgTubeOd").value = "25";
+  document.getElementById("mgWall").value = "13";
+  document.getElementById("mgLength").value = "3000";
+  document.getElementById("mgPasses").value = "1";
+  document.getElementById("mgCount").value = "100";
+  document.getElementById("heatManualSave").listeners.click[0]();
+`, ctx);
+has("⑱ 壁厚使内径非正被前端拦截", byId("heatL2Msg").textContent, "2×壁厚 < 管外径");
+
+const roundAfterGap = passed;
+/* ⑲ 组:泵台账新口径与厂商曲线库面板骨架(pump.js + pump-catalog.js)。 */
+console.log("\n[新增组 ⑲] 泵台账 NPSH 基准/压降输入与曲线库面板");
+const roundBaseCat = passed;
+vm.runInContext(`
+  state.current = { id: 1 };
+  renderPumpSelection({ name: "P-CAT-1" }, {
+    saved: { model_no: "V-100", npsh_basis: "surface", p_surface_bar: 2.5, cv_dp_bar: 0.4 },
+    npsh_state: "ok", selection_state: "ok", npsh_reason: "测试口径", npsh_a_m: 5, npsh_a_corrected_m: 5.5,
+    motor_suggested_kw: 15, design_head_m: 30, selection_head_m: 33, flow_m3h: 50,
+    motor_check_text: "配套电机满足", selection_reason: "满足",
+  });
+`, ctx);
+const catSelHtml = byId("pumpSelection").innerHTML;
+has("⑲ 台账渲染 NPSH 基准下拉", catSelHtml, 'data-sel="npsh_basis"');
+has("⑲ 台账渲染上游液面压力输入", catSelHtml, 'data-sel="p_surface_bar"');
+has("⑲ 台账渲染调节阀压降输入", catSelHtml, 'data-sel="cv_dp_bar"');
+has("⑲ 台账渲染设备压降输入", catSelHtml, 'data-sel="equip_dp_bar"');
+has("⑲ 台账渲染导出 Word 按钮", catSelHtml, 'id="pumpWordBtn"');
+has("⑲ 台账渲染综合核对徽标", catSelHtml, 'data-state="ok">综合');
+const catPanelHtml = byId("pumpCatalogBox").innerHTML;
+has("⑲ 曲线库面板骨架渲染", catPanelHtml, "厂商曲线库选型");
+has("⑲ 曲线库导入按钮渲染", catPanelHtml, 'id="pumpCatImportBtn"');
+has("⑲ 曲线库模板下载按钮渲染", catPanelHtml, 'id="pumpCatTplBtn"');
+ok("⑲ 曲线库面板初始骨架无 undefined", !catPanelHtml.includes("undefined"));
+
+await (async () => {
+  // 注:DOM 桩复用 El 且 innerHTML 不清桩 listeners,多次渲染面板会累积桩 listener;
+  // 真实浏览器 innerHTML 会销毁旧节点只留一份,这里取最新一次绑定的 handler 断言。
+  const tplClick = byId("pumpCatTplBtn").listeners.click || [];
+  const runTplClick = tplClick[tplClick.length - 1];
+  ok("⑲ 模板按钮绑定了点击事件", typeof runTplClick === "function");
+  // 桌面壳(pywebview)无下载栏:点击必须交给主进程 save_export,不能走 location.href
+  windowStub.pywebview = {
+    api: {
+      save_export: async (u) => {
+        windowStub.__savedUrl = u;
+        return { ok: true, path: "data/exports/pump-catalog-template.csv" };
+      },
+    },
+  };
+  locationStub.href = "about:blank";
+  await runTplClick();
+  ok("⑲ 桌面壳点模板按钮走 save_export 落盘",
+    windowStub.__savedUrl === "/api/pump-catalog-template" && locationStub.href === "about:blank");
+  ok("⑲ 桌面壳模板保存后给出可见反馈", byId("pumpCatMsg").textContent.includes("已保存"));
+
+  // 浏览器(无壳桥接):退回地址栏下载
+  delete windowStub.pywebview;
+  locationStub.href = "about:blank";
+  await runTplClick();
+  ok("⑲ 浏览器点模板按钮走地址栏下载", locationStub.href === "/api/pump-catalog-template");
+
+  // 泵选型 Word 按钮同样兼容桌面壳
+  windowStub.pywebview = {
+    api: {
+      save_export: async (u) => {
+        windowStub.__wordUrl = u;
+        return { ok: true, path: "data/exports/pumps.docx" };
+      },
+    },
+  };
+  locationStub.href = "about:blank";
+  if (typeof byId("pumpWordBtn").onclick === "function") await byId("pumpWordBtn").onclick();
+  ok("⑲ 桌面壳导出泵 Word 走 save_export",
+    windowStub.__wordUrl === "/api/cases/1/pumps.docx" && locationStub.href === "about:blank");
+  delete windowStub.pywebview;
+  locationStub.href = "";
+})();
+
 /* 原生 ESM 模块图冒烟:在子进程用真实 import() 装载,Node 的 ESM 链接器会同时校验
    所有模块的命名导出是否存在;__CASEBOOK_NO_AUTO_INIT__ 保证不启动页面与网络请求。 */
 const esmChildSrc = `
@@ -1463,8 +1587,8 @@ ok("原生 ESM 导入不自动 init、不拉网络且导出 init()",
   Boolean(esmInfo && esmInfo.fetchCalls === 0 && esmInfo.hasInit));
 if (esmInfo) console.log(`原生 ESM 冒烟:${esmInfo.count} 个模块真实 import 通过,0 网络请求`);
 
-console.log(`\n新增覆盖:${passed - basePassed} 条断言(⑥ 流股表 / ⑦ 首页 / ⑧ 家族页签 / ⑨ 常驻区块 / ⑩ λ 口径 / ⑪ 对比页 / ⑫ 报告勾选 / ⑬ 缺字段兜底 / ⑭ 详细参数折叠 / ⑮ 泵面板结构 / ⑯ 换热说明书入口 / ⑰ 管道页 / ⑱ 换热物性缺口)`);
-console.log(`本轮新增:${passed - roundBasePipe} 条断言(⑰ 管道页 / ⑱ 换热 L2 物性缺口,其中 ⑱ 组 ${passed - roundBaseGap} 条)`);
+console.log(`\n新增覆盖:${passed - basePassed} 条断言(⑥ 流股表 / ⑦ 首页 / ⑧ 家族页签 / ⑨ 常驻区块 / ⑩ λ 口径 / ⑪ 对比页 / ⑫ 报告勾选 / ⑬ 缺字段兜底 / ⑭ 详细参数折叠 / ⑮ 泵面板结构 / ⑯ 换热说明书入口 / ⑰ 管道页 / ⑱ 换热物性缺口 / ⑲ 曲线库面板)`);
+console.log(`本轮新增:${passed - roundBasePipe} 条断言(⑰ 管道页 / ⑱ 换热 L2 物性缺口 / ⑲ 曲线库面板,其中 ⑱ 组 ${roundAfterGap - roundBaseGap} 条、⑲ 组 ${passed - roundBaseCat} 条)`);
 console.log(`前端渲染与模块装载回归:${passed} 条通过`);
 
 if (failures.length) {

@@ -123,8 +123,8 @@ def _attach_matching(connect, case):
     if not models:
         raise PropsUnavailable(
             "没有打开着的 Aspen 模型,读不到物性。\n\n"
-            "物性是打开抽屉时现读的(全量读会把每次读工况拖慢数倍)。\n"
-            "需要 cp / λ / μ 时,请先把模型打开并 Run 过;只想看 L1 可以忽略这条。"
+            "物性在打开设备面板时读取(全量读取会明显变慢)。\n"
+            "需要 cp / λ / μ 时,请先在 Aspen 中打开模型并运行收敛;只看初步估算结果可忽略这条提示。"
         )
     want = str(case["model_path"] or "")
     norm = lambda p: str(p).replace("/", "\\").strip().lower()  # noqa: E731
@@ -204,23 +204,13 @@ def _payload(
         info = params.side_props(side, row, duty)
         side_units = list(units.get(name) or []) if name else []
         side_gaps = prop_gaps.gaps_from_side(key, info, side_units)
+        # 保留 side_props 的全部键(含 rho_kgm3 / vol_flow_m3h / mass_flow_kgh / condensing),
+        # 与导出 heat._side_props、MCP _cached_heat_props 组装完全一致,再附加缺口明细。
         side_out[key] = {
+            **info,
             "stream": name,
-            "mu_cp": info["mu_cp"],
-            "cp_jkgk": info["cp_jkgk"],
-            "k_wmk": info["k_wmk"],
-            "source": info["source"],
-            "missing": info["missing"],
-            "missing_codes": info["missing_codes"],
-            "derived_keys": info["derived_keys"],
             "unit_gaps": side_units,
             "gaps": side_gaps,
-            "notes": info["notes"],
-            # 公用工程侧:是否按冷凝处理、潜热与密度(页面与判定都要用)
-            "condensing": info.get("condensing"),
-            "hfg_kjkg": info.get("hfg_kjkg"),
-            "rho_kgm3": info.get("rho_kgm3"),
-            "mass_flow_kgh": info.get("mass_flow_kgh"),
         }
         # 只有挂着真实流股的一侧才并入顶层缺失:Heater 的公用工程侧本来就没有
         # 流股,它的 missing 不能算"缺物性"。

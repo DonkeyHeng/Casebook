@@ -176,15 +176,15 @@ def _l2(row: dict, props_rows) -> dict:
 
 
 def _selected_geometry(row: dict, l2: dict) -> dict:
-    """结构输入取哪条几何:人工覆盖优先,其次推荐标准行,都没有就空。"""
+    """结构输入取哪条几何:人工选定优先,其次推荐标准行;无推荐时留空,不拿 fail 行凑数。"""
     stored = row.get("design_row") or {}
-    if stored.get("geom_source") == "manual" and stored.get("geom_tube_od_mm"):
+    if stored.get("geom_source") in ("manual", "standard") and stored.get("geom_tube_od_mm"):
         geom = {k[5:]: v for k, v in stored.items() if k.startswith("geom_")}
         geom["area_nominal_m2"] = stored.get("area_nominal_m2")
-        geom["geom_source"] = "manual"
+        geom["geom_source"] = stored.get("geom_source")
         geom["std_row_key"] = stored.get("std_row_key")
         return geom
-    candidate = l2.get("recommended") or (l2.get("candidates") or [None])[0]
+    candidate = l2.get("recommended")
     if not candidate:
         return {}
     return {
@@ -295,11 +295,13 @@ def _process_rows(row: dict, side_infos: dict, side_gaps: dict) -> list[dict]:
                 "流股": side.get("stream") or "",
                 "相态": PHASE_TEXT.get(_phase(side, key), "未知"),
                 "质量流量 kg/h": side.get("mass_flow_kgh"),
-                "体积流量 m³/h": side.get("vol_flow_m3h"),
+                "体积流量 m³/h": side.get("vol_flow_m3h") or info.get("vol_flow_m3h"),
                 "进口温度 ℃": side.get("t_in_c"),
                 "出口温度 ℃": side.get("t_out_c"),
-                "进口压力 bar": side.get("p_bar"),
-                "出口压力 bar": None,
+                "进口压力 bar": side.get("p_in_bar")
+                if side.get("p_in_bar") is not None
+                else side.get("p_bar"),
+                "出口压力 bar": side.get("p_out_bar"),
                 "允许压降 bar": cond.get("dp_allow_bar"),
                 "设计温度 ℃": cond.get("t_design_c"),
                 "设计压力 bar": cond.get("p_design_bar"),
@@ -317,9 +319,8 @@ def _geometry_row(row: dict, l2: dict, selection: dict) -> dict:
     geom = _selected_geometry(row, l2)
     od = geom.get("tube_od_mm")
     wall = geom.get("tube_wall_mm")
-    code = (row.get("model_code") or {}).get("code") or (row.get("model_code") or {}).get(
-        "code_partial"
-    )
+    code_dict = assemble.code_for_geometry(row["case"], row.get("design_row") or {}, geom)
+    code = code_dict.get("code") or code_dict.get("code_partial")
     return {
         "位号": row.get("block"),
         "型式": code or "",
@@ -375,7 +376,7 @@ def _props_rows(row: dict, side_infos: dict, side_gaps: dict) -> list[dict]:
 
 def _result_row(row: dict, l2: dict, gaps: list[dict]) -> dict:
     case = row["case"]
-    cand = l2.get("manual") or l2.get("recommended") or (l2.get("candidates") or [{}])[0] or {}
+    cand = l2.get("selected") or l2.get("manual") or l2.get("recommended") or {}
     case.get("design") or {}
     # 「缺失项」写成 码 + 人话:`hot:CP_MISSING cp 未取得`。旧标签(cp / λ / μ /
     # 体积流量)已由缺口码表达,这里跳过,免得同一件事写两遍。

@@ -113,7 +113,7 @@
       <header class="page-head">
         <h2>首页</h2>
         <div class="page-actions">
-          <button id="importBtn" class="btn" title="导入离线工况:已运行 .bkp 或分层 CSV / ZIP / Excel 模板">导入离线工况</button>
+          <button id="importBtn" class="btn" title="离线解析 bkp 文件:导入已运行另存的 .bkp 文件,也支持 CSV / ZIP / Excel 模板">离线解析 bkp 文件</button>
           <button id="exportBtn" class="btn" title="导出 Excel:概要、流股、设备、连接、塔剖面">导出 Excel</button>
           <button id="aiPackBtn" class="btn" title="AI 分析包:Markdown 说明 + CSV 数据">AI 分析包</button>
           <button id="deleteBtn" class="btn danger" title="删除工况:含全部明细,不可恢复">删除工况</button>
@@ -170,8 +170,8 @@
         <div class="page-actions">
           <div class="btn-group">
             <button id="reportReset" class="btn" title="重置为草稿:丢弃本次编辑,按设备名段号重新生成">重置为草稿</button>
-          <button id="reportInherit" class="btn" title="沿用上一工况:继承同模型上一工况的工段边界">沿用上一工况</button>
-            <button id="reportSave" class="btn" title="保存工段边界:写入 data/config/sections.json">保存工段边界</button>
+          <button id="reportInherit" class="btn" title="沿用上一工况:套用同模型较早工况已确认的工段划分">沿用上一工况</button>
+            <button id="reportSave" class="btn" title="保存工段划分:保存为人工确认结果,导出衡算报告时使用">保存工段边界</button>
           </div>
           <div class="btn-group">
             <button id="reportDownloadMass" class="btn primary" title="导出物料衡算册:工段/全流程物料平衡表 + 消耗产出汇总(.docx)">导出物料衡算册</button>
@@ -262,7 +262,7 @@
         <div class="page-actions">
           <div class="btn-group">
             <button id="pipeRecalc" class="btn" title="重算:参数变更自动触发,此处手动重算一次">重算</button>
-            <button id="pipeReset" class="btn" title="恢复默认:流速与压力口径">恢复默认</button>
+            <button id="pipeReset" class="btn" title="恢复默认流速与压力设置">恢复默认</button>
           </div>
           <div class="btn-group">
             <button id="pipeExportDocx" class="btn" title="导出 Word:管道选型表(宋体五号、居中、三线表)">导出 Word</button>
@@ -298,7 +298,7 @@
         </fieldset>
         <fieldset class="pipe-group">
           <legend>管型与壁厚</legend>
-          <label title="管型:自动 = DN≤600 无缝、DN>600 焊接;全部按焊接管 = 全线取 φ 折减与钢板负偏差">管型<select id="ppPipeType">
+          <label title="管型:自动 = DN≤600 用无缝管、DN>600 用焊接管;「全部按焊接管」统一按焊缝系数折减壁厚">管型<select id="ppPipeType">
             <option value="auto">自动(按 DN)</option>
             <option value="welded">全部按焊接管</option>
           </select></label>
@@ -429,7 +429,7 @@
                 title="导出 Excel:当前分类设备明细(泵含流量、扬程、建议电机、p_v、NPSHₐ)">导出 Excel</button>
         <button id="compareHint" class="icon-btn" type="button" title="对比两个工况"><svg class="ico"><use href="#i-swap"/></svg></button>
         <span id="compareControls" class="compare-controls hidden">
-          <label>基础 <select id="baseSelect"></select></label>
+          <label>基准 <select id="baseSelect"></select></label>
           <label>对比 <select id="otherSelect"></select></label>
           <span id="compareSummary" class="muted"></span>
         </span>
@@ -476,10 +476,10 @@
 
       <!-- 换热参数条:只在「换热」家族显示。说明书与工况无关,按钮直接下发 docs/ 里的 Word -->
       <div id="heatBar" class="pump-bar hidden">
-        <span class="muted">口径、五态判定、溯源标签与 V15 复算算例</span>
+        <span class="muted">计算规则、判定等级、数据来源与 V15 算例</span>
         <span class="pump-bar-actions">
           <button id="heatCalcDoc" class="btn" type="button"
-                  title="导出说明书:公式、五态判定、溯源标签、15 列口径与 V15 复算算例(.docx)">导出说明书</button>
+                  title="导出说明书:计算公式、判定等级、数据来源说明、一览表列说明与 V15 算例(.docx)">导出说明书</button>
         </span>
       </div>
 
@@ -490,7 +490,7 @@
           <tbody></tbody>
         </table>
       </div>
-      <p id="empty" class="empty hidden">无工况:左上「读取当前工况」读取 Aspen。</p>
+      <p id="empty" class="empty hidden">无工况:左上「读取当前工况」读取 Aspen,或点「离线解析 bkp 文件」导入。</p>
 
       <!-- tabindex:-1 让打开时能把焦点移进来(见 app.js focusIntoDrawer);
            role=region + aria-labelledby 让读屏念出"这是哪个抽屉" -->
@@ -549,24 +549,28 @@
           <p class="muted pump-panel-hint">中联表单:分类 · 型号 · 流量 · 扬程 · 配套功率</p>
           <button id="copyPumpSpec" class="link-btn" title="复制选型参数:流量 / 扬程 / 配套功率,单行文本">复制选型参数</button>
         </div>
-        <!-- 左列只放详细参数,右列叠设计扬程与选型台账。两列各自滚动,
-             参数表不再被另两块一起挤成一条横线。 -->
-        <div class="pump-panel-scroll">
-          <div class="pump-modal-col pump-modal-left">
-            <section id="pumpParams" class="pump-params pump-block">
-              <div class="pump-block-head" title="Aspen 读到的泵详细读数">
-                <span class="pump-block-title">详细参数</span>
-                <span class="muted" id="pumpParamsBrief"></span>
-              </div>
-              <div class="table-wrap small">
-                <table id="pumpTable"><thead></thead><tbody></tbody></table>
-              </div>
-            </section>
+        <!-- 泵参数卡内部只用一个 .pump-body-scroll 滚动容器:上方左右两列 +
+             下方厂商选型库通栏一起在里面滚,不再出现列内/表内多层嵌套滚动。 -->
+        <div class="pump-body-scroll">
+          <div class="pump-panel-scroll">
+            <div class="pump-modal-col pump-modal-left">
+              <section id="pumpParams" class="pump-params pump-block">
+                <div class="pump-block-head" title="Aspen 读到的泵详细读数">
+                  <span class="pump-block-title">详细参数</span>
+                  <span class="muted" id="pumpParamsBrief"></span>
+                </div>
+                <div class="table-wrap small">
+                  <table id="pumpTable"><thead></thead><tbody></tbody></table>
+                </div>
+              </section>
+            </div>
+            <div class="pump-modal-col pump-modal-right">
+              <section id="pumpDesign" class="pump-design pump-block"></section>
+              <section id="pumpSelection" class="pump-selection pump-block"></section>
+            </div>
           </div>
-          <div class="pump-modal-col pump-modal-right">
-            <section id="pumpDesign" class="pump-design pump-block"></section>
-            <section id="pumpSelection" class="pump-selection pump-block"></section>
-          </div>
+          <!-- 厂商选型库匹配通栏:跟在上方双列后面,共用同一个主体滚动 -->
+          <section id="pumpCatalogBox" class="pump-block pump-catalog-panel"></section>
         </div>
       </section>
 
@@ -576,10 +580,10 @@
         <header class="panel-head pump-modal-head">
           <div class="pump-modal-title">
             <h3 id="heatTitle">换热器选型</h3>
-            <span class="muted pump-modal-sub">L1 参考结果 · 未做 EDR rating</span>
+            <span class="muted pump-modal-sub">初步估算结果 · 未经 EDR 严格核算</span>
           </div>
           <div class="pump-modal-actions">
-            <button id="heatConfigBtn" class="btn small" type="button" title="默认参数库:污垢热阻、经验 U、公用工程预设">默认参数库</button>
+            <button id="heatConfigBtn" class="btn small" type="button" title="参数预设:设置污垢热阻、经验传热系数 U、公用工程温度与压力预设">参数预设</button>
             <button id="closeHeat" class="close" title="关闭"><svg class="ico"><use href="#i-close"/></svg></button>
           </div>
         </header>
@@ -683,13 +687,13 @@
   <div id="importModal" class="pipe-modal hidden" role="dialog" aria-modal="true" aria-labelledby="importTitle">
     <div class="pipe-modal-box import-modal-box">
       <header class="panel-head">
-        <h3 id="importTitle">导入离线工况</h3>
+        <h3 id="importTitle">离线解析 bkp 文件</h3>
         <button id="importClose" class="close" type="button" title="关闭,不导入">
           <svg class="ico" aria-hidden="true"><use href="#i-close"/></svg>
         </button>
       </header>
       <p class="pipe-class-hint">
-        支持已运行的 Aspen <code>.bkp</code> 备份,或分层 <code>CSV / ZIP / Excel(.xlsx)</code> 模板。
+        支持在 Aspen 中「另存为」得到的 <code>.bkp</code> 文件,或 <code>CSV / ZIP / Excel(.xlsx)</code> 表格模板。
         文件只在本机解析;预览通过后点「确认导入」才写入工况库,缺失的物理量保持为空,不补 0。
       </p>
       <div class="import-pick">
@@ -698,13 +702,13 @@
           <input id="importFile" type="file" accept=".bkp,.csv,.zip,.xlsx">
         </label>
         <label class="import-field">
-          <span>或填本机绝对路径</span>
+          <span>或填写电脑上的文件路径</span>
           <input id="importPath" type="text" placeholder="例如 D:\...\case.bkp" spellcheck="false" autocomplete="off">
         </label>
       </div>
       <label class="import-check">
         <input id="importInheritPv" type="checkbox" checked>
-        <span>沿用同名模型历史工况的泵 p_v 手填值</span>
+        <span>沿用同名模型旧数据的泵 p_v(泡点压力)手填值</span>
       </label>
       <div class="import-actions">
         <span class="muted" id="importMsg" role="status" aria-live="polite"></span>
@@ -753,7 +757,7 @@
         <tbody>
           <tr><td><code>PBUB</code> 泡点压力</td><td>bar</td><td>泵 p_v、NPSHₐ、汽蚀判定</td><td>p_v 留空;泵页可手填</td></tr>
           <tr><td><code>MUMX</code> 混合物粘度</td><td>cP</td><td>管道 Re 与沿程阻力;换热 Re / Pr 与膜系数;泵管路阻力</td><td>阻力与 h 缺项</td></tr>
-          <tr><td><code>CPMX</code> 混合物定压比热</td><td>cal/mol-K(摩尔基)</td><td>换热 cp → Pr、膜系数 h、需求面积 A_req</td><td>L2 仅给几何与面积</td></tr>
+          <tr><td><code>CPMX</code> 混合物定压比热</td><td>cal/mol-K(摩尔基)</td><td>换热 cp → Pr、膜系数 h、需求面积 A_req</td><td>规格初选仅给几何与面积</td></tr>
           <tr><td><code>KMX</code> 混合物热导</td><td>kcal-m/hr-sqm-K</td><td>换热 λ → Pr、膜系数 h</td><td>同上</td></tr>
           <tr><td><code>PL</code> 液相压力</td><td>bar</td><td>旧布局的 p_v 备用路径;p_v 以 PBUB 为准</td><td>不影响 PBUB 读数</td></tr>
         </tbody>
@@ -789,6 +793,6 @@
   <!-- 单一模块入口:依赖由 import 决定,不依赖 <script> 顺序。
        静态文件已下发 Cache-Control: no-store,无需手工缓存串。 -->
   <script type="module" src="/static/app.js"></script>
-  <div id="heatConfigPanel" class="heat-config hidden" role="dialog" aria-modal="true" aria-label="换热器默认参数库"></div>
+  <div id="heatConfigPanel" class="heat-config hidden" role="dialog" aria-modal="true" aria-label="参数预设(默认参数库)"></div>
 </body>
 </html>

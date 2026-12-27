@@ -2,12 +2,13 @@
 
 五态
 ----
-* `blocked` —— L1 已拦截(相变/温度交叉/多股…),L2 不越界重算;
-* `unknown` —— 缺关键数据(物性、流量、负荷、ΔTm、U),不给结论;
-* `fail`    —— 简捷计算明确不过(压降超允许、面积不足);
-* `reference` —— 算得出但**含任意假设输入**(公用工程预设 / F 未定 / cp 反推、
-               标准表 partial、人工覆盖几何、Re 超关联式下限…),只能当参考;
-* `pass`    —— 全部输入是实测、压降与面积都过。**只有这一态能写"简捷通过"**,
+* `blocked` —— L1 已拦截(相变/温差退化/温度交叉/多股…),L2 不越界重算;
+* `unknown` —— 缺关键数据(物性、流量、负荷、ΔTm、U),或非豁免侧压降/允许压降缺失,
+               不给通过结论也不进推荐;
+* `fail`    —— 简捷计算明确不过(压降超允许、含裕量面积不足、F_T 不成立);
+* `reference` —— 算得出但含假设或封顶告警(公用工程预设、污垢未选档、cp 反推、人工几何、
+               流速/ Re 超关联式或建议区间等),只能当参考;
+* `pass`    —— 全部输入齐备且无假设,非豁免侧压降与含裕量面积都过。**只有这一态能写"简捷通过"**,
                且必须在台账里同时注明"未做 EDR rating"。
 
 为什么把"假设"顶到 reference
@@ -65,7 +66,21 @@ NOTE_TEXT = {
         "该侧膜系数需按冷凝/沸腾关联式由 EDR 计算"
     ),
     "U_BASIS": "缺管内径 / 壁厚:U 未按 d_o/d_i 折算,量级可能偏差 20% 以上",
+    "DP_ALLOW_UNKNOWN": "允许压降未确定(缺操作压力或未填允许压降):压降校核未完成",
+    "SHELL_PASSES": "壳体非单壳程(E):F_T 与 Kern 壳程关联式仅按单壳程粗算",
+    "TUBE_VELOCITY": "管程流速超出建议区间 0.5–1.5 m/s(可能冲蚀或偏流)",
+    "H_OUT_OF_RANGE": "膜系数超出 20–20000 W/(m²·K)合理区间:物性或流量可能异常",
+    "U_MISMATCH": "反算 U 与几何计算 U 偏差超过 30%:仅作参考",
 }
+
+#: 不判 fail、但把「简捷通过」封顶为 reference 的候选告警码
+CAP_WARNINGS = (
+    "LOW_RE",
+    "U_BASIS",
+    "TUBE_VELOCITY",
+    "H_OUT_OF_RANGE",
+    "SHELL_PASSES",
+)
 
 #: 面积比阈值:低于这个算不足(仅对照),高于这个算偏保守(方案 §7.2)
 AREA_SHORT_RATIO = 0.98
@@ -134,6 +149,19 @@ def assumptions_for(
         out.append("标准表不是完整 ok 状态")
     if geom_source == "manual":
         out.append("几何为人工覆盖")
+    if "fouling" in case:
+        f = case.get("fouling") or {}
+        if f.get("tube") is None or f.get("shell") is None:
+            label = "管/壳程污垢热阻未选档:当前按未计污垢估算,选定污垢档后方可判简捷通过"
+            if label not in out:
+                out.append(label)
+    sides = case.get("sides") or {}
+    for key in ("hot", "cold", "process"):
+        side = sides.get(key)
+        if side and (side.get("vap_in") is None or side.get("vap_out") is None):
+            label = f"{key} 侧汽化率未取得:按单相估算膜系数"
+            if label not in out:
+                out.append(label)
     return out
 
 
@@ -152,7 +180,8 @@ def judge(
     checks: dict = {}
     notes: list[str] = []
     reasons: list[dict] = []
-    warnings: list[str] = list((cand.get("tube") or {}).get("warnings") or [])
+    warnings: list[str] = list(cand.get("warnings") or [])
+    warnings.extend((cand.get("tube") or {}).get("warnings") or [])
     warnings.extend((cand.get("shell") or {}).get("warnings") or [])
 
     blocked = (case.get("verdict") == "blocked") if case_blocked is None else case_blocked
@@ -232,13 +261,20 @@ def judge(
         if f_bad:
             warnings.append(f_bad)
 
-    # 压降
+    # 压降:简捷冷凝估算侧(dp_bar=None)由冷凝假设封顶 reference,豁免硬压降值;
+    # 其余侧压降值或允许压降缺失都算「校核未完成」,不能给 pass / 推荐。
     allow_t = _num(((case.get("design") or {}).get("tube") or {}).get("dp_allow_bar"))
     allow_s = _num(((case.get("design") or {}).get("shell") or {}).get("dp_allow_bar"))
     dp_t = _num(tube.get("dp_bar"))
     dp_s = _num(shell.get("dp_bar"))
-    checks["dp_tube"] = _ratio_check(dp_t, allow_t, "DP_TUBE", notes, reasons)
-    checks["dp_shell"] = _ratio_check(dp_s, allow_s, "DP_SHELL", notes, reasons)
+    cond_t = bool(tube.get("condensing")) or tube.get("nusselt_regime") == "condensing"
+    cond_s = bool(shell.get("condensing")) or shell.get("nusselt_regime") == "condensing"
+    checks["dp_tube"] = _ratio_check(
+        dp_t, allow_t, "DP_TUBE", notes, reasons, exempt=cond_t, label="管程"
+    )
+    checks["dp_shell"] = _ratio_check(
+        dp_s, allow_s, "DP_SHELL", notes, reasons, exempt=cond_s, label="壳程"
+    )
 
     # 面积:A_std vs A_need(本条几何的真实需求面积)为准;A_req 只作对照。
     # 不能用 L1 经验 U 估出的 A_req 去否决 L2 按物性算出的结果。
@@ -307,12 +343,37 @@ def judge(
             "warnings": warnings,
         }
 
-    # 关联式超范围 / U 未折算:算得出但只能当参考
-    caps = [code for code in ("LOW_RE", "U_BASIS") if code in warnings]
+    dp_incomplete = any(
+        not exempt and (value is None or allow is None or allow <= 0)
+        for exempt, value, allow in (
+            (cond_t, dp_t, allow_t),
+            (cond_s, dp_s, allow_s),
+        )
+    )
+    if need_ratio is None or dp_incomplete:
+        _reason(
+            notes,
+            reasons,
+            "L2_CHECK_INCOMPLETE",
+            "压降或需求面积校核未完成,不给通过结论",
+            "unknown",
+        )
+        return {
+            "verdict": "unknown",
+            "text": VERDICT_TEXT["unknown"],
+            "notes": notes,
+            "reasons": reasons,
+            "checks": checks,
+            "warnings": list(dict.fromkeys(warnings)),
+        }
+
+    # 关联式超范围 / 流速区间外 / U 未折算:算得出但只能当参考
+    caps = [code for code in CAP_WARNINGS if code in warnings]
     if assumptions or caps:
         for code in caps:
-            _reason(notes, reasons, code, NOTE_TEXT[code], "cap")
-        _reason(notes, reasons, "ASSUMED_INPUT", NOTE_TEXT["ASSUMED_INPUT"], "cap")
+            _reason(notes, reasons, code, NOTE_TEXT.get(code, code), "cap")
+        if assumptions:
+            _reason(notes, reasons, "ASSUMED_INPUT", NOTE_TEXT["ASSUMED_INPUT"], "cap")
         return {
             "verdict": "reference",
             "text": VERDICT_TEXT["reference"],
@@ -344,12 +405,34 @@ def _unknown(reason: str, checks: dict, warnings: list[str]) -> dict:
     }
 
 
-def _ratio_check(value, allow, code: str, notes: list[str], reasons: list[dict]) -> dict:
-    """压降检查:{value, allow, ratio, over}。缺任一值 → over=None(不是失败)。"""
+def _ratio_check(
+    value,
+    allow,
+    code: str,
+    notes: list[str],
+    reasons: list[dict],
+    *,
+    exempt: bool = False,
+    label: str = "",
+) -> dict:
+    """压降检查:{value, allow, ratio, over, exempt}。非豁免侧缺值记 unknown 原因。"""
     v, a = _num(value), _num(allow)
-    if v is None or a is None or a <= 0:
-        _reason(notes, reasons, "DP_UNKNOWN", NOTE_TEXT["DP_UNKNOWN"])
-        return {"value": v, "allow": a, "ratio": None, "over": None}
+    if exempt:
+        return {"value": v, "allow": a, "ratio": None, "over": None, "exempt": True}
+    if v is None:
+        _reason(
+            notes, reasons, "DP_UNKNOWN", f"{label}压降未算出:{NOTE_TEXT['DP_UNKNOWN']}", "unknown"
+        )
+        return {"value": v, "allow": a, "ratio": None, "over": None, "exempt": False}
+    if a is None or a <= 0:
+        _reason(
+            notes,
+            reasons,
+            "DP_ALLOW_UNKNOWN",
+            f"{label}{NOTE_TEXT['DP_ALLOW_UNKNOWN']}",
+            "unknown",
+        )
+        return {"value": v, "allow": a, "ratio": None, "over": None, "exempt": False}
     ratio = v / a
     if ratio > 1.0:
         _reason(
@@ -360,7 +443,7 @@ def _ratio_check(value, allow, code: str, notes: list[str], reasons: list[dict])
             "fail",
             f"{v:.2f} bar / 允许 {a:.2f} bar({ratio:.2f}×)",
         )
-    return {"value": v, "allow": a, "ratio": round(ratio, 3), "over": ratio > 1.0}
+    return {"value": v, "allow": a, "ratio": round(ratio, 3), "over": ratio > 1.0, "exempt": False}
 
 
 def select(
@@ -369,10 +452,17 @@ def select(
     side_props: dict | None = None,
     std_state: str = "ok",
     geom_source=None,
-    limit: int = 8,
+    limit: int | None = 8,
+    selected_key: str | None = None,
+    assumptions: list[str] | None = None,
 ) -> dict:
-    """给所有候选判一遍并按"更值得推荐"排序。"""
-    assumptions = assumptions_for(case, side_props, std_state, geom_source)
+    """给全部候选判一遍,按「判定优先 → 面积需求比最接近 1」排序后再截断返回条数。
+
+    `counts` 与 `overall` 统计全部判定过的候选(不受 `limit` 截断影响);
+    `selected_key` 为人工已采用的标准行键,单独随 `selected` 返回,不篡改自动推荐。
+    """
+    if assumptions is None:
+        assumptions = assumptions_for(case, side_props, std_state, geom_source)
     judged = []
     for cand in candidates:
         verdict = judge(case, cand, assumptions)
@@ -388,23 +478,30 @@ def select(
     judged.sort(
         key=lambda c: (
             VERDICT_RANK.get(c["verdict"], 9),
-            c.get("area_need_ratio") if c.get("area_need_ratio") is not None else 9,
-            c.get("area_ratio") if c.get("area_ratio") is not None else 9,
+            geometry._closeness_key(c),
         )
     )
-    kept = judged[:limit]
-    recommended = next((c for c in kept if c["verdict"] in ("pass", "reference")), None)
+    kept = judged[:limit] if limit is not None else judged
+    recommended = next((c for c in judged if c["verdict"] in ("pass", "reference")), None)
+    selected = next(
+        (c for c in judged if selected_key and c.get("std_row_key") == selected_key), None
+    )
+    if selected is not None:
+        selected = dict(selected, selected=True)
     counts = {}
-    for item in kept:
+    for item in judged:
         counts[item["verdict"]] = counts.get(item["verdict"], 0) + 1
-    overall = _overall(case, kept, assumptions)
+    overall = _overall(case, judged, assumptions)
 
     return {
         "candidates": kept,
         "recommended_key": recommended.get("std_row_key") if recommended else None,
         "recommended": recommended,
+        "selected_key": selected_key if selected is not None else None,
+        "selected": selected,
         "assumptions": assumptions,
         "counts": counts,
+        "total_judged": len(judged),
         "verdict": overall,
         "verdict_text": VERDICT_TEXT[overall],
     }
@@ -435,29 +532,71 @@ def evaluate(
     `stored` 是 `hx_design` 的一行,用于取人工覆盖的几何与 `geom_source`。
     """
     stored = stored or {}
-    geo = geometry.candidates(case, side_props, snap, limit)
+    # 先对全部符合组合表的行做 L2 计算与判定,再按推荐顺序截断前 limit 条。
+    geo = geometry.candidates(case, side_props, snap, limit=None)
     state = (snap or standards.snapshot()).state
+    geom_source = stored.get("geom_source")
+    base_assumptions = assumptions_for(case, side_props, state, geom_source=None)
+    shell_code = str(stored.get("shell_code") or "E").upper()
+    selected_std_key = (
+        stored.get("std_row_key")
+        if geom_source == "standard" and stored.get("geom_tube_od_mm")
+        else None
+    )
     judged = select(
         case,
         geo.get("candidates") or [],
         side_props,
         std_state=state,
-        geom_source=stored.get("geom_source"),
+        geom_source=None,
         limit=limit,
+        selected_key=selected_std_key,
+        assumptions=base_assumptions,
     )
+    # 若已选标准行落在前 limit 之外,也保留在展示列表首位附近的 selected 字段中。
+    selected = judged.get("selected")
     geo.update(judged)
+    geo["shell_code"] = shell_code
+    if shell_code != "E" and selected is not None:
+        selected = dict(selected, shell_passes_supported=False)
 
     manual = None
+    manual_assumptions = list(base_assumptions)
     if stored.get("geom_source") == "manual":
         geom = {k[5:]: v for k, v in stored.items() if k.startswith("geom_")}
         geom["area_nominal_m2"] = stored.get("area_nominal_m2")
         manual = geometry.manual_candidate(case, geom, side_props)
         if manual:
-            verdict = judge(case, manual, geo.get("assumptions") or [])
-            manual.update(verdict)
-            manual["std_row_key"] = stored.get("std_row_key")
+            if shell_code != "E":
+                manual["shell_passes_supported"] = False
+            else:
+                manual["shell_passes_supported"] = True
+            manual["geom_source"] = "manual"
+            if "几何为人工覆盖" not in manual_assumptions:
+                manual_assumptions.append("几何为人工覆盖")
+            verdict = judge(case, manual, manual_assumptions)
+            # 与 select() 里标准候选的键结构保持一致(judge 文本键是 text 而非 verdict_text)
+            manual["verdict"] = verdict["verdict"]
+            manual["verdict_text"] = verdict["text"]
+            manual["notes"] = verdict["notes"]
+            manual["reasons"] = verdict["reasons"]
+            manual["checks"] = verdict["checks"]
+            manual["warnings"] = verdict["warnings"]
+            manual["std_row_key"] = None
             manual["selected"] = True
+            manual["assumptions"] = manual_assumptions
     geo["manual"] = manual
+
+    # 设备级结论:已选几何(人工或采用的标准行)优先;未选几何时取全量候选最佳态。
+    if manual is not None and manual.get("verdict"):
+        geo["selected"] = manual
+        geo["selected_key"] = manual.get("std_row_key")
+        geo["verdict"] = manual["verdict"]
+        geo["verdict_text"] = manual["verdict_text"]
+        geo["assumptions"] = manual.get("assumptions") or manual_assumptions
+    elif selected is not None:
+        geo["verdict"] = selected["verdict"]
+        geo["verdict_text"] = selected["verdict_text"]
     return geo
 
 

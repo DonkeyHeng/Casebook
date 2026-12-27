@@ -9,7 +9,7 @@
 
 | 内容 | 是什么 | 丢失的后果 |
 | --- | --- | --- |
-| `cases.db` | 全部历史工况：流股、设备、塔板剖面、连接关系、管路与泵的选型记录、换热器设计与选型记录、工况来源信息 | 历史工况全部丢失，只能回 Aspen 重新读取 |
+| `cases.db` | 全部历史工况：流股、设备、塔板剖面、连接关系、管路与泵的选型记录、换热器设计与选型记录、导入的厂商泵曲线库、工况来源信息 | 历史工况、泵台账与已导入的厂商曲线库丢失，只能重新导入或读取 |
 | `config/` | 本机配置：`sections.json`（衡算报告确认过的工段边界，含真实位号）、`piping-classes.json`（管道页「等级表」保存的规则） | 回到默认：工段按设备名自动推草稿，管道等级表为空 |
 
 - **备份**：先停止 Casebook（关闭桌面窗口，或停掉源码模式的服务），把 `cases.db` 与 `config/` 整个复制到别处即可。`cases.db` 是单文件库，没有额外的日志文件。
@@ -21,6 +21,7 @@
 在首页「标准表」导入的 CSV 不在 `cases.db` 里，而是写在本目录的 `preview/` 下（管路 3 张、换热 2 张）。
 备份时把 `preview/std/`（管路）与 `preview/hx-std/`（换热）一并复制；丢了也不必重建数据 ——
 重新在首页「标准表」导入同一批 CSV 即可恢复，内置的常用数值始终可用。
+用户导入的厂商曲线写入 `cases.db` 的曲线库表，随上面的 `cases.db` 备份一起带走；未导入过时程序直接只读回退 `datasets/pump/` 里的内置中联官网表（不写入 `cases.db`），点「清空曲线库」后写入停用标记、不再自动回退。
 
 ## 可以放心删除的缓存与临时文件
 
@@ -50,7 +51,7 @@
 
 | 路径 | 说明 |
 | --- | --- |
-| `cases.db` | SQLite 工况库（共 15 张表，以 `app/store/db/schema.py` 的 `CREATE TABLE` 为准）。主表 `cases` / `streams` / `stream_components` / `components` / `component_cas` / `blocks` / `column_stages` / `connections`；管路与泵 `pipe_run`（两侧管段 L / Σζ / 人工 DN，带版本号）、`pipe_setting`（管道页参数）、`pump_selection`（选型台账）、`pump_design`（旧版兼容）；换热器 `hx_design`（设计输入）、`hx_selection`（选型台账）、`hx_props`（按需读取并缓存的四端流股物性）。`cases` 另含 `model_hash`（模型内容 sha256，老库补列为 NULL 时退回文件名键）与来源列 `source_kind` / `source_json`（见下） |
+| `cases.db` | SQLite 工况库（共 17 张业务表，以 `app/store/db/schema.py` 的 `CREATE TABLE` 为准）。主表 `cases` / `streams` / `stream_components` / `components` / `component_cas` / `blocks` / `column_stages` / `connections`；管路与泵 `pipe_run`（两侧管段 L / Σζ / 人工 DN，带版本号）、`pipe_setting`（管道页参数）、`pump_selection`（选型台账与 NPSH 基准/液面压力/调节阀及设备压降输入）、`pump_design`（旧版兼容）、`pump_catalog_meta` 与 `pump_catalog_point`（全局一份的厂商曲线库元信息与离散点，单事务整体替换）；换热器 `hx_design`（设计输入，含 `utility_p_op_bar`）、`hx_selection`（选型台账）、`hx_props`（按需读取并缓存的四端流股物性）。`cases` 另含 `model_hash`（模型内容 sha256，老库补列为 NULL 时退回文件名键）与来源列 `source_kind` / `source_json`（见下） |
 | `config/` | `sections.json`（工段边界，含真实位号）与 `piping-classes.json`（管道等级表，导入后才有） |
 | `preview/std/docx/*.csv` | 老位置的三张管路标准表 CSV；没有版本指针时从这里读取（**丢了要重新录入**，见 [`docs/pipe-standards-index.md`](../docs/pipe-standards-index.md)） |
 | `preview/std/versions/<时间戳>/` + `preview/std/current.txt` | 新导入走版本化目录：每次导入一整套 CSV，`current.txt` 指向当前生效版本，避免新旧表混用 |

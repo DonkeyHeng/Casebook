@@ -607,6 +607,7 @@ def test_hx_l2_rating_states() -> None:
                 "mass_flow_kgh": 80000,
                 "vol_flow_m3h": 88,
                 "vap_in": 0,
+                "vap_out": 0,
             },
             "cold": {
                 "t_in_c": 30,
@@ -614,6 +615,7 @@ def test_hx_l2_rating_states() -> None:
                 "mass_flow_kgh": 120000,
                 "vol_flow_m3h": 120,
                 "vap_in": 0,
+                "vap_out": 0,
             },
         },
         "lmtd": {"used_c": 47.0, "f": 1.0},
@@ -627,15 +629,14 @@ def test_hx_l2_rating_states() -> None:
         "cold": {"mu_cp": 1.2, "cp_jkgk": 4180, "k_wmk": 0.62, "source": {"cp": "aspen"}},
     }
     l2 = geometry.candidates(case, props, snap)
-    check_eq("只保留覆盖 A_req 的标准行", len(l2["candidates"]), 1)
-    cand = l2["candidates"][0]
-    check_eq("候选就是 400/19/3000", cand["std_row_key"], "400|19|25|1|3000")
+    check_eq("不按经验 A_req 预筛,两条标准行都参与计算", len(l2["candidates"]), 2)
+    cand = next(c for c in l2["candidates"] if c["std_row_key"] == "400|19|25|1|3000")
 
     # 用本条几何算出的 UA 反推一个"面积刚好六成"的负荷:让 pass 有可达性
     ua = cand["u_dirty_wm2k"] * cand["dt_eff_c"]
     case = {**case, "duty_kw": round(0.6 * cand["area_std_m2"] * ua / 1000.0, 1)}
     l2 = geometry.candidates(case, props, snap)
-    cand = l2["candidates"][0]
+    cand = next(c for c in l2["candidates"] if c["std_row_key"] == "400|19|25|1|3000")
     check_close("需求面积约为公称面积 60%", cand["area_need_ratio"], 0.6, 0.02)
 
     verdict = rating.judge(case, cand, [])
@@ -1298,6 +1299,666 @@ def test_hx_l2_api_detail() -> None:
             "合格" not in str(payload.get("l2", {}).get("verdict_text", "")),
             str(payload.get("l2", {}).get("verdict_text")),
         )
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def _hx_clean_pass_fixture():
+    """构造一条无假设、面积与压降都过的单相 L2 用例(供新增门禁测试复用)。"""
+    from app.design.heat import geometry, rating, standards
+
+    snap = standards.Snapshot(
+        rows=(_make_row(400, 19, 25, 1, 3000, 174, 30.1),), passes=(), state="ok"
+    )
+    case = {
+        "duty_kw": 500.0,
+        "tube_fluid": "cold",
+        "tube_fluid_source": "user",
+        "verdict": "reference",
+        "warnings": [],
+        "sides": {
+            "hot": {
+                "t_in_c": 120,
+                "t_out_c": 80,
+                "mass_flow_kgh": 80000,
+                "vol_flow_m3h": 88,
+                "vap_in": 0,
+                "vap_out": 0,
+                "p_in_bar": 5.0,
+                "p_out_bar": 4.8,
+            },
+            "cold": {
+                "t_in_c": 30,
+                "t_out_c": 70,
+                "mass_flow_kgh": 120000,
+                "vol_flow_m3h": 120,
+                "vap_in": 0,
+                "vap_out": 0,
+                "p_in_bar": 3.0,
+                "p_out_bar": 2.8,
+            },
+        },
+        "lmtd": {"used_c": 47.0, "f": 1.0},
+        "area": {"required_m2": 30.0, "margin": 0.0},
+        "u": {"back_calc_wm2k": None},
+        "fouling": {
+            "tube": 0.0002,
+            "shell": 0.0004,
+            "tube_key": "a",
+            "shell_key": "b",
+            "complete": True,
+        },
+        "design": {
+            "tube": {"dp_allow_bar": 0.6, "p_design_bar": 3.0},
+            "shell": {"dp_allow_bar": 5.0, "p_design_bar": 5.5},
+        },
+    }
+    props = {
+        "hot": {
+            "mu_cp": 0.6,
+            "cp_jkgk": 2100,
+            "k_wmk": 0.14,
+            "source": {"cp": "aspen", "mu": "aspen", "k": "aspen"},
+        },
+        "cold": {
+            "mu_cp": 1.2,
+            "cp_jkgk": 4180,
+            "k_wmk": 0.62,
+            "source": {"cp": "aspen", "mu": "aspen", "k": "aspen"},
+        },
+    }
+    cand = geometry.candidates(case, props, snap)["candidates"][0]
+    duty = round(0.6 * cand["area_std_m2"] * cand["u_dirty_wm2k"] * cand["dt_eff_c"] / 1000.0, 1)
+    case = {**case, "duty_kw": duty}
+    cand = geometry.candidates(case, props, snap)["candidates"][0]
+    check_eq("前置条件:干净用例判 pass", rating.judge(case, cand, [])["verdict"], "pass")
+    return case, props, snap, cand
+
+
+def test_hx_heater_vol_flow_utility_pressure_and_migration(tmp_path) -> None:
+    """Heater 工艺侧补体积流量;公用工程压力驱动允许压降;老 hx_design 缺列自动补齐。"""
+    from app.design.heat import params
+    from app.store import db, heat_config
+    from app.store.db import schema
+
+    block = {
+        "name": "H1",
+        "type": "Heater",
+        "duty_kw": 1250,
+        "inlet_temp_c": 20,
+        "outlet_temp_c": 50,
+        "outlet_vap_frac": 0.0,
+        "util_t_in_c": 90,
+        "util_t_out_c": 70,
+        "util_type": "oil",
+        "util_id": "OIL",
+        "util_enth_in_kjkg": 400.0,
+        "util_enth_out_kjkg": 300.0,
+    }
+    conns = [
+        {"block": "H1", "stream": "PIN", "direction": "in", "side": ""},
+        {"block": "H1", "stream": "POUT", "direction": "out", "side": ""},
+    ]
+    streams = [
+        {
+            "name": "PIN",
+            "temperature_c": 20,
+            "vap_frac": 0.0,
+            "pressure_bar": 3.0,
+            "mass_flow_kgh": 60000,
+            "vol_flow_m3h": 65.0,
+            "stream_type": "MATERIAL",
+        },
+        {
+            "name": "POUT",
+            "temperature_c": 50,
+            "vap_frac": 0.0,
+            "pressure_bar": 2.8,
+            "mass_flow_kgh": 60000,
+            "vol_flow_m3h": 66.0,
+            "stream_type": "MATERIAL",
+        },
+    ]
+    s = params.build_sides(block, conns, streams)
+    check_eq("Heater 工艺侧体积流量取进口流股", s["process"]["vol_flow_m3h"], 65.0)
+
+    case_no_p = params.build_design(
+        block,
+        conns,
+        streams,
+        tube_fluid="process",
+        tube_fluid_source="user",
+        fouling_tube_key="organic-liquid",
+        fouling_shell_key="organic-liquid",
+    )
+    check("缺公用工程压力时其 dp_allow 为空", case_no_p["design"]["shell"]["dp_allow_bar"] is None)
+    case_p = params.build_design(
+        block,
+        conns,
+        streams,
+        tube_fluid="process",
+        tube_fluid_source="user",
+        utility_p_op_bar=4.0,
+        fouling_tube_key="organic-liquid",
+        fouling_shell_key="organic-liquid",
+    )
+    check_eq("公用工程压力写入操作压力", case_p["design"]["shell"]["p_op_bar"], 4.0)
+    check("公用工程设计压力算出", case_p["design"]["shell"]["p_design_bar"] is not None)
+    check("公用工程允许压降算出", case_p["design"]["shell"]["dp_allow_bar"] is not None)
+    check_close(
+        "公用工程允许压降按其自身 4 bar 绝压折算",
+        case_p["design"]["shell"]["dp_allow_bar"],
+        0.597,
+        1e-6,
+    )
+
+    check(
+        "utility-presets 可选 p_bar 校验通过",
+        heat_config.validate_config(
+            "utility-presets",
+            {"cw": {"t_in_c": 30, "t_out_c": 40, "phase": "liquid", "p_bar": 4.5}},
+        )
+        is None,
+    )
+    check(
+        "utility-presets 非法 p_bar 被拒",
+        heat_config.validate_config(
+            "utility-presets", {"cw": {"t_in_c": 30, "t_out_c": 40, "phase": "liquid", "p_bar": -1}}
+        )
+        is not None,
+    )
+
+    path = tmp_path / "hx-migrate.db"
+    conn = db.open_db(str(path))
+    try:
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(hx_design)")}
+        check("新库 hx_design 含 utility_p_op_bar", "utility_p_op_bar" in cols)
+        # 模拟老库缺该列,走 init_schema 的 _migrate 补回
+        conn.execute("ALTER TABLE hx_design DROP COLUMN utility_p_op_bar")
+        conn.commit()
+        schema.init_schema(conn)
+        cols2 = {r["name"] for r in conn.execute("PRAGMA table_info(hx_design)")}
+        check("老库迁移补回 utility_p_op_bar", "utility_p_op_bar" in cols2)
+        db.save_hx_design(conn, "k-hx", "H1", {"utility_p_op_bar": 4.0, "area_nominal_m2": 50.0})
+        row = db.get_hx_design(conn, "k-hx", "H1")
+        check_eq("保存公用工程压力", row["utility_p_op_bar"], 4.0)
+        db.save_hx_design(conn, "k-hx", "H1", {"utility_p_op_bar": None, "area_nominal_m2": None})
+        row2 = db.get_hx_design(conn, "k-hx", "H1")
+        check("清除后 utility_p_op_bar 落 NULL", row2["utility_p_op_bar"] is None)
+        check("清除后 area_nominal_m2 落 NULL", row2["area_nominal_m2"] is None)
+    finally:
+        conn.close()
+
+
+def test_hx_l2_dp_fouling_and_margin_guards() -> None:
+    """压降/允许压降缺失不给 pass 与推荐;污垢未选与流速超范围封顶 reference;裕量进硬判。"""
+    from app.design.heat import rating
+
+    case, props, _snap, cand = _hx_clean_pass_fixture()
+
+    # 1. 管程压降缺失 → unknown,select 不给推荐
+    c_dp_none = {**cand, "tube": {**cand["tube"], "dp_bar": None}}
+    v_dp = rating.judge(case, c_dp_none, [])
+    check_eq("管程 dp_bar 缺失判 unknown(即使无假设)", v_dp["verdict"], "unknown")
+    sel_dp = rating.select(case, [c_dp_none], props, "ok")
+    check(
+        "压降未算出时不给推荐规格",
+        sel_dp["recommended"] is None and sel_dp["recommended_key"] is None,
+    )
+
+    # 2. 允许压降缺失 → unknown
+    case_no_allow = {**case, "design": {**case["design"], "shell": {"dp_allow_bar": None}}}
+    check_eq("允许压降缺失判 unknown", rating.judge(case_no_allow, cand, [])["verdict"], "unknown")
+
+    # 3. 污垢未选档 → 封顶 reference 而非 pass
+    case_nf = {**case, "fouling": {"tube": None, "shell": 0.0004, "complete": False}}
+    assump_nf = rating.assumptions_for(case_nf, props, "ok")
+    check("污垢缺项写进假设清单", any("污垢" in a for a in assump_nf))
+    check_eq(
+        "污垢未选档封顶 reference", rating.judge(case_nf, cand, assump_nf)["verdict"], "reference"
+    )
+
+    # 4. 候选顶层 warnings(如 U_BASIS)与管程流速超范围都参与封顶
+    v_ub = rating.judge(case, {**cand, "warnings": ["U_BASIS"]}, [])
+    check_eq("候选顶层 U_BASIS 进入 judge 并封顶 reference", v_ub["verdict"], "reference")
+    c_fast = {
+        **cand,
+        "tube": {
+            **cand["tube"],
+            "velocity_ms": 2.4,
+            "warnings": [*(cand["tube"].get("warnings") or []), "TUBE_VELOCITY"],
+        },
+    }
+    check_eq("管程流速超区间封顶 reference", rating.judge(case, c_fast, [])["verdict"], "reference")
+
+    # 5. 用户 margin 进入 area_needed_m2 与 area_need_ratio;裕量过大也会判面积不足
+    from app.design.heat import geometry
+
+    case_m30 = {**case, "area": {**case["area"], "margin": 0.3}}
+    from app.design.heat import standards
+
+    snap1 = standards.Snapshot(
+        rows=(_make_row(400, 19, 25, 1, 3000, 174, 30.1),), passes=(), state="ok"
+    )
+    cm30 = geometry.candidates(case_m30, props, snap1)["candidates"][0]
+    check_close(
+        "面积需求含 30% 裕量",
+        cm30["area_needed_m2"],
+        round(cm30["area_physical_m2"] * 1.3, 1),
+        0.11,
+    )
+    check("含裕量需求比高于物理需求比", cm30["area_need_ratio"] > cand["area_need_ratio"])
+    case_m100 = {**case, "area": {**case["area"], "margin": 1.0}}
+    cm100 = geometry.candidates(case_m100, props, snap1)["candidates"][0]
+    check_eq(
+        "30%→100% 裕量放大后面积不足判 fail", rating.judge(case_m100, cm100, [])["verdict"], "fail"
+    )
+
+
+def test_hx_l2_judges_all_before_limit_and_closest_to_one() -> None:
+    """同级 pass 按面积需求比接近 1 排序;counts/total_judged 统计全部判定而非截断后的前 N 条。"""
+    from app.design.heat import rating
+
+    case, props, _snap, cand = _hx_clean_pass_fixture()
+    c_big = {**cand, "std_row_key": "BIG", "area_need_ratio": 0.55, "area_ratio": 1.8}
+    c_fit = {**cand, "std_row_key": "FIT", "area_need_ratio": 0.95, "area_ratio": 1.05}
+    sel = rating.select(case, [c_big, c_fit], props, "ok", limit=1)
+    check_eq("limit=1 只展示 1 条", len(sel["candidates"]), 1)
+    check_eq("推荐面积最接近需求(而非最偏大)的那条", sel["recommended_key"], "FIT")
+    check_eq("counts 统计全部判定候选", sum(sel["counts"].values()), 2)
+    check_eq("total_judged 为全量候选数", sel["total_judged"], 2)
+
+    # 选定已采用标准行时设备级结论跟随该条,不改写自动 recommended_key
+    c_fit_fail = {**c_fit, "tube": {**c_fit["tube"], "dp_bar": 99.0}}
+    sel2 = rating.select(case, [c_big, c_fit_fail], props, "ok", selected_key="FIT")
+    check_eq("选定行压降超限记录为 fail", sel2["selected"]["verdict"], "fail")
+
+
+def test_hx_adopted_geometry_exports_and_dittus_exponent(tmp_path) -> None:
+    """采用标准行后仍 pass;编码回退用同一份几何;失败候选不冒充导出;冷热指数按温变。"""
+    from app.design.heat import assemble, geometry, params, rating
+    from app.export import heat as heat_export
+    from app.export import hx_schedule
+
+    case, props, snap, cand = _hx_clean_pass_fixture()
+    stored = {
+        "geom_source": "standard",
+        "std_row_key": cand["std_row_key"],
+        "geom_shell_id_mm": cand["shell_id_mm"],
+        "geom_tube_od_mm": cand["tube_od_mm"],
+        "geom_tube_wall_mm": cand["tube_wall_mm"],
+        "geom_tube_length_mm": cand["tube_length_mm"],
+        "geom_tube_passes": cand["tube_passes"],
+        "area_nominal_m2": cand["area_std_m2"],
+    }
+    ev = rating.evaluate(case, props, stored, snap=snap)
+    check_eq("采用标准行后设备级仍判 pass(不降级 reference)", ev["verdict"], "pass")
+    check_eq("selected 指向已采用标准行", ev["selected_key"], cand["std_row_key"])
+    check("自动推荐仍存在", ev["recommended_key"] is not None)
+
+    row = {
+        "block": "E1",
+        "type": "HeatX",
+        "case": case,
+        "design_row": {},
+        "selection": {},
+        "model_code": {},
+    }
+    vals = hx_schedule._row_values(row, rating.evaluate(case, props, {}, snap=snap))
+    code_expected = assemble.code_for_geometry(
+        case, {}, heat_export._selected_geometry(row, rating.evaluate(case, props, {}, snap=snap))
+    )
+    check("Word 型号编码回退 L2 推荐行后无 ? 占位", "?" not in vals[2], vals[2])
+    check_eq("Word 型号与 code_for_geometry 同源", vals[2], code_expected["code"])
+    check_close("Word 公称面积取 L2 推荐值", float(vals[3]), float(cand["area_std_m2"]), 1e-6)
+
+    # 只有 fail 候选且无 recommended:不拿第一条 fail 的几何充数
+    l2_fail_only = {"candidates": [dict(cand, verdict="fail")], "recommended": None}
+    vals_fail = hx_schedule._row_values(row, l2_fail_only)
+    check("无推荐时 Word 不用 fail 候选的公称面积", vals_fail[3] == "—", vals_fail[3])
+    check(
+        "无推荐时 EDR 结构行来源标未选几何",
+        heat_export._geometry_row(row, l2_fail_only, {})["来源"] == "未选几何",
+    )
+
+    # Dittus-Boelter 指数:Heater 工艺侧被加热(t_out > t_in)时用 0.4 而非 0.3
+    h_block = {
+        "name": "E2",
+        "type": "Heater",
+        "duty_kw": 500,
+        "inlet_temp_c": 20,
+        "outlet_temp_c": 60,
+        "outlet_vap_frac": 0.0,
+        "util_t_in_c": 120,
+        "util_t_out_c": 90,
+        "util_type": "oil",
+        "util_id": "OIL",
+    }
+    h_conns = [
+        {"block": "E2", "stream": "P1", "direction": "in", "side": ""},
+        {"block": "E2", "stream": "P2", "direction": "out", "side": ""},
+    ]
+    h_streams = [
+        {
+            "name": "P1",
+            "temperature_c": 20,
+            "pressure_bar": 4,
+            "mass_flow_kgh": 30000,
+            "vol_flow_m3h": 30,
+            "vap_frac": 0,
+            "stream_type": "MATERIAL",
+        },
+        {
+            "name": "P2",
+            "temperature_c": 60,
+            "pressure_bar": 3.8,
+            "mass_flow_kgh": 30000,
+            "vol_flow_m3h": 31,
+            "vap_frac": 0,
+            "stream_type": "MATERIAL",
+        },
+    ]
+    h_case = params.build_design(
+        h_block, h_conns, h_streams, tube_fluid="process", tube_fluid_source="user"
+    )
+    h_props = {
+        "process": {"mu_cp": 0.5, "cp_jkgk": 2000, "k_wmk": 0.6, "source": {"cp": "aspen"}},
+        "utility": {
+            "mu_cp": 1.0,
+            "cp_jkgk": 2000,
+            "k_wmk": 0.5,
+            "rho_kgm3": 850,
+            "source": {"cp": "aspen"},
+        },
+    }
+    gc = geometry.manual_candidate(
+        h_case,
+        {
+            "shell_id_mm": 300,
+            "tube_od_mm": 25,
+            "tube_wall_mm": 2.5,
+            "tube_length_mm": 3000,
+            "tube_passes": 1,
+            "tube_count": 40,
+            "area_nominal_m2": 20.0,
+            "tube_pitch_mm": 32,
+        },
+        h_props,
+    )
+    t_out = gc["tube"]
+    expected_nu = 0.023 * (t_out["reynolds"] ** 0.8) * (t_out["prandtl"] ** 0.4)
+    check_close("工艺侧被加热时 Nu 用 Pr^0.4", t_out["nusselt"], round(expected_nu, 2), 0.02)
+
+
+def test_hx_builtin_source_utility_matching_and_pressure() -> None:
+    """匹配内置源公用工程时温度与压力按源表填;不匹配或源表无压力时压力留空;手填压力优先。"""
+    from app.aspen import connect
+    from app.design.heat import data as hx_data
+    from app.design.heat import params
+
+    check("connect 支持 ROT 中的 .apt 模板 moniker", ".apt" in connect.MODEL_SUFFIXES)
+    check_eq("内置源表共 22 项(U-1..U-22)", len(hx_data.SOURCE_UTILITIES), 22)
+    by_key = {r["key"]: r for r in hx_data.SOURCE_UTILITIES}
+    check_close("U-2 压力 127 psia 换算 bar", by_key["U-2"]["p_op_bar"], 8.7563, 1e-6)
+    check_close("U-3 压力 572 psia 换算 bar", by_key["U-3"]["p_op_bar"], 39.438, 1e-6)
+    check_close("U-12 压力 1 atm 换算 bar", by_key["U-12"]["p_op_bar"], 1.01325, 1e-6)
+    check("U-1 源表本身未给压力数值", by_key["U-1"]["p_op_bar"] is None)
+
+    # 匹配函数:类型别名与方向区分
+    m_u2 = hx_data.match_source_utility("STEAM", 175.4, 173.8)
+    check("175.4/173.8 在容差内匹配 U-2", m_u2 is not None and m_u2["key"] == "U-2")
+    check(
+        "fluid=steam 小写也能匹配", hx_data.match_source_utility("steam", 175, 174)["key"] == "U-2"
+    )
+    check(
+        "fluid=air 归一 GENERAL 匹配 U-13 空气",
+        hx_data.match_source_utility("air", 30, 35)["key"] == "U-13",
+    )
+    check(
+        "同温差反方向(124→125)匹配蒸汽发生 U-14 而非 U-1",
+        hx_data.match_source_utility("STEAM", 124, 125)["key"] == "U-14",
+    )
+    check(
+        "自定义 247→246 中压蒸汽不匹配 U-3(差 3 ℃)",
+        hx_data.match_source_utility("STEAM", 247, 246) is None,
+    )
+    check(
+        "电加热 U-22 无温度不参与匹配",
+        hx_data.match_source_utility("ELECTRICITY", None, None) is None,
+    )
+
+    conns = [
+        {"block": "H1", "stream": "PIN", "direction": "in", "side": ""},
+        {"block": "H1", "stream": "POUT", "direction": "out", "side": ""},
+    ]
+    streams = [
+        {
+            "name": "PIN",
+            "temperature_c": 25.0,
+            "vap_frac": 0.0,
+            "pressure_bar": 40.0,
+            "mass_flow_kgh": 10000,
+            "vol_flow_m3h": 10.0,
+            "stream_type": "MATERIAL",
+        },
+        {
+            "name": "POUT",
+            "temperature_c": 140.0,
+            "vap_frac": 0.0,
+            "pressure_bar": 39.0,
+            "mass_flow_kgh": 10000,
+            "vol_flow_m3h": 10.2,
+            "stream_type": "MATERIAL",
+        },
+    ]
+
+    def build_with_util(t_in, t_out, fluid="steam", medium="STEAM", manual_p=None, tf="process"):
+        blk = {
+            "name": "H1",
+            "type": "Heater",
+            "duty_kw": 500.0,
+            "inlet_temp_c": 25.0,
+            "outlet_temp_c": 140.0,
+            "outlet_vap_frac": 0.0,
+            "util_t_in_c": t_in,
+            "util_t_out_c": t_out,
+            "util_type": fluid,
+            "util_medium": medium,
+            "util_id": "MS",
+            "util_enth_in_kjkg": 2800.0,
+            "util_enth_out_kjkg": 1000.0,
+        }
+        return params.build_design(
+            blk,
+            conns,
+            streams,
+            tube_fluid=tf,
+            tube_fluid_source="user",
+            utility_p_op_bar=manual_p,
+        )
+
+    # 1. 匹配 U-2 且源表有压力:温度按源表 175→174,压力自动填 8.7563 bar
+    c_u2 = build_with_util(175.4, 173.8)
+    u2 = c_u2["utility"]
+    check_eq("匹配 U-2 时温度按源表进口", u2["t_in_c"], 175.0)
+    check_eq("匹配 U-2 时温度按源表出口", u2["t_out_c"], 174.0)
+    check_eq("匹配 U-2 后公用工程操作压力取源表压力", u2["p_op_bar"], 8.7563)
+    check_eq("压力来源标记 builtin", u2["p_source"], "builtin")
+    check(
+        "源表压力补齐对应侧设计压力与允许压降",
+        c_u2["design"]["shell"]["p_design_bar"] is not None
+        and c_u2["design"]["shell"]["dp_allow_bar"] is not None,
+    )
+
+    # 2. 匹配 U-1 但源表无压力:温度按源表 125→124,压力留空 None
+    c_u1 = build_with_util(125.3, 124.2)
+    check_eq("匹配 U-1 温度按源表", c_u1["utility"]["t_in_c"], 125.0)
+    check("U-1 源表无压力时压力留空(None)", c_u1["utility"]["p_op_bar"] is None)
+    check("U-1 未手填压力时对应侧允许压降仍为空", c_u1["design"]["shell"]["dp_allow_bar"] is None)
+
+    # 3. 不匹配内置源(如用户改过的 MS 247→246):温度用 Aspen 值,压力留空
+    c_ms = build_with_util(247.0, 246.0, medium="STEAM")
+    check_eq("不匹配的 MS 温度保持 Aspen 247", c_ms["utility"]["t_in_c"], 247.0)
+    check("不匹配的 MS 压力留空", c_ms["utility"]["p_op_bar"] is None)
+    check_eq("不匹配的 MS 压力来源为空", c_ms["utility"]["p_source"], None)
+
+    # 4. 手填压力优先于内置源匹配压力
+    c_man = build_with_util(175.0, 174.0, manual_p=42.0)
+    check_eq("手填压力优先于源表压力", c_man["utility"]["p_op_bar"], 42.0)
+    check_eq("手填压力来源标记 manual", c_man["utility"]["p_source"], "manual")
+
+
+def test_hx_manual_geom_validation_and_autofill() -> None:
+    """自定义几何:后端参数校验拦截非法尺寸;pitch/面积留空自动估算;baffle 覆盖生效。"""
+    from app.api.routes.heat import validate_geom_source
+    from app.design.heat import geometry, rating
+
+    case, props, _snap, _cand = _hx_clean_pass_fixture()
+    base = {
+        "geom_source": "manual",
+        "geom_shell_id_mm": 500,
+        "geom_tube_od_mm": 25,
+        "geom_tube_wall_mm": 2.5,
+        "geom_tube_length_mm": 4000,
+        "geom_tube_passes": 2,
+        "geom_tube_count": 80,
+    }
+    check_eq("合法自定义几何通过校验", validate_geom_source(dict(base)), None)
+
+    bad_wall = dict(base, geom_tube_wall_mm=12.5)
+    check("壁厚使内径为负被拒", validate_geom_source(bad_wall) is not None)
+    bad_pitch = dict(base, geom_tube_pitch_mm=24)
+    check("管心距不大于外径被拒", validate_geom_source(bad_pitch) is not None)
+    bad_passes = dict(base, geom_tube_passes=1.5)
+    check("非整数管程被拒", validate_geom_source(bad_passes) is not None)
+    bad_arr = dict(base, geom_arrangement="circle")
+    check("非法排列方式被拒", validate_geom_source(bad_arr) is not None)
+    bad_src = dict(base, geom_source="weird")
+    check("未知 geom_source 被拒", validate_geom_source(bad_src) is not None)
+    with_key = dict(base, std_row_key="325|25|32|1|2000")
+    validate_geom_source(with_key)
+    check_eq("manual 保存清掉旧标准行键", with_key.get("std_row_key"), None)
+
+    geom_in = {k[5:]: v for k, v in base.items() if k.startswith("geom_")}
+    mc = geometry.manual_candidate(case, geom_in, props)
+    check("manual_candidate 可算出结果", mc is not None)
+    check_close(
+        "管心距留空按 1.25×外径估算(31.25 舍入到 0.1 为 31.2)",
+        mc["tube_pitch_mm"],
+        31.2,
+        0.01,
+    )
+    expected_area = math.pi * 0.025 * ((4000 - 60) / 1000) * 80
+    check_close("面积留空按管外表面积扣管板估算", mc["area_std_m2"], round(expected_area, 2), 1e-6)
+    check_eq("未填折流板间距走壳径默认", mc["shell"]["baffle_mm"], mc["baffle_mm"])
+
+    mc_b = geometry.manual_candidate(case, {**geom_in, "baffle_spacing_mm": 150}, props)
+    check_close("手填折流板间距传入壳程水力", mc_b["shell"]["baffle_mm"], 150, 1e-6)
+
+    stored = {**base, "area_nominal_m2": mc["area_std_m2"], "std_row_key": None}
+    ev = rating.evaluate(case, props, stored=stored, limit=None)
+    check("详情 manual 校核非空", ev.get("manual") is not None)
+    check_eq(
+        "manual 生效时设备级 selected 跟随 manual",
+        ev["selected"].get("geom_source"),
+        "manual",
+    )
+    check("manual 不残留标准行键", ev["manual"].get("std_row_key") is None)
+    check("manual 带人工覆盖假设", "几何为人工覆盖" in (ev.get("assumptions") or []))
+
+
+def test_hx_l2_detail_returns_all_and_manual_save_api() -> None:
+    """HTTP 集成:详情返回全部判定标准行;POST 自定义几何入库并体现在详情 manual,非法尺寸 400。"""
+    import json
+    import threading
+    import urllib.error
+    import urllib.request
+    from http.server import ThreadingHTTPServer
+
+    from app.api import server as srv
+
+    sample_copy = scratch_dir("hx-manual-api") / "sample.db"
+    shutil.copyfile("samples/case-23-error.db", sample_copy)
+    sample = str(sample_copy)
+    handler_cls = type("HxManualProbeHandler", (srv.Handler,), {"db_path": sample})
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler_cls)
+    base_url = f"http://127.0.0.1:{httpd.server_address[1]}"
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+
+    def req(method, path, body=None):
+        headers = {"X-Casebook-Client": "1"}
+        data = None
+        if body is not None:
+            data = json.dumps(body).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        r = urllib.request.Request(base_url + path, data=data, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(r, timeout=90) as resp:
+                return resp.status, json.loads(resp.read())
+        except urllib.error.HTTPError as exc:
+            raw = exc.read().decode("utf-8", errors="replace")
+            try:
+                payload = json.loads(raw)
+            except ValueError:
+                payload = {"error": raw}
+            return exc.code, payload
+
+    try:
+        import sqlite3
+
+        conn = sqlite3.connect(sample)
+        cid = conn.execute("SELECT id FROM cases ORDER BY id LIMIT 1").fetchone()[0]
+        block_row = conn.execute(
+            "SELECT name FROM blocks WHERE case_id=? AND type='HeatX' LIMIT 1", (cid,)
+        ).fetchone()
+        conn.close()
+        if not block_row:
+            check("样本库无 HeatX,跳过自定义几何 API 集成", True)
+            return
+        block = block_row[0]
+        path = f"/api/cases/{cid}/heat/{block}"
+
+        st, detail0 = req("GET", path)
+        check_eq("自定义几何前详情 200", st, 200)
+        l2_0 = detail0.get("l2") or {}
+        check_eq(
+            "详情 candidates 返回全部判定行(不再截断 8 条)",
+            len(l2_0.get("candidates") or []),
+            l2_0.get("total_judged") if (l2_0.get("total_judged") or 0) > 0 else 0,
+        )
+
+        payload = {
+            "geom_source": "manual",
+            "geom_shell_id_mm": 600,
+            "geom_tube_od_mm": 19,
+            "geom_tube_wall_mm": 2.0,
+            "geom_tube_length_mm": 4500,
+            "geom_tube_passes": 2,
+            "geom_tube_count": 120,
+            "geom_arrangement": "triangular",
+        }
+        st_ok, body_ok = req("POST", path + "/design", payload)
+        check_eq("保存合法自定义几何 200", st_ok, 200)
+        check("返回 ok", body_ok.get("ok") is True, str(body_ok))
+
+        st_d, detail1 = req("GET", path)
+        check_eq("保存后详情 200", st_d, 200)
+        m1 = detail1.get("manual") or {}
+        check("详情 manual 非空", bool(m1), str(list(detail1)))
+        check_eq("详情 manual 管根数与填写一致", m1.get("tube_count"), 120)
+        check_eq("manual 公称面积自动估算大于 0", (m1.get("area_std_m2") or 0) > 0, True)
+        sel1 = (detail1.get("l2") or {}).get("selected") or {}
+        check_eq("设备级 selected 已切到人工覆盖", sel1.get("geom_source"), "manual")
+
+        st_bad, body_bad = req("POST", path + "/design", {**payload, "geom_tube_wall_mm": 10.0})
+        check_eq("壁厚过大 HTTP 400", st_bad, 400)
+        check("400 返回中文错误原因", "壁厚" in str(body_bad.get("error") or ""), str(body_bad))
+
+        st_clr, _ = req("POST", path + "/design", {"geom_source": None, "area_nominal_m2": None})
+        check_eq("清除几何 200", st_clr, 200)
+        _, detail2 = req("GET", path)
+        check_eq("清除后 manual 为空", detail2.get("manual"), None)
     finally:
         httpd.shutdown()
         httpd.server_close()

@@ -19,8 +19,11 @@
 | 管路材料许用应力 | GB/T 20801.1-2025 表 B.1 | 常用牌号、31 个温度档（40–900 ℃） |
 | 换热器标准系列 | GB/T 28712.2-2023 表 5 / 表 7 | DN / 管径 / 管心距 / 管程 / 管长 / 管数 / 面积 |
 | 组分中文名 | Wikidata（CC0） | 约 1.76 万条 CAS 号 → 中文名，用于流股组成页显示 |
+| 泵选型列表（官网公开数据） | 长沙中联泵业官网「水泵选型」页 `https://www.cipump.com/sbxx.html` | 原始 9,011 行，清洗后 7,221 组型号规格、8,918 个性能点；用于泵选型库开箱自带 |
 
 具体行数与主键见 [`data-manifest.md`](data-manifest.md)。
+
+泵选型列表来自中联泵业官网公开发布的产品参数，产品数据版权归原厂商所有；仅作选型参考，正式采购与终版设计以厂家最新样本与确认曲线为准。本机未导入自定义选型表时程序自动使用这份内置表（只读回退，不写本地库）；在泵面板手动导入自定义表会替换它，点「清空曲线库」则停用内置回退且不会自动恢复。
 
 ## 想补充冷门牌号或企业标准
 
@@ -41,7 +44,7 @@
 **不能。** 删掉后管道页与换热 L2 会退回「缺表」状态（不会以 0 强行计算），流股组成页
 也只剩 Aspen 原名可看，新用户开箱即用的能力就没有了。只想清掉自己导入的表，删
 `data/preview/std/` 与 `data/preview/hx-std/` 两个目录即可，内置数值不受影响；
-`datasets/` 本身不要动。
+`datasets/` 本身不要动。其中 `pump/zhonglian-pumps.csv` 若被删除，只会取消泵面板默认自带的中联官网选型列表（仍可手工导入 CSV/XLSX），不影响管道与换热器选型计算。
 
 ## 组分中文名表
 
@@ -54,7 +57,7 @@ CC0 公有领域），由 `tools/build_component_names.py` 生成。页面显示
 
 ## 合规边界
 
-这里的数值仅用于工程计算逻辑运行与学习交流，不含任何标准原文文本或受版权保护的图表；
+这里的数值仅用于工程计算逻辑运行与学习交流，不含任何标准原文文本、扫描页或版权图表；`pump/` 下为厂家公开发布的产品参数数据，版权归原厂商所有；
 不能替代现行有效的官方正版标准。详见仓库根目录 [`DISCLAIMER.md`](../DISCLAIMER.md)。
 
 ---
@@ -67,6 +70,7 @@ CC0 公有领域），由 `tools/build_component_names.py` 生成。页面显示
 
 - `app/design/pipe/data.py` 读 `datasets/pipe/`
 - `app/design/heat/standards.py` 读 `datasets/hx/`
+- `app/store/db/pump_catalog.py` 在未写入用户选型库时，只读回退 `datasets/pump/zhonglian-pumps.csv`（清空时写 `pump_catalog_meta.source_kind = builtin_cleared` 标记阻止回退）
 - `app/component_names.py` 读 `datasets/names/`（没有 `app.*` 内部依赖，只用标准库读 CSV）
 
 用户补充的表写到本机目录，不改这里：

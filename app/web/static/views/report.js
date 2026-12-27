@@ -129,13 +129,13 @@ export function reportRenderSections(payload) {
   const parts = (payload && payload.merged) || {};
   const keys = Object.keys(parts);
   if (payload && payload.deleted && payload.deleted.length) {
-    reportNotice(`已删除工段:${payload.deleted.join("、")}(写入 data/config/sections.json)`);
+    reportNotice(`已删除工段:${payload.deleted.join("、")}(已写入本机配置)`);
   }
 
   if (hint) {
     hint.textContent = payload.auto
       ? "当前为自动草稿(未人工确认)"
-      : "已载入人工确认结果(data/config/sections.json)";
+      : "已载入人工确认的工段划分";
   }
 
   box.innerHTML = "";

@@ -19,7 +19,8 @@ from . import channels, data, prop_gaps, utility_props
 
 # 相变判据:进出口汽化率变化超过这个值就当有相变(体积分数,0~1)
 PHASE_EPS = 1e-4
-# 近等温判据:单侧进出口温差 <= 这个值(℃)时,纯显热 LMTD 退化,必须提示
+# 近等温判据:单侧温差 < 0.5 K 才硬拦截;<5 K 只提示端差敏感,不误杀常规水冷器
+NEAR_ISOTHERMAL_BLOCK_DT = 0.5
 NEAR_ISOTHERMAL_DT = 5.0
 # 温度交叉判据:逆流端差 <= 这个值(℃)视为交叉/夹点,不给 LMTD
 TEMP_CROSS_DT = 1.0
@@ -66,11 +67,12 @@ WARNING_TEXT = {
     "UTILITY_MANUAL": "公用工程温度:人工录入",
     "UTILITY_ISOTHERMAL": "公用工程为等温相变:按等温端差处理",
     "U_ASSUMED": "总传热系数取所选档经验值;面积需求仅供参考",
-    "U_AUTO": "总传热系数按两侧相态组合查经验表(未做 EDR);面积需求仅供参考",
-    "AREA_ASSUMED": "面积:取自 Aspen 简捷假设,非 rating 结果",
+    "U_AUTO": "总传热系数按两侧相态组合查经验表(未经 EDR 核算);面积需求仅供参考",
+    "AREA_ASSUMED": "面积:取自 Aspen 简捷估算,未经 EDR 严格核算",
     "F_UNCOVERED": "F 修正系数未取得:按纯逆流(F=1)计算;单壳程多管程实际约 0.85–0.9,校核时按此折算",
-    "TUBE_FLUID_RULE": "管 / 壳程分配为规则建议,未经用户确认;在抽屉确认管程侧后方可进入 pass",
+    "TUBE_FLUID_RULE": "管/壳程分配为程序建议,未经人工确认;确认管程侧后可判「简捷通过」",
     "DTLM_FROM_ASPEN": "平均温差直接取 Aspen HX_DTLM,未独立复算",
+    "NEAR_ISOTHERMAL_PROCESS": "工艺侧进出口温差不超过 5 ℃:按显热 LMTD 计算,端差较小时温差敏感",
     "VACUUM_SIDE": "该侧操作压力低于大气压:按真空外压 0.1 MPa 设计,另需做外压失稳校核",
 }
 
@@ -463,8 +465,14 @@ def build_sides(block, connections, streams) -> dict:
                     process["p_bar"] = _num(_get(stream, "pressure_bar"))
                 if process["mass_flow_kgh"] is None:
                     process["mass_flow_kgh"] = _num(_get(stream, "mass_flow_kgh"))
+                if process["vol_flow_m3h"] is None:
+                    process["vol_flow_m3h"] = _num(_get(stream, "vol_flow_m3h"))
             elif _get(conn, "direction") == "out":
                 process["p_out_bar"] = _num(_get(stream, "pressure_bar"))
+                if process["t_out_c"] is None:
+                    process["t_out_c"] = _num(_get(stream, "temperature_c"))
+                if process["vap_out"] is None:
+                    process["vap_out"] = _num(_get(stream, "vap_frac"))
         if process["p_bar"] is None:
             # 没有连接流股时退回块上的泵式压力字段(有的模型 HEATER 也带 P_IN/P_OUT)
             process["p_bar"] = _num(_get(block, "p_in_bar"))
@@ -507,6 +515,12 @@ def resolve_utility(block, presets, preset_key=None, manual=None) -> dict:
     t_out = _num(_get(block, "util_t_out_c"))
     if t_in is not None and t_out is not None:
         fluid = str(_get(block, "util_type") or "")
+        medium = _get(block, "util_medium")
+        src = data.match_source_utility(medium or fluid, t_in, t_out)
+        # 与内置源公用工程匹配时温度按源表取值;未匹配保持 Aspen 读数。
+        # source 仍为 aspen(温度本身来自 Aspen 实测且在容差内),不额外触发假设封顶。
+        if src is not None:
+            t_in, t_out = src["t_in_c"], src["t_out_c"]
         isothermal = abs(t_in - t_out) <= 1.0
         if isothermal:
             phase = "condensing" if fluid == "steam" else "liquid"
@@ -519,6 +533,9 @@ def resolve_utility(block, presets, preset_key=None, manual=None) -> dict:
             "source": "aspen",
             "key": None,
             "isothermal": isothermal,
+            "builtin_key": src["key"] if src else None,
+            "builtin_name": src["name"] if src else None,
+            "builtin_p_bar": src["p_op_bar"] if src else None,
         }
 
     if (
@@ -548,6 +565,7 @@ def resolve_utility(block, presets, preset_key=None, manual=None) -> dict:
             "phase": preset["phase"],
             "source": "preset",
             "key": key,
+            "p_bar": _num(preset.get("p_bar")),
             "isothermal": preset["phase"] in ("condensing", "boiling")
             or abs(preset["t_in_c"] - preset["t_out_c"]) <= 1.0,
         }
@@ -558,6 +576,7 @@ def resolve_utility(block, presets, preset_key=None, manual=None) -> dict:
         "phase": "unknown",
         "source": "undefined" if not _get(block, "util_id") else "missing",
         "key": None,
+        "p_bar": None,
         "isothermal": None,
     }
 
@@ -603,8 +622,11 @@ def check_boundaries(sides: dict, hot: dict | None, cold: dict | None, utility: 
         vap_in, vap_out = side.get("vap_in"), side.get("vap_out")
         if vap_in is not None and vap_out is not None and abs(vap_out - vap_in) > PHASE_EPS:
             blockers.append("PHASE_CHANGE")
-        if abs(side["t_in_c"] - side["t_out_c"]) <= NEAR_ISOTHERMAL_DT:
+        dt_abs = abs(side["t_in_c"] - side["t_out_c"])
+        if dt_abs < NEAR_ISOTHERMAL_BLOCK_DT:
             blockers.append("NEAR_ISOTHERMAL_PROCESS")
+        elif dt_abs <= NEAR_ISOTHERMAL_DT:
+            warnings.append("NEAR_ISOTHERMAL_PROCESS")
 
     if utility is not None:
         uid = _get_utility_id(sides)
@@ -680,6 +702,7 @@ def build_design(
     margin=0.30,
     f_correction=None,
     area_manual_m2=None,
+    utility_p_op_bar=None,
 ) -> dict:
     """一台设备 → 一份 hx_design 草案(含计算、拦截、溯源)。
 
@@ -696,7 +719,25 @@ def build_design(
     utility = None
     if "utility" in sides:
         utility = resolve_utility(block, preset_cfg, utility_preset_key, utility_manual)
+        # 公用工程操作压力(绝压 bar):人工手填优先;未手填时若匹配内置源公用工程,
+        # 按源表标称压力(源表无压力则留空);走预设分支时可用用户预设里的 p_bar。
+        # 未匹配且未手填一律保持 None(压力留空,不猜管网压力)。
+        manual_p = _num(utility_p_op_bar)
+        builtin_p = _num(utility.get("builtin_p_bar"))
+        preset_p = _num(utility.get("p_bar"))
+        if manual_p is not None:
+            util_p, p_source = manual_p, "manual"
+        elif builtin_p is not None:
+            util_p, p_source = builtin_p, "builtin"
+        elif preset_p is not None:
+            util_p, p_source = preset_p, "preset"
+        else:
+            util_p, p_source = None, None
+        utility = {**utility, "p_op_bar": util_p, "p_source": p_source}
         sides["utility"] = {**sides["utility"], **utility}
+        if util_p is not None and util_p > 0:
+            sides["utility"]["p_bar"] = util_p
+            sides["utility"]["p_in_bar"] = util_p
 
     hot, cold, swap = _lmtl_sides(sides, utility, duty_kw)
     blockers, warnings = check_boundaries(sides, hot, cold, utility)
@@ -737,7 +778,11 @@ def build_design(
             }
         temps = [t for t in (side.get("t_in_c"), side.get("t_out_c")) if t is not None]
         t_max = max(temps) if temps else None
-        phase = "gas" if side.get("vap_in", 0) and side.get("vap_in") >= 0.5 else "liquid"
+        if side.get("utility_id") and utility is not None:
+            phase = "gas" if utility.get("phase") in ("gas", "condensing") else "liquid"
+        else:
+            vap = side.get("vap_in") if side.get("vap_in") is not None else side.get("vap_out")
+            phase = "gas" if vap is not None and vap >= 0.5 else "liquid"
         p_op = operating_pressure(side)
         return {
             "p_op_bar": p_op,
@@ -828,11 +873,11 @@ def build_design(
 
     # 判定:Phase 1 只到 reference,永不给合格
     if blockers:
-        verdict, verdict_note = "blocked", "存在拦截项,未进入 L1 计算"
+        verdict, verdict_note = "blocked", "存在拦截项,未进入初步估算"
     elif area is None and area_req is None:
         verdict, verdict_note = "unknown", "面积与需求面积都缺失"
     else:
-        verdict, verdict_note = "reference", "L1 参考结果(未做 EDR rating)"
+        verdict, verdict_note = "reference", "初步估算结果(未经 EDR 严格核算)"
 
     if utility is not None:
         if utility["source"] == "preset":
@@ -863,6 +908,7 @@ def build_design(
             "shell": fouling_shell,
             "tube_key": fouling_tube_key,
             "shell_key": fouling_shell_key,
+            "complete": fouling_tube is not None and fouling_shell is not None,
         },
         "area": {
             "aspen_m2": area_aspen,

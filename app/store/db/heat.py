@@ -13,6 +13,7 @@ _HX_DESIGN_COLUMNS = (
     "utility_t_in_c",
     "utility_t_out_c",
     "utility_phase",
+    "utility_p_op_bar",
     "tube_fluid",
     "tube_fluid_source",
     "p_design_tube_bar",
