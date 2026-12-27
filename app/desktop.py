@@ -164,7 +164,8 @@ def _window_hwnd(window) -> int:
 def _hide_titlebar_icon(window, log=None) -> None:
     """把标题栏小图标换成全透明:左端留一小段空白,窗口仍用系统原生标题栏。
 
-    只在 Windows 上生效;失败时只是「图标还在」,不能让窗口起不来。
+    不改窗口文字(要空标题由调用方在 create_window 里传空串)。只在 Windows 上生效;
+    失败时只是「图标还在」,不能让窗口起不来。
     """
     say = log or (lambda _m: None)
     if sys.platform != "win32":
@@ -307,7 +308,10 @@ def run(db_path: str, port: int = 0, debug: bool = False, smoke: bool = False) -
     # 之后按上次记下的尺寸/位置恢复。存档是空 dict 或没有 w 都算首次。
     first_open = not state or not state.get("w")
     window = webview.create_window(
-        srv.WINDOW_KEY,
+        # 标题栏不显示文字,只留右侧三个系统按钮(左侧图标另见 _hide_titlebar_icon)。
+        # 任务栏悬停与 Alt+Tab 读的也是这个窗口标题,会一并变成空白;那是窗口标题的固有含义,
+        # 网页 <title> 与浏览器模式用的 WINDOW_KEY 不受影响。
+        "",
         base + "/",
         js_api=api,
         width=int(state.get("w") or 1280),
@@ -323,7 +327,7 @@ def run(db_path: str, port: int = 0, debug: bool = False, smoke: bool = False) -
     api.attach(window)  # 桥接里的 quit() 靠它关窗
 
     if not smoke:
-        # 原生标题栏只留文字:窗口显示后把左边的小图标换成透明的(见上「标题栏图标」)
+        # 原生标题栏只留系统按钮:窗口显示后把左边的小图标换成透明的(见上「标题栏图标」)
         window.events.shown += lambda *_args: _hide_titlebar_icon(window, log=print)
 
     def remember(*_args, maximized: bool | None = None) -> None:
