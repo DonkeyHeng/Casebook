@@ -166,6 +166,8 @@ def scan_text(path: str, text: str, bans, allows, hits):
                 frag = m.group(0)
                 if name == "邮箱地址" and EMAIL_ALLOW.search(frag):
                     continue
+                if name == "内部域名" and frag.lower() == "errorcode.internal":
+                    continue  # Python 错误码常量 ErrorCode.INTERNAL,不是内网域名
                 hits.append((level, cat, name, path, idx, mask(frag)))
         for term, rx in bans:
             if rx.search(line):

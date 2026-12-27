@@ -334,7 +334,24 @@ def test_mcp_list_tools_annotations_and_free_tools(tmp_path: Path) -> None:
             pump = next(b["name"] for b in blocks if b.get("type") == "Pump")
             heat = next(b["name"] for b in blocks if b.get("type") in ("HeatX", "MHeatX", "Heater"))
             streams = [s["name"] for s in services.cases.get_streams(23)]
-            await call_ok("run_pump_design", {"case_id": 23, "block_name": pump, "margin": 0.1})
+            conn = db.open_db(services.cases.db_path)
+            try:
+                saved_before = db.find_pump_selection(conn, 23, pump)["row"]
+            finally:
+                conn.close()
+            pump_res = await call_ok(
+                "run_pump_design",
+                {"case_id": 23, "block_name": pump, "npsh_margin_m": 0.77},
+            )
+            assert pump_res["margin_used_m"] == 0.77
+            assert pump_res["margin_is_default"] is False
+            await call_ok("run_pump_design", {"case_id": 23, "block_name": pump})
+            conn = db.open_db(services.cases.db_path)
+            try:
+                saved_after = db.find_pump_selection(conn, 23, pump)["row"]
+            finally:
+                conn.close()
+            assert (saved_after or {}).get("margin_m") == ((saved_before or {}).get("margin_m"))
             pipe_row = await call_ok(
                 "run_pipe_design",
                 {"case_id": 23, "stream_name": streams[0], "overrides": {"liquid": 2.0}},
@@ -573,6 +590,16 @@ def test_mcp_export_no_silent_overwrite_and_decline(tmp_path: Path) -> None:
             )
             assert zip_res.structured_content["ok"] is True
 
+            docx_dir = tmp_path / "out_docx"
+            for fmt in ("pipe_docx", "hx_docx"):
+                dres = await client.call_tool(
+                    "export_case_files",
+                    {"case_id": 23, "format": fmt, "out_dir": str(docx_dir)},
+                )
+                dsc = dres.structured_content
+                assert dsc["ok"] is True, f"{fmt}: {dsc}"
+                assert Path(dsc["path"]).is_file() and dsc["bytes"] > 0
+
         services_no_pre = _make_services(tmp_path, db_path=db_path)
         try:
             srv_no_pre = create_server(services_no_pre)
@@ -776,7 +803,12 @@ def _stdio_handshake(argv: list[str]) -> list[dict]:
         except subprocess.TimeoutExpired:
             proc.kill()
             rc = proc.wait(timeout=10)
-    stderr_tail = proc.stderr.read()[-2000:] if proc.stderr is not None else ""
+        reader.join(timeout=5.0)
+        stderr_tail = proc.stderr.read()[-2000:] if proc.stderr is not None else ""
+        if proc.stdout is not None:
+            proc.stdout.close()
+        if proc.stderr is not None:
+            proc.stderr.close()
     assert rc == 0, f"exit={rc}\nstderr={stderr_tail}"
     by_id = {f["id"]: f for f in frames}
     assert by_id[1]["result"]["serverInfo"]["name"] == "casebook"

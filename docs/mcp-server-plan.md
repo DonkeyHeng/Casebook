@@ -29,8 +29,9 @@
    - GUI 实测：同一 `Casebook.exe` 不带 `--mcp`（附 `--app` 打开应用窗口、独立临时 `--db` 与空闲端口）启动：首页 HTML 与 `/api/cases` 均返回 200，应用窗口句柄正常找到；向该窗口发送 `WM_CLOSE` 后 `win.start_watch` 自动停止服务，进程以 `rc=0` 干净退出，无残留后台 `Casebook.exe` 进程。
    - stdio fd 兜底：SDK `mcp/server/stdio.py` 的 `stdio_server()` 自身已 dup fd0/fd1 并把运行期 fd1 重定向到 stderr（协议 writer 用私有 fd），因此未再自写一层 fd1 重定向；`app/mcp/server.py` 的 `_ensure_stdio_wrappers()` 只在 `sys.stdin`/`sys.stdout` 为 `None`（windowed 无控制台）或缺 `.buffer` 时用 `io.FileIO(0/1, closefd=False)` 重建包装。
 
-### 本期未做 / 未验证项
+6. **`run_pump_design` 余量参数定名 `npsh_margin_m`（2026-12-27 修正）**：原设计参数 `margin` 在 v1.12.0 初版实现中仅回显未参与计算；现改名 `npsh_margin_m`（0–100 m）并真实接入本次内存中的 `saved["margin_m"]` 副本（同时传给 `lines_for` 与 `compute_view`），只影响当次 NPSH 余量与阈值、绝不写回 `pump_selection`，与扬程设计系数 `design_margin` 明确区分。同时补齐 `export_case_files` 四种格式（`workbook` / `aipack` / `pipe_docx` / `hx_docx`）回归，以及 `tools/check_public_safe.py` 对常量 `ErrorCode.INTERNAL` 不判作 `.internal` 内部域名的误报豁免（不改动 git 历史）。
 
+### 本期未做 / 未验证项
 - **HTTP / CLI 进程间互斥未接线**：`Local\Casebook.AspenLiveRead` 目前只在 MCP worker 的 `call_exclusive` 内持有；HTTP `read_job.py` 与 CLI 实时读取尚未套同一把命名互斥锁，GUI 与 MCP 同时实时读同一 Aspen 仍需避免。
 - **`Casebook-Desktop.exe`（`--windowed` + pywebview 桌面壳）已打包补测通过（2026-12-26，v1.12.0）**：此前本机隔离包目录未装 `pywebview`，仅实测了浏览器版 `Casebook.exe` 与源码 `app/desktop.py --mcp`；装好 `pywebview` 后执行 `python -m tools.build_exe --desktop --onedir` 打出桌面 onedir 包并实测：`/api/version` 返回 `1.12.0`（`frozen: true`）、`import.js` 返回 200、离线导入 `/api/import/preview` 正常解析合成流股；`Casebook-Desktop.exe --mcp` 完成 stdio `initialize` + `tools/list` 握手并返回 14 个工具（实测环境已用 `requirements-mcp.txt` 提供 MCP SDK）。补充说明：`--windowed` 桌面壳在部分非交互会话下运行 `--smoke` 时隐藏 WebView 自检窗口不会自行关闭，发布自检宜用独立端口 HTTP 探测加 `--mcp` 管道测试组合。
 - **Streamable HTTP、删除工况工具、衡算工具**：均未开放；第一期仍为 stdio + 14 工具。

@@ -271,3 +271,19 @@ def test_build_sample_from_db_sanitizes_metadata() -> None:
         src_row.close()
     check_eq("样本脱敏: 源库 model_path 未被改写", orig_mp, str(model_file))
     check_eq("样本脱敏: 源库 run_user 未被改写", orig_user, "test_person_name")
+
+
+def test_check_public_safe_internal_domain_rule() -> None:
+    """公开自查门禁:Python 常量 ErrorCode.INTERNAL 不算内部域名,真实 .internal 域名仍命中。"""
+    from tools import check_public_safe
+
+    hits: list[tuple] = []
+    sample = (
+        "code = ErrorCode.INTERNAL\n"
+        "raise ErrorCode.INTERNAL.value\n"
+        + "host = 'nas."  # 拼接以免源码自身触发域名扫描
+        + "internal'\n"
+    )
+    check_public_safe.scan_text("demo.py", sample, [], [], hits)
+    domain_hits = [h for h in hits if h[2] == "内部域名"]
+    check_eq("ErrorCode.INTERNAL 不误报内部域名", len(domain_hits), 1)

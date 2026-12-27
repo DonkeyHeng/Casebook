@@ -167,12 +167,16 @@ def register_tools(srv, services: ServiceContext) -> None:
     @srv.tool(
         name="run_pump_design",
         title="计算泵选型与校核",
-        description="按当前工况与已存管路参数实时计算单台泵扬程、NPSH 与台账视图;不写库。",
+        description=(
+            "计算单台泵扬程、NPSH 与台账视图;npsh_margin_m 可临时覆盖 NPSH 余量(m),不写库。"
+        ),
         annotations=tool_annotations("计算泵选型与校核"),
         structured_output=True,
     )
     async def run_pump_design(
-        case_id: CaseIdArg, block_name: str, margin: float | None = None
+        case_id: CaseIdArg,
+        block_name: str,
+        npsh_margin_m: Annotated[float | None, Field(ge=0.0, le=100.0)] = None,
     ) -> dict[str, Any]:
         def _run():
             services.cases.require_case(case_id)
@@ -191,6 +195,10 @@ def register_tools(srv, services: ServiceContext) -> None:
                     )
                 design_found = db.find_pump_design(conn, case_id, block_name)
                 selection_found = db.find_pump_selection(conn, case_id, block_name)
+                # NPSH 余量只在本次内存副本上覆盖,不写回 pump_selection 表
+                saved_for_calc = dict(selection_found["row"] or {})
+                if npsh_margin_m is not None:
+                    saved_for_calc["margin_m"] = float(npsh_margin_m)
                 lines = pump_line_context.lines_for(
                     conn,
                     case_id,
@@ -198,12 +206,12 @@ def register_tools(srv, services: ServiceContext) -> None:
                     blocks=[dict(b) for b in db.read_blocks(conn, case_id)],
                     streams=[dict(r) for r in db.read_streams(conn, case_id)],
                     connections=[dict(c) for c in db.read_connections(conn, case_id)],
-                    saved=selection_found["row"],
+                    saved=saved_for_calc,
                 )
                 view = pump_selection.compute_view(
                     block_row,
                     design_found["row"],
-                    selection_found["row"],
+                    saved_for_calc,
                     lines=lines,
                 )
             return {
@@ -215,8 +223,11 @@ def register_tools(srv, services: ServiceContext) -> None:
                     "design": design_found["source"],
                 },
                 "meta": {
-                    "requested_margin": margin,
-                    "note": "margin 仅作调用方对照展示,计算仍按工况已存参数;本次未写库",
+                    "npsh_margin_m_applied": npsh_margin_m,
+                    "note": (
+                        "npsh_margin_m 为 NPSH 余量(m),本次仅在内存覆盖计算,未写库;"
+                        "与扬程设计系数 design_margin 不同"
+                    ),
                     "units": {"head_m": "m", "npsh_m": "m", "flow_m3h": "m3/h"},
                 },
             }
