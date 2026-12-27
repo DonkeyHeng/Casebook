@@ -6,13 +6,15 @@
 把窗口换成 pywebview(Windows 上就是系统自带的 WebView2 运行时)。页面、HTTP 接口、
 数据库、Aspen 读取全部复用,一行不改 —— 换的只是"谁画这个窗口"。
 
-三处必须自己处理,因为浏览器替我们做过:
+几处必须自己处理,因为浏览器替我们做过:
   1. 端口:不再固定 8000,让系统挑空闲端口,和浏览器模式可以同时开着;
   2. 下载:WebView 里没有"下载栏",导出文件改由主进程写进 data/exports/ 并打开文件夹
      (`Api.save_export`);页面侧 `static/download.js` 检测到桥接才走这条路;
   3. 关窗即退:窗口关掉要停掉后台 HTTP 服务,否则进程会挂着;
   4. 首次启动最大化:没有窗口存档时直接铺满屏幕,之后按上次的尺寸/位置恢复
-     (窗口几何存在 `<data-dir>/window.json`,删掉它就回到"首次启动")。
+     (窗口几何存在 `<data-dir>/window.json`,删掉它就回到"首次启动");
+  5. 顶栏:窗口不要系统标题栏,由页面自绘(static/titlebar.js 的拖动与三个按钮),
+     窗口的缩放 / 贴靠 / 最大化仍走系统,见 app/winframe.py 与 Api 的 drag_window 等。
 
 跑法:
     python -m app.desktop                 # 开窗口
@@ -36,7 +38,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from app import paths
+from app import paths, winframe
 
 #: 延迟导入:app.api 一导入就会把 data/ 下的路径算成模块常量,
 #: 所以必须等 --data-dir 设好再 import(见 run())
@@ -73,9 +75,10 @@ def _unique(folder: Path, name: str) -> Path:
 
 
 class Api:
-    """暴露给页面的少量主进程能力:存导出文件、开外链。
+    """暴露给页面的少量主进程能力:存导出文件、开外链、窗口控制(拖动 / 最小化 / 最大化 / 关闭)。
 
-    浏览器模式下这些方法不存在,前端 `download.js` 会自动退回原来的跳转下载。
+    浏览器模式下这些方法不存在:前端 `download.js` 退回原来的跳转下载,
+    `titlebar.js` 不显示自绘顶栏。
     """
 
     def __init__(self, base_url: str) -> None:
@@ -98,6 +101,58 @@ class Api:
             return {"ok": False, "error": "窗口还没就绪"}
         threading.Timer(0.2, window.destroy).start()
         return {"ok": True}
+
+    def drag_window(self) -> dict:
+        """顶栏按下并移动后由页面调用:交给系统移动循环(拖动 / 贴靠 / 从最大化拖回)。
+
+        ReleaseCapture 只对调用线程自己的窗口生效,必须在 GUI 线程上执行(见 _invoke_gui)。
+        """
+        window = self._window
+        if window is None or sys.platform != "win32":
+            return {"ok": False}
+        result = {"ok": False}
+
+        def start() -> None:
+            hwnd = _window_hwnd(window)
+            if hwnd:
+                result["ok"] = winframe.start_drag(hwnd)
+
+        try:
+            _invoke_gui(window, start)
+        except Exception:
+            return {"ok": False}
+        return result
+
+    def minimize_window(self) -> dict:
+        """顶栏的最小化按钮。"""
+        window = self._window
+        if window is None:
+            return {"ok": False}
+        window.minimize()
+        return {"ok": True}
+
+    def toggle_maximize(self) -> dict:
+        """顶栏的最大化 / 还原按钮(双击顶栏同一条路);返回切换后的状态给页面换图标。"""
+        window = self._window
+        if window is None:
+            return {"ok": False, "maximized": False}
+        hwnd = _window_hwnd(window) if sys.platform == "win32" else 0
+        zoomed = winframe.is_zoomed(hwnd)
+        if zoomed:
+            window.restore()
+        else:
+            window.maximize()
+        # 状态切换经 GUI 线程同步完成;稍等一拍再读系统状态,页面不用自己猜
+        time.sleep(0.05)
+        return {"ok": True, "maximized": winframe.is_zoomed(hwnd) if hwnd else not zoomed}
+
+    def window_state(self) -> dict:
+        """页面在窗口尺寸变化后回读最大化状态,用来切换「最大化 / 还原」图标。"""
+        window = self._window
+        hwnd = _window_hwnd(window) if window is not None else 0
+        if hwnd and sys.platform == "win32":
+            return {"maximized": winframe.is_zoomed(hwnd)}
+        return {"maximized": bool(getattr(window, "maximized", False))}
 
     def save_export(self, url: str) -> dict:
         """按页面给的相对地址取回文件 → 写进 data/exports/ → 打开所在文件夹。
@@ -140,18 +195,7 @@ class Api:
         return _safe_name(Path(urllib.parse.urlparse(full).path).name or "export")
 
 
-# ---------------------------------------------------------------- 标题栏图标
-# 桌面壳用系统原生标题栏。左边那个小图标来自窗口的「小图标」(WM_SETICON / ICON_SMALL):
-# 源码方式启动时是 python.exe 的默认图标,打包后是 exe 的图标。它与任务栏、Alt+Tab 用的
-# 「大图标」是同一份 Form.Icon,但可以分开改:把 ICON_SMALL 换成一个全透明的 HICON,
-# 标题栏左边就只剩一小段空白,文字照常显示;任务栏和 Alt+Tab 仍是大图标。
-# 注意不能直接置空(WM_SETICON 传 0):系统会退回一个通用的默认程序图标(本机实测)。
-WM_SETICON = 0x0080
-ICON_SMALL = 0
-#: 透明的位图与 HICON 要留住引用:句柄被回收后标题栏会退回默认图标
-_TITLE_ICON_REFS: list[object] = []
-
-
+# ---------------------------------------------------------------- 自绘顶栏
 def _window_hwnd(window) -> int:
     """取 pywebview 窗口(Windows 上就是 WinForms 窗体)的 Win32 句柄。"""
     native = getattr(window, "native", None)
@@ -161,90 +205,43 @@ def _window_hwnd(window) -> int:
     return int(handle.ToInt32())
 
 
-def _hide_titlebar_icon(window, log=None) -> None:
-    """把标题栏小图标换成全透明:左端留一小段空白,窗口仍用系统原生标题栏。
+def _invoke_gui(window, fn) -> None:
+    """把回调切到窗口的 GUI 线程执行。
 
-    不改窗口文字(要空标题由调用方在 create_window 里传空串)。只在 Windows 上生效;
-    失败时只是「图标还在」,不能让窗口起不来。
+    pywebview 的 shown 回调与 JS 桥接调用都在临时线程里跑(webview/event.py、
+    webview/util.py),而 SetWindowSubclass、ReleaseCapture 这类 Win32 调用必须在创建
+    窗口的 GUI 线程上做(跨线程实测 SetWindowSubclass 返回 0、窗口拖不动)。
+    """
+    native = getattr(window, "native", None)
+    if native is not None and getattr(native, "InvokeRequired", False):
+        from System import Action
+
+        native.Invoke(Action(fn))
+    else:
+        fn()
+
+
+def _install_frame(window, log=None) -> None:
+    """窗口显示后去掉系统标题栏,保留原生缩放边框;页面顶栏由 static/titlebar.js 绘制。
+
+    失败时只是退回系统标题栏,窗口照常可用(见 app/winframe.py)。
     """
     say = log or (lambda _m: None)
     if sys.platform != "win32":
         return
+
+    def apply() -> None:
+        try:
+            hwnd = _window_hwnd(window)
+            if not hwnd or not winframe.remove_caption(hwnd):
+                say("[窗口] 自绘顶栏没装上,保持系统标题栏")
+        except Exception as exc:
+            say(f"[窗口] 自绘顶栏没装上({type(exc).__name__}: {exc}),保持系统标题栏")
+
     try:
-        import ctypes
-        from ctypes import wintypes
-
-        hwnd = _window_hwnd(window)
-        if not hwnd:
-            say("[窗口] 没拿到窗口句柄,标题栏图标保持原样")
-            return
-
-        class _IconInfo(ctypes.Structure):
-            _fields_ = [
-                ("fIcon", wintypes.BOOL),
-                ("xHotspot", wintypes.DWORD),
-                ("yHotspot", wintypes.DWORD),
-                ("hbmMask", wintypes.HBITMAP),
-                ("hbmColor", wintypes.HBITMAP),
-            ]
-
-        class _BitmapInfoHeader(ctypes.Structure):
-            _fields_ = [
-                ("biSize", wintypes.DWORD),
-                ("biWidth", ctypes.c_long),
-                ("biHeight", ctypes.c_long),
-                ("biPlanes", wintypes.WORD),
-                ("biBitCount", wintypes.WORD),
-                ("biCompression", wintypes.DWORD),
-                ("biSizeImage", wintypes.DWORD),
-                ("biXPelsPerMeter", ctypes.c_long),
-                ("biYPelsPerMeter", ctypes.c_long),
-                ("biClrUsed", wintypes.DWORD),
-                ("biClrImportant", wintypes.DWORD),
-            ]
-
-        user32 = ctypes.windll.user32
-        gdi32 = ctypes.windll.gdi32
-        size = 32  # 32×32 足够,标题栏按当前 DPI 缩放到 16~24 px
-        header = _BitmapInfoHeader()
-        header.biSize = ctypes.sizeof(_BitmapInfoHeader)
-        header.biWidth = size
-        header.biHeight = -size  # 负值 = 自上而下,内存布局最直观
-        header.biPlanes = 1
-        header.biBitCount = 32
-        gdi32.CreateDIBSection.restype = wintypes.HBITMAP
-        gdi32.CreateDIBSection.argtypes = [
-            ctypes.c_void_p,
-            ctypes.c_void_p,
-            wintypes.UINT,
-            ctypes.POINTER(ctypes.c_void_p),
-            ctypes.c_void_p,
-            wintypes.DWORD,
-        ]
-        bits = ctypes.c_void_p()
-        hbm_color = gdi32.CreateDIBSection(0, ctypes.byref(header), 0, ctypes.byref(bits), 0, 0)
-        # 颜色位图全 0(alpha=0);AND 掩码全 1(= 完全透明的那一路)
-        stride = ((size + 15) // 16) * 2
-        mask = (ctypes.c_ubyte * (stride * size))(*([0xFF] * (stride * size)))
-        hbm_mask = gdi32.CreateBitmap(size, size, 1, 1, mask)
-        info = _IconInfo(True, 0, 0, hbm_mask, hbm_color)
-        user32.CreateIconIndirect.restype = wintypes.HICON
-        user32.CreateIconIndirect.argtypes = [ctypes.POINTER(_IconInfo)]
-        hicon = user32.CreateIconIndirect(ctypes.byref(info))
-        if not hicon:
-            say("[窗口] 透明图标创建失败,标题栏图标保持原样")
-            return
-        user32.SendMessageW.argtypes = [
-            wintypes.HWND,
-            wintypes.UINT,
-            wintypes.WPARAM,
-            wintypes.LPARAM,
-        ]
-        user32.SendMessageW.restype = ctypes.c_ssize_t
-        user32.SendMessageW(hwnd, WM_SETICON, ICON_SMALL, hicon)
-        _TITLE_ICON_REFS.extend([hbm_color, hbm_mask, hicon])
+        _invoke_gui(window, apply)
     except Exception as exc:
-        say(f"[窗口] 隐藏标题栏图标失败({type(exc).__name__}: {exc}),保持原样")
+        say(f"[窗口] 自绘顶栏没装上({type(exc).__name__}: {exc}),保持系统标题栏")
 
 
 def _fallback(base: str, httpd, smoke: bool = False) -> int:
@@ -308,10 +305,8 @@ def run(db_path: str, port: int = 0, debug: bool = False, smoke: bool = False) -
     # 之后按上次记下的尺寸/位置恢复。存档是空 dict 或没有 w 都算首次。
     first_open = not state or not state.get("w")
     window = webview.create_window(
-        # 标题栏不显示文字,只留右侧三个系统按钮(左侧图标另见 _hide_titlebar_icon)。
-        # 任务栏悬停与 Alt+Tab 读的也是这个窗口标题,会一并变成空白;那是窗口标题的固有含义,
-        # 网页 <title> 与浏览器模式用的 WINDOW_KEY 不受影响。
-        "",
+        # 标题只给任务栏悬停与 Alt+Tab 用:窗口显示后系统标题栏会被去掉,顶栏由页面自绘
+        srv.WINDOW_KEY,
         base + "/",
         js_api=api,
         width=int(state.get("w") or 1280),
@@ -327,8 +322,8 @@ def run(db_path: str, port: int = 0, debug: bool = False, smoke: bool = False) -
     api.attach(window)  # 桥接里的 quit() 靠它关窗
 
     if not smoke:
-        # 原生标题栏只留系统按钮:窗口显示后把左边的小图标换成透明的(见上「标题栏图标」)
-        window.events.shown += lambda *_args: _hide_titlebar_icon(window, log=print)
+        # 系统标题栏换成自绘顶栏:去掉 WS_CAPTION、保留缩放边框(见 app/winframe.py)
+        window.events.shown += lambda *_args: _install_frame(window, log=print)
 
     def remember(*_args, maximized: bool | None = None) -> None:
         """窗口尺寸/位置变了就记下来,下次原样恢复(浏览器模式下是 window.py 干这事)。

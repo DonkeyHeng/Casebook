@@ -7,6 +7,9 @@
    且琥珀兼用于「气相」曲线,易被误读为该曲线存在告警。
    ================================================================ */
 :root {
+  /* 桌面壳自绘顶栏高度;浏览器模式不显示顶栏,不影响布局(见文末「桌面壳自绘顶栏」) */
+  --titlebar-h: 36px;
+
   /* ---------- 原始色板 ---------- */
   --c-white: #ffffff;
   --c-gray-25: #fcfdff;
@@ -1639,6 +1642,65 @@ body { display: flex; align-items: stretch; min-height: 100vh; }
 
 .workspace { flex: 1; min-width: 0; height: 100vh; overflow: hidden;
   display: flex; flex-direction: column; }
+
+/* ---------- 桌面壳自绘顶栏 ----------
+   只在 pywebview 桌面壳里生效:static/titlebar.js 给 body 加 has-titlebar 后,
+   窗口系统标题栏已被去掉(app/winframe.py),页面用 36px 顶栏顶上:
+   左侧空白整条拖拽,右侧最小化 / 最大化还原 / 关闭。浏览器模式不匹配任何规则。
+   底与分隔线跟随主题 var(--panel) / var(--line);按钮悬停用 --gap-fill,
+   关闭悬停用 --err-mark 底 + --on-solid 字。 */
+.titlebar { display: none; }
+body.has-titlebar {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  grid-template-rows: var(--titlebar-h) minmax(0, 1fr);
+  height: 100vh;
+  min-height: 0;
+  overflow: hidden;
+}
+body.has-titlebar .titlebar {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  display: flex;
+  align-items: stretch;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  user-select: none;
+  -webkit-user-select: none;
+}
+.titlebar-drag { flex: 1; min-width: 0; }
+.titlebar-btns { display: flex; flex: none; }
+.win-btn {
+  width: 46px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: default;
+}
+.win-btn .ico { width: 15px; height: 15px; }
+.win-btn:hover { background: var(--gap-fill); }
+.win-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.win-close:hover { background: var(--err-mark); color: var(--on-solid); }
+body.has-titlebar .sidebar {
+  grid-column: 1;
+  grid-row: 2;
+  position: static;
+  height: auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+body.has-titlebar .workspace {
+  grid-column: 2;
+  grid-row: 2;
+  height: auto;
+  min-height: 0;
+}
+body.has-titlebar .page .table-wrap { max-height: calc(100vh - var(--titlebar-h) - 150px); }
 
 .page { padding: 0 20px 40px; }
 #pageHome, #pageData, #pageReport { height: 100%; overflow-y: auto; }

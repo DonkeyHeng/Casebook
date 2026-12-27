@@ -19,6 +19,7 @@ import { initStandards } from "./views/standards.js";
 import { api } from "./lib/core.js";
 import { initPipePanel } from "./views/pipe.js";
 import { installShellHooks, saveFromUrl } from "./download.js";
+import { initTitlebar } from "./titlebar.js";
 import { state } from "./lib/store.js";
 import { initTheme } from "./lib/ui.js";
 import { bindReportPage } from "./views/report.js";
@@ -33,6 +34,7 @@ function bindEvents() {
   initPropsGuide();     // 首页「Aspen 物性组」教程弹窗(views/props.js)
   initImport();         // 首页「导入离线工况」弹窗(views/import.js)
   installShellHooks();  // 桌面壳里把外链转给系统浏览器(浏览器里什么都不做)
+  initTitlebar();       // 桌面壳自绘顶栏(titlebar.js);浏览器模式不生效
 
   document.getElementById("updateBtn").addEventListener("click", checkForUpdate);
   document.getElementById("updateClose").addEventListener("click", () => {
