@@ -504,6 +504,8 @@ def test_component_dict() -> None:
       * AI 包组分列用 CAS,没有 CAS 才退回原名;
       * Word / Excel 两个出口保持 Aspen 原名,不受这里影响。
     """
+    from pathlib import Path
+
     from app import component_names as names
     from app.api import composition
     from app.export import aipack
@@ -526,6 +528,19 @@ def test_component_dict() -> None:
     check_eq("组分字典: 环己烷", names.cn_name("110-82-7"), "环己烷")
     check_eq("组分字典: 环己烯", names.cn_name("110-83-8"), "环己烯")
     check_eq("组分字典: N,N-二甲基乙酰胺", names.cn_name("127-19-5"), "N,N-二甲基乙酰胺")
+    # 内置大表(Wikidata)与人工核对覆盖
+    check(
+        "组分字典: 内置大表已加载(>1.5 万条)",
+        len(names.BUILTIN_CN_BY_CAS) > 15000,
+        str(len(names.BUILTIN_CN_BY_CAS)),
+    )
+    check_eq("组分字典: 仅大表收录的 CAS 也能查到", names.cn_name("1310-73-2"), "氢氧化钠")
+    check_eq("组分字典: 人工核对名覆盖大表(盐酸→氯化氢)", names.cn_name("7647-01-0"), "氯化氢")
+    check_eq(
+        "组分字典: 大表缺失时退回空表不报错",
+        names._load_builtin_names(Path("no-such-file.csv")),
+        {},
+    )
     check_eq("组分字典: 没收录的 CAS 查不到", names.cn_name("999-99-9"), "")
     check_eq("组分字典: 认不出时退回 Aspen 原名", names.label("", "DIMHPA"), "DIMHPA")
     check_eq("组分字典: 认得时用中文名", names.label("504-63-2", "PDO"), "1,3-丙二醇")

@@ -20,6 +20,7 @@
 | `dump_fixture.py` | 把当前打开的模型导出成**脱敏节点树夹具**(流股名/设备名自动改写),写 `tools/fixtures/<case>/tree.json` | ✅ 模型已打开且跑过 | 写 `tools/fixtures/` |
 | `fake_session.py` | 回放夹具的假 COM session:`read_case()` 不连 Aspen 也能跑;带 `drop_subtree` / `as_leaf` / `patch` 变异,用来守版本差异与单点故障 | ❌ | 只读夹具 |
 | `fixtures/` | 脱敏节点树夹具(JSON),给 `selftest.py` 的 `test_reader_fixture()` 用;分 `v11-pump` / `v15-real` / `v15-typical` 三套,格式与约定见 `fixtures/README.md` | ❌ | 只读 |
+| `build_component_names.py` | 从 Wikidata 生成组分中文名大表 `datasets/names/cas-zh-names.csv`(CAS → 中文名,约 1.7 万条);繁转简需 `pip install opencc-python-reimplemented` | ❌(需联网) | 写 `datasets/names/` |
 | `build_sample.py` | 从当前打开的模型重读一份工况,生成**脱敏**的公开示例库 `samples/case-23-error.db`;`--from-db data/cases.db --case N` 可改成从已读工况复制(不用 Aspen) | ✅ 模型已打开(用 `--from-db` 时不用) | 写 `samples/` |
 | `build_sample.bat` | **双击入口**:同上,必须在桌面会话跑(DSH 沙箱里 ROT 为空) | ✅ | 同上 |
 | `bench.py` | 性能基准:COM 调用成本与规模曲线 | ✅ | 只打印 |

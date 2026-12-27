@@ -10,7 +10,7 @@ app/
   paths.py 运行期基准目录:只读资源(app/web、assets)与可写数据(data/)分开;
            打包成 exe 后前者在临时解包目录,后者在 exe 旁边
   values.py  与层无关的数值口径:p_v 有效性、摩尔密度→质量密度、电机档位查表
-  component_names.py 组分中文名:CAS 号 → 中文名(纯查表,aspen / design / 导出共用)
+  component_names.py 组分中文名:CAS 号 → 中文名(内置 Wikidata 大表 datasets/names + 人工核对覆盖;aspen / design / 导出共用)
   provenance.py 中性来源元数据:SourceKind(aspen_com / aspen_bkp / csv_template / xlsx_template)与 SourceInfo
   services/  应用服务层(不依赖 api / web / HTTP):连接生命周期、来源注册、实时读取网关与副作用审批
     errors.py       ErrorCode 与 ServiceError / ConfirmationRequiredError(各入口统一映射)

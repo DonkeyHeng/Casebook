@@ -1,4 +1,12 @@
-"""组分中文名:CAS 号 → 中文名(纯查表,无 IO)。
+"""组分中文名:CAS 号 → 中文名(纯查表,无网络)。
+
+两级表
+------
+1. **内置大表** `datasets/names/cas-zh-names.csv`(约 1.7 万条):来自 Wikidata
+   化学物质条目的 P231(CAS 属性)与中文标签(CC0 公有领域),由
+   `tools/build_component_names.py` 生成,随仓库与安装包分发;
+2. **人工核对表** `CURATED_CN_BY_CAS`:只留常用名字与需要更准确称呼的条目,
+   同一个 CAS 以这里为准(例如 7647-01-0 维基主条目叫「盐酸」,这里写「氯化氢」)。
 
 为什么以 CAS 为主键
 -------------------
@@ -11,27 +19,50 @@ CAS 从哪来
 读 Aspen 时从 `\\Data\\Components\\<组分>` 取(见 app/aspen/reader.py 的
 read_component_meta),跟工况一起存进 components 表。本模块只负责"CAS 认得谁"。
 
-没有 CAS 的组分
+查不到时怎么办
 --------------
-自定义/伪组分在 Aspen 里没有 CAS(实测 case46 的 `DIMHPA`、`3-HPA`,
-case47 的 `ACETAL`、`C6H14O3`、`C6H10O3`),它们查不到中文名,
-页面按约定只显示 Aspen 原名、不给悬浮。
+野生/伪组分在 Aspen 里没有 CAS(实测 case46 的 `DIMHPA`、`3-HPA`,
+case47 的 `ACETAL`、`C6H14O3`、`C6H10O3`);也有 CAS 合法但两表都没收录的物质。
+它们一律查不到中文名,页面按约定只显示 Aspen 原名、不给悬浮。
 
-怎么加新组分
-------------
-直接往 CN_BY_CAS 里加一行。加之前建议先确认中文名(DATABANK 名可以对照
-Aspen 的 DBNAME1,换算成中文时别把异构体混了)。
+怎么补名字
+----------
+* 常用/叫法有讲究的:往 `CURATED_CN_BY_CAS` 加一行,优先级最高;
+* 批量更新:重跑 `python -m tools.build_component_names` 刷新大表;
+* 大表里没有、又不想改代码:页面「补录 CAS」只补 CAS,中文名仍取决于两表是否收录。
 """
 
 from __future__ import annotations
 
+import csv
 import re
+from pathlib import Path
 
 # CAS 的标准形状:2–7 位数字 - 2 位 - 1 位校验码
 _CAS_RE = re.compile(r"\d{2,7}-\d{2}-\d")
 
-# CAS 号 → 中文名。只用已验证过的条目;拿不准就不加(宁缺勿错)。
-CN_BY_CAS: dict[str, str] = {
+#: 内置大表(随仓库/安装包分发):仓库根目录下 datasets/names/cas-zh-names.csv
+_NAMES_CSV = Path(__file__).resolve().parents[1] / "datasets" / "names" / "cas-zh-names.csv"
+
+
+def _load_builtin_names(path: Path = _NAMES_CSV) -> dict[str, str]:
+    """读内置大表;文件缺失(比如被手动删掉)时退回只剩人工核对表。"""
+    try:
+        with path.open("r", encoding="utf-8", newline="") as fh:
+            return {
+                row["cas"].strip(): row["zh_name"].strip()
+                for row in csv.DictReader(fh)
+                if row.get("cas") and row.get("zh_name")
+            }
+    except OSError:
+        return {}
+
+
+#: Wikidata 大表(CAS → 中文名)
+BUILTIN_CN_BY_CAS: dict[str, str] = _load_builtin_names()
+
+#: CAS 号 → 中文名(人工核对,优先级高于大表)。只用已验证过的条目;拿不准就不加。
+CURATED_CN_BY_CAS: dict[str, str] = {
     # ---- 主产物 / 中间体 ----
     "504-63-2": "1,3-丙二醇",
     "57-55-6": "1,2-丙二醇",
@@ -65,12 +96,16 @@ CN_BY_CAS: dict[str, str] = {
     "1333-74-0": "氢气",
     "7782-44-7": "氧气",
     "7727-37-9": "氮气",
+    "7647-01-0": "氯化氢",
     "124-38-9": "二氧化碳",
     "630-08-0": "一氧化碳",
     "7440-37-1": "氩气",
     "7757-79-1": "硝酸钾",
     "7632-00-0": "亚硝酸钠",
 }
+
+#: 对外统一的 CAS → 中文名表:先大表,再人工核对覆盖
+CN_BY_CAS: dict[str, str] = {**BUILTIN_CN_BY_CAS, **CURATED_CN_BY_CAS}
 
 
 def extract_cas(value) -> str:

@@ -12,6 +12,7 @@
 | `pipe/t3-20801-tableB1.csv` | 材料许用应力（31 个温度档，40–900 ℃）与常温力学性能 | GB/T 20801.1-2025 | 表 B.1 | 211 | `标准, 牌号` |
 | `hx/hx-28712-2.csv` | 换热器标准系列（DN / 管径 / 管心距 / 管程 / 管长 / 管数 / 面积） | GB/T 28712.2-2023 | 表 5（φ19）、表 7（φ25） | 192 | `DN, tube_od_mm, tube_pitch_mm, tube_passes, tube_length_mm` |
 | `hx/hx-pass-combinations.csv` | 壳程 / 管程组合与 F 修正位 | GB/T 28712.2-2023 | §8.2 组合表 | 4 | `shell_passes, tube_passes` |
+| `names/cas-zh-names.csv` | 组分中文名（CAS 号 → 中文名） | Wikidata（CC0） | P231 + 中文标签 | 17,661 | `cas` |
 
 ## 列口径
 
@@ -27,6 +28,10 @@
   pn_bar, standard, page, note`。`area_m2` 照标准「计算换热面积 A1」列录入。
 - `hx/hx-pass-combinations`：`shell_passes, tube_passes, need_f_correction, allowed, note`，
   共 4 行（1/1、1/2、1/4、2/4；双壳程标为暂不支持）。
+- `names/cas-zh-names`：`cas, zh_name, wikidata_qid`。CAS 校验位合法且含汉字的
+  Wikidata 中文标签，繁体已用 OpenCC 转简体；同一 CAS 多条目时取跨语言链接最多的主条目。
+  生成脚本 `tools/build_component_names.py`；人工核对名（`app/component_names.py` 的
+  `CURATED_CN_BY_CAS`）运行时覆盖本表。
 
 ## 来源与取舍
 
@@ -43,7 +48,7 @@
 
 ## 版本
 
-当前清单对应 Casebook v1.10.x 的内置数据版本 `2026-12-03`。改表后同步更新本文件的
+当前清单对应 Casebook v1.12.x 的内置数据版本 `2026-12-27`。改表后同步更新本文件的
 行数与 [`sources.json`](sources.json)。
 
 数据与工程免责声明见仓库根目录 [`DISCLAIMER.md`](../DISCLAIMER.md)。
