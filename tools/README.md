@@ -29,7 +29,7 @@
 | `balance_report.py` | 批量生成《物料与能量衡算报告》.docx:`python -m tools.balance_report --case 40 [--blocks …] [--families …]`;与网页「衡算报告」页同一套代码 | ❌ | 写 `data/preview/`(或 `--out`) |
 | `selftest.py` | 回归自测的**薄入口**:有 pytest 时经 pytest 跑全量 `tests/`,无 pytest 显式降级;`--db` 在原库临时副本上做库内一致性检查(不迁移/不改原库);加 `--db-only` 跳过重复 pytest(CI 用) | ❌ | 只读原库(临时副本上检查) |
 | `make_pipe_schedule.py` | 命令行生成《管道选型一览表》.docx(与网页导出同一套代码):`python -m tools.make_pipe_schedule --case 55 [--audit] [--out …]` | ❌ | 写 `data/preview/`(或 `--out`) |
-| `check_render.mjs` | 前端回归:自动发现 `app.js` 的 import 图(22 个模块)并做全量静态 import 检查 + vm 渲染断言 + 子进程原生 `import()` 真实 ESM 装载冒烟(共 317 条断言,2026-12-26 实测);新增模块无需手工登记 | ❌ | 只打印 |
+| `check_render.mjs` | 前端回归:自动发现 `app.js` 的 import 图(24 个模块)并做全量静态 import 检查 + vm 渲染断言 + 子进程原生 `import()` 真实 ESM 装载冒烟(共 354 条断言,2026-12-29 实测);新增模块无需手工登记 | ❌ | 只打印 |
 | `repair_cases.py` | 按最新规则 / 单位表回算历史工况,**不用回 Aspen 重读** | ❌ | `--apply` 时写库 |
 | `stop.py` | 按端口停服务:`python tools/stop.py 8000` | ❌ | 停进程 |
 | `server_state.py` | 判断服务是否已在运行(**读 `data/server.pid`,不连端口**);`start.cmd` 用它代替 `connect_ex` 探测 —— 装了网络过滤驱动的机器上连未监听端口要等 2 s | ❌ | 只读 |

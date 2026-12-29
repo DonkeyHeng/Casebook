@@ -9,14 +9,14 @@ With an active Aspen Plus simulation open, click **"Read Current Case"** in the 
 [简体中文](README.md) | **English**
 
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
-[![Version: v1.12.0](https://img.shields.io/badge/version-v1.12.0-0F766E)](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.12.0)
+[![Version: v1.13.0](https://img.shields.io/badge/version-v1.13.0-0F766E)](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.13.0)
 [![Install Guide](https://img.shields.io/badge/Install%20Guide-docs%2Finstall.md-4D6BFE)](docs/install.md)
 [![Built with DeepSeek Harness](https://img.shields.io/badge/built%20with-DeepSeek%20Harness-4D6BFE)](https://www.deepseek.com/en/harness/)
 
 > **Disclaimer & Privacy Notice**
 > - **Sample Data**: The bundled sample database comes from sanitized personal coursework/competition models for demo purposes only—**never use it for actual engineering design**.
 > - **Software & Standards**: Unaffiliated with AspenTech. Bundles no Aspen Plus; the built-in parameter tables contain only extracted numeric values—no standard text or copyrighted figures—and never replace the currently valid official standards (see [`DISCLAIMER.md`](DISCLAIMER.md)); use official standards for actual engineering design, construction drawings, and safety checks.
-> - **Local Privacy**: All cases, standard tables, and configs stay strictly under local `data/` and are **never uploaded**. The only outbound network action is a manual **"Check for Updates"** `HEAD` request to `github.com`.
+> - **Local Privacy**: All cases, standard tables, and configs stay strictly under local `data/` and are **never uploaded**. At runtime, the only outbound network action is a manual **"Check for Updates"** `HEAD` request to `github.com`.
 > - **Development Method**: This project was developed with assistance from [DeepSeek Harness (DSH)](https://www.deepseek.com/en/harness/); the code, documentation, and curation were produced in DSH.
 
 ---
@@ -36,14 +36,14 @@ The Aspen Plus interface is built for modeling, not for digging through data: ch
 | --- | --- |
 | Read Current Case | Extracts streams, blocks, connections, and column profiles in background stages into local SQLite; ~15–40 s for 100 streams, with progress and stall hints |
 | Import Offline Case | The sidebar import button (below "Read Current Case") accepts post-run `.bkp`, a single CSV, a ZIP with `meta.csv`/`streams.csv`, or a multi-sheet `.xlsx` template; previews stream/block counts, convergence, warnings, and gaps before committing in one transaction, with source badges and null gaps preserved (never zero-filled) |
-| Streams & Compositions | Normalizes temperature / pressure / mass flow / molar flow / vapor fraction / volumetric flow; reads compositions on demand with caching (or bulk), with CAS component mapping |
+| Streams & Compositions | Normalizes temperature / pressure / mass flow / molar flow / vapor fraction / volumetric flow; reads compositions on demand with caching (or bulk via the **"Read all stream compositions"** checkbox before capture), with CAS component mapping; clicking a stream row opens a compact floating detail panel |
 | Diagnostics | Combines run status codes, `BLKSTAT`, and tear streams into OK / Warning / Error; traces affected streams across the topology; runs equipment-wide enthalpy-balance and non-reactive molar-flow self-checks |
 | Equipment Page | Nine tabs—Columns, Heat Exchangers, Separators, Reactors, Pumps, Turbines, Fluid Movers, Mixers/Splitters, Others—sorted by severity by default; columns show tray-by-tray temperature / pressure / vapor-liquid flow curves linked to tables |
 | Flowsheet | Auto-layered layout with zoom/pan, two-hop upstream/downstream focus, vector SVG / high-resolution PNG export, and Light / Dark / System themes |
 | Multi-Case Comparison | Compares any two cases side by side by stream or block (Base / Compare / Delta); legacy cases can be recomputed offline with `python -m tools.repair_cases --apply` after rule updates |
 | Pipe Sizing | V1–V22 checks: phase → velocity → rounded DN15–DN1000 → design temperature/pressure and insulation → GB/T 20801.1-2025 wall thickness and process minimum wall floor → HG/T 20519.6 piping class code; includes vacuum external-pressure elastic buckling pre-screening, liquid static head, two-phase velocity limits, and GB 50235-2010 §8.6 pressure-test and thin-wall yield checks |
 | Pump Sizing | Computes available $\text{NPSH}_a$ (default pump-flange basis including velocity head, switchable to upstream liquid-level basis) and suggested motor ratings; suction/discharge line friction (Colebrook / Gu Yuzhen / manual $\lambda$, two-way synced with Piping DN) plus control-valve/equipment pressure-drop inputs; selection ledger checks model completeness, $\text{NPSH}$, and installed motor power together; bundles the public Zhonglian Pump official website catalog by default and also supports importing vendor curve CSVs or Zhonglian official CSV/XLSX to replace it, filling the ledger with source attribution, with Word export (15-column schedule or 12-column initial summary) and identical Excel / AI pack / prompt data; check **"Read pump & heat-exchanger details"** (side checkbox below "Read all stream compositions") before clicking "Read current case" to batch-read all pump fields and heat-exchanger property caches in one pass |
-| Heat-Exchanger Sizing | Supports process-process (HeatX) and process-utility (Heater) channels; L1 checks duty, LMTD, required area, and design temperature/pressure (utilities matching Aspen built-in source utilities take source temperatures and nominal pressures, otherwise pressure stays blank; manual pressure input supported, ≤5 °C liquid glides warn instead of blocking); L2 judges all GB/T 28712.2 rows before ranking, checking area with margin, tube/shell pressure drops against allowable values (never passing when missing), 9 standardized property-gap codes, and adopt/export consistency, with 4-sheet EDR and 15-column Word export |
+| Heat-Exchanger Sizing | Supports process-process (HeatX) and process-utility (Heater) channels; L1 checks duty, LMTD, required area, and design temperature/pressure (utilities matching Aspen built-in source utilities take source temperatures and nominal pressures, otherwise pressure stays blank; manual pressure input supported, ≤5 °C liquid glides warn instead of blocking); L2 judges all GB/T 28712.2 rows before ranking, checking area with margin, tube/shell pressure drops against allowable values (never passing when missing), 9 standardized property-gap codes, and adopt/export consistency, with 4-sheet EDR and Word export (15-column schedule or 12-column initial summary); four-end properties load on demand and cache locally, or batch-preload by checking **"Read pump & heat-exchanger details"** before clicking "Read current case" |
 | Balance Reports | Infers process battery limits for confirmation, runs two-tier mass balance (battery limit + per block, 0.5% tolerance), and exports standalone Material Balance and Energy Balance `.docx` reports |
 | Exports | 7–8 sheet Excel workbook (pump sheet includes saved model, quantity, material, installed motor, and overall check), family-specific Excel, 10-column Pipe Schedule Word, Pump Word (15-column schedule or 12-column initial summary (with model and installed motor) via the family toolbar "Export Word" button), Heat-Exchanger Word (15-column schedule or 12-column L1 initial summary), three Calculation Manuals in Word, and AI Analysis Packs (`.zip`) |
 | Standard Tables | Common piping and heat-exchanger parameter tables ship with the repository (`datasets/`) and load at startup; the home-page "Standard Tables" dialog imports same-schema CSVs, overriding matching primary keys and appending new rows without wiping the built-ins, with templates and extraction prompts |
@@ -105,13 +105,13 @@ The repository ships no `data/cases.db` (local databases are not committed); an 
 
 | Document | Contents |
 | --- | --- |
-| [`docs/install.md`](docs/install.md) | Setup and trial guide: Python and dependencies, launch, connecting your own Aspen, viewing the UI without Aspen, data locations, FAQ |
+| [`docs/install.md`](docs/install.md) | Setup and trial guide (Chinese): Python and dependencies, launch, connecting your own Aspen (read checkboxes and pump/HX Word exports), viewing the UI without Aspen, backup and updates, FAQ |
 | [`docs/balance-report.md`](docs/balance-report.md) | Balance report guide: report structure, confirming battery limits, which numbers not to rely on |
 | [`docs/README.md`](docs/README.md) | Documentation index: user guide & calculation basis / architecture & development archive |
 | [Pipe manual](docs/casebook-pipe-calc-manual.docx) / [Pump manual](docs/casebook-pump-calc-manual.docx) / [HX manual](docs/casebook-hx-calc-manual.docx) | Three calculation manuals: sizing basis, formulas, and examples; exportable from the UI |
 | [`app/README.md`](app/README.md) | Code layering and module reference |
 | [`docs/conventions.md`](docs/conventions.md) | File naming, directory placement, README and commit conventions |
-| [`docs/api.md`](docs/api.md) | Local HTTP API reference |
+| [`docs/api.md`](docs/api.md) | Local HTTP API reference (all 79 routes and request-body contracts) |
 
 ## Project Structure
 
@@ -193,6 +193,13 @@ Beyond pressure thickness, corrosion allowance, and mill tolerance, Casebook app
 - **Non-converged runs**: Saved with warning banners, isolated from default stats/comparisons, with full error messages preserved.
 </details>
 
+<details>
+<summary><strong>7. Does "Check for Updates" track Releases or source commits?</strong></summary>
+
+It checks the **latest GitHub Release tag**, not commits on the `main` branch: clicking the button sends one `HEAD` request to GitHub's `/releases/latest`, reads the redirected tag, and compares it with the local version number—nothing is downloaded or installed automatically.
+Pushing code to `main` without publishing a Release therefore does **not** trigger an update prompt. Source users can pull the latest code manually with `git pull` (keeping local `data/` untouched), while packaged users download the new archive from Releases and overwrite, keeping their own `data/` folder.
+</details>
+
 ## Known Limitations
 
 - Read-only tool: no edits, re-runs, or saves of the Aspen model, no closed-loop optimization, and no write-back to Aspen
@@ -206,8 +213,9 @@ Beyond pressure thickness, corrosion allowance, and mill tolerance, Casebook app
 
 ## Release History
 
-**Latest: [v1.12.0](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.12.0)** (Full history and binaries on [Releases](https://github.com/DonkeyHeng/Casebook/releases))
+**Latest: [v1.13.0](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.13.0)** (Full history and binaries on [Releases](https://github.com/DonkeyHeng/Casebook/releases))
 
+- **v1.13.0**: Completes pump and heat-exchanger sizing loops—pump sizing adds the bundled public Zhonglian Pump catalog (read-only fallback) and user-imported vendor curves, NPSH margin, design-head hydraulics, and control-valve / equipment pressure-drop inputs, with model / NPSH / installed-motor checks in the ledger; L2 heat-exchanger fixes cover pressure-drop, fouling, and area-margin judgments; equipment-page Word export adds 12-column initial summaries for pumps and heat exchangers (detail drawers keep 15-column schedules), with ledger, Excel, Word, and AI pack data from one source; a new sidebar **"Read pump & heat-exchanger details"** checkbox batch-preloads details with the main read; component Chinese names now come from a Wikidata table (17,661 entries) with curated overrides; the desktop shell uses a page-drawn title bar. Verified on Python 3.15: `pytest` 239 passed, `selftest` 2,677 additional harness assertions with database consistency passing, and `check_render` 354 assertions passing.
 - **v1.12.0**: Adds offline case import (post-run `.bkp` vector parsing and layered CSV / ZIP / Excel templates, preview-before-commit with file-hash verification, source badges, and null-preserving gaps), a local stdio MCP Server (14 tools with host confirmation for side effects), and service-layer refactoring of large modules plus HTTP/CLI integration. Fixes snapshot `utilities` persistence, offline exchanger hot/cold side mapping, energy streams, and multistage compressor power fallback. The bundled sample is now a converged snapshot with warnings (121 streams, 2,178 composition rows). Verified on Python 3.15: `pytest` 218 passed, `selftest` 2,353 additional harness assertions with database consistency passing, and `check_render` 317 assertions passing.
 - **v1.11.1**: L2 heat-exchanger geometry verdict badges now reveal their rationale on hover / focus—the backend adds `reasons` with severity level, reason code and actual-vs-allowable values (grouped into failed checks, capped conclusions, hints and missing data), and the UI renders them in a tooltip; old caches with only `notes` fall back to plain text. Verified: `pytest` 170, `selftest` 1878, `check_render` 315.
 

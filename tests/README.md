@@ -12,7 +12,7 @@ python -m tools.selftest --db samples/case-23-error.db  # 在原库临时副本�
 python -m tools.selftest --db samples/case-23-error.db --db-only  # 只核对用例发现完整性 + 临时副本库一致性(CI 用,不重复跑 pytest)
 ```
 
-2026-12-27 实测（Python 3.15）：`pytest tests/ -q` **237 passed**；`tools.selftest --db samples/case-23-error.db` 输出 **237 passed / harness 断言新增 2640 条 / 库内一致性通过**（有 pytest 时经 pytest 跑同一批全量用例，harness 断言数指测试函数内部经 `tests/_harness.py` 累计的断言次数）；`--db-only` 模式只跑覆盖完整性核对与临时副本库一致性检查，供 CI 避免重复跑两遍全量 pytest；`node tools/check_render.mjs` **343 条断言通过**（自动发现 `app.js` 可达 24 个模块 + 全量静态 import 检查 + 子进程原生 `import()` 冒烟；含曲线库面板与换热器标准规格筛选/自定义尺寸断言）。本仓库 CI 用 Python 3.13 与 Node 20（配置口径见 `pyproject.toml`；本地 Node 22 已实测，未在本地单独跑 Node 20 运行时）。
+2026-12-29 实测（Python 3.15）：`pytest tests/ -q` **239 passed**；`tools.selftest --db samples/case-23-error.db` 输出 **239 passed / harness 断言新增 2677 条 / 库内一致性通过**（有 pytest 时经 pytest 跑同一批全量用例，harness 断言数指测试函数内部经 `tests/_harness.py` 累计的断言次数）；`--db-only` 模式只跑覆盖完整性核对与临时副本库一致性检查，供 CI 避免重复跑两遍全量 pytest；`node tools/check_render.mjs` **354 条断言通过**（自动发现 `app.js` 可达 24 个模块 + 全量静态 import 检查 + 子进程原生 `import()` 冒烟；含曲线库面板与换热器标准规格筛选/自定义尺寸断言）。本仓库 CI 用 Python 3.13 与 Node 20（配置口径见 `pyproject.toml`；本地 Node 22 已实测，未在本地单独跑 Node 20 运行时）。
 
 ## 文件
 

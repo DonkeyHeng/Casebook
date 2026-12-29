@@ -25,6 +25,7 @@ app/
     live.py         LiveAspenGateway 协议、ComAspenGateway 与 LiveReadService(实时读取→入库)
   cli.py     命令行入口:--list / --read / --cases / --show ID 四个 flag(不启 HTTP;支持 --json 让 stdout 只输出 JSON)
   desktop.py 桌面壳入口:内置 WebView2 窗口,导出落到 data/exports/;带 `--mcp` 时极早分流到 MCP stdio(不加载 webview / 不启 HTTP)
+  winframe.py 桌面壳无标题栏窗口(Windows ctypes):保留缩放 / Aero 贴靠 / 最大化限制,顶栏由页面自绘
   mcp/     MCP Server 适配层(依赖 `requirements-mcp.txt`,不依赖 api / http.server;仅经 services 读写)
     server.py       MCPServer 工厂(create_server)、CLI 参数解析与 stdio 入口(日志只写 stderr)
     context.py      ServiceContext 组合根、工具注解、统一 ServiceError 映射(run_safe)与分页助手
@@ -134,6 +135,7 @@ app/
   web/     零构建前端(原生 ES Module):index.html + static/
     app.js       入口:事件绑定与导出 init();未设 __CASEBOOK_NO_AUTO_INIT__ 时自动启动;页面实现在 views/
     download.js  导出的落盘端:浏览器交给下载栏,桌面壳改由主进程写 data/exports/
+    titlebar.js  桌面壳自绘顶栏:拖动 / 双击最大化 / 最小化 / 关闭接主进程,浏览器模式不显示
     lib/core.js  请求封装、数字格式化与来源徽标文案(全部页面共用)
     lib/store.js 共享页面状态(state 是唯一数据源,字段归属表见文件头)
     lib/ui.js    界面外壳公用件:主题、提示条、徽章、判定条
@@ -148,7 +150,7 @@ app/
     views/composition.js 塔剖面详情与流股组成 / CAS 编辑
     views/column.js      塔剖面图(曲线)
     views/report.js      衡算报告页
-    views/read.js        读取进度:启动、轮询、完成与错误
+    views/read.js        读取进度与两个随读勾选项(读全部流股组成 / 读泵和换热详细数据):启动、轮询、完成与错误
     views/flow.js        流程图:布局、缩放、聚焦、导出
     views/shell.js       应用外壳:工况载入、页面路由、首页、更新检查
     views/pipe.js        管道页门面(参数条/管表/状态提示;导出入口)

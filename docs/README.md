@@ -10,7 +10,7 @@
 
 | 文档 | 内容 | 什么时候读 |
 | --- | --- | --- |
-| [`install.md`](install.md) | **安装与试用说明**：装 Python 与依赖、启动、接自己的 Aspen、没有 Aspen 怎么先看界面、数据在哪、常见问题 | 第一次装、发给别人测试时 |
+| [`install.md`](install.md) | **安装与试用说明**：装 Python 与依赖、启动、接自己的 Aspen（含两个随读勾选项与泵/换热 Word 简表/台账入口）、没有 Aspen 怎么先看界面、数据在哪、常见问题 | 第一次装、发给别人测试时 |
 | [`balance-report.md`](balance-report.md) | **衡算报告使用说明**：从哪进、报告结构、工段边界怎么确认、哪些数字不能当真 | 生成报告、核对报告数字时 |
 | [`casebook-pipe-calc-manual.md`](casebook-pipe-calc-manual.md)（`.docx`） | **管路选型计算说明书**：口径、公式、校验码与算例，附代码映射附表 A-1。管道页「导出计算书」直接下发同名 `.docx` | 核对管道页数字、或质疑某个口径时 |
 | [`casebook-pump-calc-manual.md`](casebook-pump-calc-manual.md)（`.docx`） | **泵计算说明书**：NPSH、扬程、轴功率、电机档位与算例，附代码映射附表 A-1。泵页「导出计算书」直接下发同名 `.docx` | 核对泵面板数字、或质疑某个口径时 |
@@ -26,7 +26,7 @@
 | 文档 | 内容 | 什么时候读 |
 | --- | --- | --- |
 | [`aspen-field-map.md`](aspen-field-map.md) | Aspen Plus COM 的**真实字段路径**（实测版本）与读取层子模块落点（`reader_fields.py` / `reader_streams.py` / `reader_blocks.py` 等）。流股、组成、设备、收敛、塔剖面都在这里 | 排错、二次开发、要加新字段之前 |
-| [`api.md`](api.md) | 本地 HTTP 接口参考：覆盖路由表全部 73 条接口、安全闸与请求体/错误码约定、`python -m app.cli` 参数与 `--json` 契约 | 排错、写脚本或 MCP/外部集成时 |
+| [`api.md`](api.md) | 本地 HTTP 接口参考：覆盖路由表全部 79 条接口、安全闸与请求体/错误码约定、`python -m app.cli` 参数与 `--json` 契约 | 排错、写脚本或 MCP/外部集成时 |
 | [`conventions.md`](conventions.md) | 文件命名、目录归属、README 与提交信息规范；§5 另含**界面文案与代码注释**准则（术语口径、状态提示字数、注释只写 Why／标准号／边界） | **新建／改名文件之前**，以及写界面文案或加注释之前 |
 | [`ui-style.md`](ui-style.md) | **UI 规范**：颜色 token 三层结构、字号 5 档、圆角 3 档、间距网格、对比度底线、键盘与动效约定 | **改任何样式之前** |
 | [`pipe-class-codes.md`](pipe-class-codes.md) | HG/T 20519.6 管道等级号规则 + 本项目约定（压力代号／顺序号／材质代号／绝热后缀） | 写管路选型代码、核对等级号之前 |
