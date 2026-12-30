@@ -25,6 +25,23 @@ from __future__ import annotations
 import ctypes
 import sys
 
+
+def _clamp_rect_to_work(rect: dict, work: tuple[int, int, int, int]) -> dict:
+    """把常规窗口矩形夹进显示器工作区;尺寸大于工作区时先收尺寸再定位。
+
+    纯函数,不读写系统状态:记录窗口位置时不调用它,只在启动恢复后调用一次,
+    这样多屏/缩放变化后窗口能回到可见范围,又不会把原本合法的坐标永久改写。
+    """
+    left, top, right, bottom = work
+    max_w = max(0, right - left)
+    max_h = max(0, bottom - top)
+    w = min(max(0, int(rect["w"])), max_w)
+    h = min(max(0, int(rect["h"])), max_h)
+    x = max(left, min(int(rect["x"]), right - w))
+    y = max(top, min(int(rect["y"]), bottom - h))
+    return {"x": int(x), "y": int(y), "w": int(w), "h": int(h)}
+
+
 if sys.platform == "win32":
     from ctypes import wintypes
 
@@ -137,6 +154,16 @@ if sys.platform == "win32":
             ("dwFlags", wintypes.DWORD),
         ]
 
+    class _WINDOWPLACEMENT(ctypes.Structure):
+        _fields_ = [
+            ("length", wintypes.UINT),
+            ("flags", wintypes.UINT),
+            ("showCmd", wintypes.UINT),
+            ("ptMinPosition", wintypes.POINT),
+            ("ptMaxPosition", wintypes.POINT),
+            ("rcNormalPosition", wintypes.RECT),
+        ]
+
     _user32.GetWindowLongW.restype = ctypes.c_long
     _user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
     _user32.SetWindowLongW.restype = ctypes.c_long
@@ -153,12 +180,33 @@ if sys.platform == "win32":
     ]
     _user32.IsZoomed.restype = wintypes.BOOL
     _user32.IsZoomed.argtypes = [wintypes.HWND]
+    _user32.GetWindowPlacement.restype = wintypes.BOOL
+    _user32.GetWindowPlacement.argtypes = [wintypes.HWND, ctypes.POINTER(_WINDOWPLACEMENT)]
+    _user32.SetWindowPlacement.restype = wintypes.BOOL
+    _user32.SetWindowPlacement.argtypes = [wintypes.HWND, ctypes.POINTER(_WINDOWPLACEMENT)]
+    _user32.MonitorFromWindow.restype = wintypes.HANDLE
+    _user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+    _user32.MonitorFromRect.restype = wintypes.HANDLE
+    _user32.MonitorFromRect.argtypes = [ctypes.POINTER(wintypes.RECT), wintypes.DWORD]
+    _user32.GetMonitorInfoW.restype = wintypes.BOOL
+    _user32.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.POINTER(_MONITORINFO)]
     _user32.GetWindowRect.restype = wintypes.BOOL
     _user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
     _user32.GetClientRect.restype = wintypes.BOOL
     _user32.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
     _user32.GetDpiForWindow.restype = wintypes.UINT
     _user32.GetDpiForWindow.argtypes = [wintypes.HWND]
+    try:
+        _shcore = ctypes.windll.shcore
+        _shcore.GetDpiForMonitor.restype = ctypes.c_long
+        _shcore.GetDpiForMonitor.argtypes = [
+            wintypes.HANDLE,
+            ctypes.c_int,
+            ctypes.POINTER(wintypes.UINT),
+            ctypes.POINTER(wintypes.UINT),
+        ]
+    except (AttributeError, OSError):
+        _shcore = None
     _user32.AdjustWindowRectExForDpi.restype = wintypes.BOOL
     _user32.AdjustWindowRectExForDpi.argtypes = [
         ctypes.POINTER(wintypes.RECT),
@@ -456,6 +504,107 @@ if sys.platform == "win32":
         _user32.SendMessageW(hwnd, _WM_NCLBUTTONDOWN, _HT_CAPTION, 0)
         return True
 
+    def _monitor_for_rect(rect: dict):
+        """矩形最近的显示器(用常规矩形取,不跟着最大化窗口外框跑)。"""
+        box = wintypes.RECT(
+            int(rect["x"]),
+            int(rect["y"]),
+            int(rect["x"]) + int(rect["w"]),
+            int(rect["y"]) + int(rect["h"]),
+        )
+        return _user32.MonitorFromRect(ctypes.byref(box), 2)  # MONITOR_DEFAULTTONEAREST
+
+    def _monitor_work_area(monitor) -> tuple[int, int, int, int] | None:
+        if not monitor:
+            return None
+        info = _MONITORINFO()
+        info.cbSize = ctypes.sizeof(_MONITORINFO)
+        if not _user32.GetMonitorInfoW(monitor, ctypes.byref(info)):
+            return None
+        work = info.rcWork
+        return (int(work.left), int(work.top), int(work.right), int(work.bottom))
+
+    def window_placement(hwnd: int) -> dict | None:
+        """窗口的常规(还原后)位置与最大化状态(原始物理像素,不做夹取)。
+
+        最大化时窗口外框是整块屏幕,不能拿它当下次的还原尺寸;
+        GetWindowPlacement 的 rcNormalPosition 记的正是还原后的位置。
+        这里不按当前显示器裁切:窗口在副屏最大化时,当前工作区并不是它恢复后的归属,
+        每次保存都裁会把多屏布局永久改写。可见性只在启动恢复时用 ensure_visible() 兜底。
+        """
+        if not hwnd:
+            return None
+        placement = _WINDOWPLACEMENT()
+        placement.length = ctypes.sizeof(_WINDOWPLACEMENT)
+        if not _user32.GetWindowPlacement(hwnd, ctypes.byref(placement)):
+            return None
+        rect = placement.rcNormalPosition
+        return {
+            "x": int(rect.left),
+            "y": int(rect.top),
+            "w": int(rect.right - rect.left),
+            "h": int(rect.bottom - rect.top),
+            "maximized": bool(_user32.IsZoomed(hwnd)),
+        }
+
+    def ensure_visible(hwnd: int) -> bool:
+        """启动恢复后把落在屏幕外/超出工作区的常规窗口夹回可见范围。
+
+        在 GUI 线程调用。只调整 rcNormalPosition,不改最大化状态。
+        """
+        if not hwnd:
+            return False
+        placement = _WINDOWPLACEMENT()
+        placement.length = ctypes.sizeof(_WINDOWPLACEMENT)
+        if not _user32.GetWindowPlacement(hwnd, ctypes.byref(placement)):
+            return False
+        rect = placement.rcNormalPosition
+        current = {
+            "x": int(rect.left),
+            "y": int(rect.top),
+            "w": int(rect.right - rect.left),
+            "h": int(rect.bottom - rect.top),
+        }
+        work = _monitor_work_area(_monitor_for_rect(current))
+        if work is None:
+            return False
+        clamped = _clamp_rect_to_work(current, work)
+        if clamped == current:
+            return False
+        placement.rcNormalPosition = wintypes.RECT(
+            clamped["x"],
+            clamped["y"],
+            clamped["x"] + clamped["w"],
+            clamped["y"] + clamped["h"],
+        )
+        return bool(_user32.SetWindowPlacement(hwnd, ctypes.byref(placement)))
+
+    def dpi_scale(hwnd: int, rect: dict | None = None) -> float:
+        """窗口几何所属显示器的缩放系数(96 DPI = 1.0)。
+
+        pywebview 的窗口几何接口与 window.json 都以逻辑像素记账,
+        GetWindowPlacement 给的是物理像素;跨接口时必须按这个系数换算。
+        传 rect(通常是 rcNormalPosition)时按它最近的显示器取 DPI:
+        窗口在副屏最大化时,GetDpiForWindow 看到的是当前屏而非恢复后的屏。
+        """
+        if rect is not None and _shcore is not None:
+            monitor = _monitor_for_rect(rect)
+            if monitor:
+                dpi_x = wintypes.UINT()
+                dpi_y = wintypes.UINT()
+                try:
+                    hr = _shcore.GetDpiForMonitor(
+                        monitor, 0, ctypes.byref(dpi_x), ctypes.byref(dpi_y)
+                    )
+                except OSError:
+                    hr = -1
+                if hr == 0 and dpi_x.value > 0:
+                    return dpi_x.value / 96.0
+        if not hwnd:
+            return 1.0
+        dpi = int(_user32.GetDpiForWindow(hwnd) or 0)
+        return dpi / 96.0 if dpi > 0 else 1.0
+
 else:
 
     def remove_caption(hwnd: int) -> bool:
@@ -466,3 +615,12 @@ else:
 
     def start_drag(hwnd: int) -> bool:
         return False
+
+    def window_placement(hwnd: int) -> dict | None:
+        return None
+
+    def ensure_visible(hwnd: int) -> bool:
+        return False
+
+    def dpi_scale(hwnd: int, rect: dict | None = None) -> float:
+        return 1.0

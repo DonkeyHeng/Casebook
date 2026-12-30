@@ -150,6 +150,20 @@ def pipe_runs_for(conn: sqlite3.Connection, case_id: int, streams) -> tuple[dict
     return rows, sources
 
 
+def read_frozen_pipe_runs(conn: sqlite3.Connection, key: str) -> list[dict]:
+    """被人工 DN / 外径壁厚冻结的管段(改管道页参数不会再动它们)。"""
+    key = str(key or "").strip()
+    if not key:
+        return []
+    rows = conn.execute(
+        "SELECT stream, dn_override, od_override_mm, wall_override_mm "
+        "FROM pipe_run WHERE model_key = ? "
+        "AND (dn_override IS NOT NULL OR od_override_mm IS NOT NULL)",
+        (key,),
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
 def read_pipe_options(conn: sqlite3.Connection, key: str) -> dict | None:
     """该模型的管道页参数;没存过返回 None(调用方用内置默认值)。"""
     key = str(key or "").strip()

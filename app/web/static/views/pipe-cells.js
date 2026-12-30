@@ -162,8 +162,8 @@ export function pipeCellValue(row, col, ctx) {
     case "warnings": {
       const list = row.warnings || [];
       if (!list.length) return '<span class="muted">—</span>';
-      return `<span title="${esc(list.join("\n"))}">${esc(list[0])}` +
-        (list.length > 1 ? ` <span class="muted">+${list.length - 1}</span>` : "") + "</span>";
+      const full = list.join("；");
+      return `<span class="pipe-remark" title="${esc(full)}">${esc(full)}</span>`;
     }
     case "design_pressure_mpa": return pipePressure(row.design_pressure_mpa);
     case "calc_pressure_mpa": return pipePressure(row.calc_pressure_mpa);

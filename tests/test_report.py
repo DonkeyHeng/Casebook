@@ -382,8 +382,9 @@ def test_export_consistency() -> None:
     )
 
     # 对比页字段:接口与前端必须同一组(接口加了而界面不显示 = 白算)
-    src = _Path("app/api/routes/meta.py").read_text(encoding="utf-8")
-    hit = re.search(r"block_fields = \[(.*?)\]", src, re.S)
+    # 接口字段常量已下沉到对比服务,直接校验服务层的字段表
+    src = _Path("app/services/compare.py").read_text(encoding="utf-8")
+    hit = re.search(r"BLOCK_FIELDS = \[(.*?)\]", src, re.S)
     server_fields = set(re.findall(r'"([a-z_0-9]+)"', hit.group(1))) if hit else set()
     from tests._harness import frontend_js
 

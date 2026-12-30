@@ -10,7 +10,8 @@
 
 import { saveFromUrl } from "../download.js";
 import { renderPumpCatalogPanel } from "./pump-catalog.js";
-import { npshWhy, pumpNpsh, pvSourceText } from "./table.js";
+import { copyPlainText } from "../lib/clipboard.js";
+import { npshWhy, pumpNpsh, pvSourceText } from "../lib/pump-npsh.js";
 import { api, apiPost, esc, fmt, fmtVisc } from "../lib/core.js";
 import { state } from "../lib/store.js";
 import { reportNotice } from "./report.js";
@@ -92,29 +93,6 @@ export function pumpSpecLine(row) {
   const motorValue = row.motor_suggested_kw === undefined ? row.motor_kw : row.motor_suggested_kw;
   const motor = motorValue === null || motorValue === undefined ? "—" : fmt(motorValue, 1);
   return `流量 ${scaled(row.flow_m3h, 2)} m³/h · 扬程 ${scaled(row.head_m, 2)} m · 配套功率 ${motor} kW`;
-}
-
-/* 剪贴板 API 需要安全上下文,127.0.0.1 算安全上下文;失败时退回 textarea 方案 */
-export async function copyPlainText(text) {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch (err) {
-    const box = document.createElement("textarea");
-    box.value = text;
-    box.style.position = "fixed";
-    box.style.opacity = "0";
-    document.body.appendChild(box);
-    box.select();
-    let ok = false;
-    try {
-      ok = document.execCommand("copy");
-    } catch (e) {
-      ok = false;
-    }
-    document.body.removeChild(box);
-    return ok;
-  }
 }
 
 /* 提示词正文由后端下发,JS 不保留副本:文本含 $…$、|、× 与反引号,
@@ -853,8 +831,9 @@ export function renderPumpSelection(row, data) {
     wordBtn.onclick = async () => {
       const url = `/api/cases/${state.current.id}/pumps.docx`;
       const selMsg = document.getElementById("pumpSelMsg");
-      if (await saveFromUrl(url)) {
-        if (selMsg) selMsg.textContent = "泵选型一览表已保存到 data/exports/";
+      const saved = await saveFromUrl(url);
+      if (saved) {
+        if (saved.ok !== false && selMsg) selMsg.textContent = "泵选型一览表已保存到 data/exports/";
         return;
       }
       window.location.href = url;

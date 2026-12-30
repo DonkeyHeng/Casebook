@@ -4,9 +4,27 @@ import { PIPE_CODE_TEXT, PIPE_COLUMNS, PIPE_DEBOUNCE_MS, PIPE_DEFAULT_PARAMS, PI
 import { pipeCellHtml, pipeColLabel, pipeFindingMap, pipeOptionsDrift, pipeStreamIndex, pipeVisibleRows } from "./pipe-cells.js";
 import { addPipeClassRow, closePipeClass, collectPipeClass, gradeOptionsHtml, openPipeClass, pipeClassAutoOpened, showPipeClassError } from "./pipe-modal.js";
 import { api, esc, fmt } from "../lib/core.js";
-import { state } from "../lib/store.js";
+import { isCurrentEpoch, state } from "../lib/store.js";
 import { goToStandards } from "./standards.js";
 import { saveFromUrl } from "../download.js";
+
+/* 切工况时由 shell.loadCase 调用:停掉上一条工况还没完成的读参数/重算/保存。 */
+export function cancelPipeWork() {
+  clearTimeout(pipeState.timer);
+  pipeState.timer = null;
+  if (pipeState.abort) { pipeState.abort.abort(); pipeState.abort = null; }
+  pipeState.seq += 1;
+  pipeState.loadSeq += 1;
+  pipeState.saveSeq += 1;
+  pipeState.settingsLoading = false;
+  pipeState.settingsCaseId = null;
+  pipeState.caseId = null;
+  pipeState.data = null;
+  pipeState.lastQuery = null;
+  pipeState.drift = null;
+  pipeState.status = "idle";
+  pipeState.error = "";
+}
 
 function readPipeParamsFromDom() {
   const params = pipeState.params;
@@ -256,6 +274,8 @@ async function clearPipeClass() {
 }
 
 function onPipeParamInput(evt) {
+  // 参数还在按当前工况回填时,不接受输入(否则用户刚改的值会被回填覆盖)
+  if (pipeState.settingsLoading) return;
   const bad = readPipeParamsFromDom();
   if (bad.length) {
     pipeState.status = "invalid";
@@ -274,7 +294,13 @@ function onPipeParamInput(evt) {
 
 async function savePipeParamsWithPreview() {
   const c = state.current;
-  if (!c) return;
+  if (!c || pipeState.settingsLoading) return;
+  const epoch = state.epoch;
+  const caseId = c.id;
+  const token = ++pipeState.saveSeq;
+  const stillCurrent = () => token === pipeState.saveSeq
+    && isCurrentEpoch(epoch)
+    && !!state.current && state.current.id === caseId;
   const body = {
     options: {
       velocity: {
@@ -295,12 +321,14 @@ async function savePipeParamsWithPreview() {
     },
   };
   try {
-    const res = await fetch(`/api/cases/${c.id}/pipe-settings`, {
+    const res = await fetch(`/api/cases/${caseId}/pipe-settings`, {
       method: "POST",
       headers: { "X-Casebook-Client": "1", "Content-Type": "application/json" },
       body: JSON.stringify({ ...body, dry_run: true }),
     });
     const preview = await res.json().catch(() => ({}));
+    // 切走工况后,预演结果/确认框都不再作数
+    if (!stillCurrent()) return;
     if (!res.ok) {
       pipeState.error = preview.error || `参数预演失败:HTTP ${res.status}`;
       pipeState.status = "invalid";
@@ -314,15 +342,19 @@ async function savePipeParamsWithPreview() {
     if (freeze.count) text += `\n${freeze.count} 条管段为人工选 DN,不随参数变更`;
     text += "\n\n保存参数并重算?";
     if (!window.confirm(text)) {
-      await restorePipeParams(c.id);
+      if (!stillCurrent()) return;
+      await restorePipeParams(caseId);
       return;
     }
-    const save = await fetch(`/api/cases/${c.id}/pipe-settings`, {
+    // 确认框是同步的,但保险起见再核一次:旧工况的参数不能写进新工况
+    if (!stillCurrent()) return;
+    const save = await fetch(`/api/cases/${caseId}/pipe-settings`, {
       method: "POST",
       headers: { "X-Casebook-Client": "1", "Content-Type": "application/json" },
       body: JSON.stringify({ ...body, dry_run: false }),
     });
     const saved = await save.json().catch(() => ({}));
+    if (!stillCurrent()) return;
     if (!save.ok) {
       pipeState.error = saved.error || `保存参数失败:HTTP ${save.status}`;
       pipeState.status = "invalid";
@@ -332,18 +364,20 @@ async function savePipeParamsWithPreview() {
     pipeState.savedParams = { ...pipeState.params };
     runPipeCalc({ force: true });
   } catch (err) {
+    if (!stillCurrent()) return;
     pipeState.error = `保存参数失败:${err.message}`;
     pipeState.status = "invalid";
     renderPipeNotice();
   }
 }
 
-async function loadPipeSettings(caseId) {
+async function loadPipeSettings(caseId, epoch = state.epoch, token = pipeState.loadSeq) {
+  let loaded;
   try {
     const got = await api(`/api/cases/${caseId}/pipe-settings`);
     const opt = (got && got.options) || {};
     const v = opt.velocity || {};
-    pipeState.params = {
+    loaded = {
       liquid: Number.isFinite(v.liquid) ? v.liquid : PIPE_DEFAULT_PARAMS.liquid,
       gas: Number.isFinite(v.gas) ? v.gas : PIPE_DEFAULT_PARAMS.gas,
       two: Number.isFinite(v.two) ? v.two : PIPE_DEFAULT_PARAMS.two,
@@ -369,23 +403,30 @@ async function loadPipeSettings(caseId) {
       test_pressure: Number.isFinite(opt.test_pressure_override_mpa)
         ? opt.test_pressure_override_mpa : null,
     };
-    pipeState.savedParams = { ...pipeState.params };
   } catch (err) {
-    pipeState.params = { ...PIPE_DEFAULT_PARAMS };
-    pipeState.savedParams = { ...PIPE_DEFAULT_PARAMS };
+    loaded = { ...PIPE_DEFAULT_PARAMS };
   }
+  // 响应回来时工况/代际已经变了:整份丢弃,不覆盖当前参数
+  if (token !== pipeState.loadSeq || !isCurrentEpoch(epoch)
+      || !state.current || state.current.id !== caseId) return false;
+  pipeState.params = loaded;
+  pipeState.savedParams = { ...loaded };
   applyPipeParamsToDom();
+  return true;
 }
 
 async function restorePipeParams(caseId) {
-  await loadPipeSettings(caseId);
-  runPipeCalc({ force: true });
+  const epoch = state.epoch;
+  const token = ++pipeState.loadSeq;
+  const applied = await loadPipeSettings(caseId, epoch, token);
+  if (applied) runPipeCalc({ force: true });
 }
 
 async function runPipeCalc({ force = false } = {}) {
   const c = state.current;
   clearTimeout(pipeState.timer);
   if (!c) { pipeState.status = "idle"; pipeState.data = null; renderPipes(); return; }
+  const epoch = state.epoch;
 
   const qs = pipeQuery(pipeState.params);
   if (!force && pipeState.status === "ok" && pipeState.caseId === c.id
@@ -403,13 +444,15 @@ async function runPipeCalc({ force = false } = {}) {
   try {
     out = await pipeFetch(`/api/cases/${c.id}/pipes?${qs}`, abort.signal);
   } catch (err) {
-    if (err.name === "AbortError" || seq !== pipeState.seq) return;
+    if (err.name === "AbortError" || seq !== pipeState.seq || !isCurrentEpoch(epoch)) return;
+    if (!state.current || state.current.id !== c.id) return;
     pipeState.status = "error";
     pipeState.error = `无法连接后台服务:${err.message}(服务可能已关闭,请重启后重试)`;
     renderPipes();
     return;
   }
-  if (seq !== pipeState.seq) return;
+  if (seq !== pipeState.seq || !isCurrentEpoch(epoch)) return;
+  if (!state.current || state.current.id !== c.id) return;
 
   if (out.body && out.body.tables) pipeState.tables = out.body.tables;
 
@@ -440,7 +483,10 @@ async function runPipeCalc({ force = false } = {}) {
 async function savePipeLineInput(inp) {
   const data = pipeState.data;
   const line = data && data.pump_lines && data.pump_lines[inp.dataset.stream];
-  if (!line) return;
+  const c = state.current;
+  if (!line || !c) return;
+  const epoch = state.epoch;
+  const caseId = c.id;
   const raw = inp.value.trim();
   const value = raw === "" ? null : Number(raw);
   if (raw !== "" && !Number.isFinite(value)) {
@@ -466,7 +512,7 @@ async function savePipeLineInput(inp) {
   body[inp.dataset.field] = value;
   try {
     const res = await fetch(
-      `/api/cases/${state.current.id}/lines/${encodeURIComponent(inp.dataset.stream)}`,
+      `/api/cases/${caseId}/lines/${encodeURIComponent(inp.dataset.stream)}`,
       {
         method: "POST",
         headers: { "X-Casebook-Client": "1", "Content-Type": "application/json" },
@@ -474,12 +520,14 @@ async function savePipeLineInput(inp) {
       },
     );
     const out = await res.json().catch(() => ({}));
+    if (!isCurrentEpoch(epoch) || !state.current || state.current.id !== caseId) return;
     if (!res.ok) {
       window.alert(out.error || `保存失败:HTTP ${res.status}`);
       return;
     }
     runPipeCalc({ force: true });
   } catch (err) {
+    if (!isCurrentEpoch(epoch) || !state.current || state.current.id !== caseId) return;
     window.alert(`保存失败:${err.message}`);
   }
 }
@@ -494,6 +542,7 @@ function drawPipeTable() {
   if (!data) {
     thead.innerHTML = "";
     tbody.innerHTML = "";
+    document.getElementById("pipeScrollHint")?.classList.add("hidden");
     return 0;
   }
 
@@ -526,6 +575,8 @@ function drawPipeTable() {
   });
 
   renderPipeCount(rows.length);
+  const hint = document.getElementById("pipeScrollHint");
+  if (hint) hint.classList.toggle("hidden", !(wrap && wrap.scrollWidth > wrap.clientWidth + 1));
   return rows.length;
 }
 
@@ -560,10 +611,27 @@ function renderPipeCount(shown) {
   if (!d) { el.textContent = ""; return; }
   const s = d.summary || {};
   const v = (d.validation && d.validation.summary) || {};
-  el.textContent = `${shown} / ${(d.rows || []).length} 行`
+  const text = `${shown} / ${(d.rows || []).length} 行`
     + (s.missing ? ` · 未选型 ${s.missing}` : "")
     + (v.error ? ` · 错误 ${v.error}` : "")
     + (v.warn ? ` · 警告 ${v.warn}` : "");
+  const findings = Number(v.error || 0) + Number(v.warn || 0);
+  el.textContent = text;
+  if (findings <= 0) return;
+  const link = document.createElement("button");
+  link.type = "button";
+  link.className = "inline-link pipe-findings-link";
+  link.id = "pipeFindingsLink";
+  link.textContent = "查看校验明细 ↓";
+  link.addEventListener("click", () => {
+    const card = document.getElementById("pipeFindings");
+    if (!card) return;
+    card.classList.remove("hidden");
+    if (typeof card.scrollIntoView === "function") card.scrollIntoView({ block: "nearest" });
+    const title = document.getElementById("pipeFindingsTitle");
+    if (title) { title.setAttribute("tabindex", "-1"); title.focus({ preventScroll: true }); }
+  });
+  el.appendChild(link);
 }
 
 function renderPipeMissing() {
@@ -766,7 +834,14 @@ export function renderPipes() {
   if (pipeState.settingsCaseId !== c.id) {
     pipeState.settingsCaseId = c.id;
     pipeState.status = "loading";
-    loadPipeSettings(c.id).finally(() => runPipeCalc({ force: true }));
+    pipeState.settingsLoading = true;
+    const epoch = state.epoch;
+    const token = ++pipeState.loadSeq;
+    loadPipeSettings(c.id, epoch, token).then((applied) => {
+      if (!applied || token !== pipeState.loadSeq) return;
+      pipeState.settingsLoading = false;
+      runPipeCalc({ force: true });
+    });
     renderPipeNotice();
     return;
   }
@@ -798,7 +873,3 @@ export function renderPipes() {
   renderPipeMissing();
   renderPipeFindings();
 }
-
-window.addEventListener("casebook:pipe-jump", (e) => {
-  if (e && e.detail) gotoPipeStream(String(e.detail));
-});

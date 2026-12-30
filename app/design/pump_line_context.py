@@ -1,6 +1,6 @@
 """把「库里的管段记录 + 管道页选型结果 + 泵读数」拼成一份可渲染的泵管路视图。
 
-纯计算在 `app/design/pump_line.py`;这里只负责取数与口径对齐,给三个地方共用:
+纯计算在 `app/design/pump_line.py`;这里只负责口径对齐与视图拼装,给三个地方共用:
 页面接口、Excel / AI 包导出、自测。所有入口都走同一函数,避免"页面一个数、
 导出另一个数"。
 
@@ -11,6 +11,10 @@
 和第几台泵无关。设备表给 27 台泵各跑一遍,实测 `/blocks` 要 0.80–0.90 s;
 改走 `pipe_table_for()` 一次算好、`lines_for(..., pipe_table=...)` 共用,
 同一份结果从 27 次降到 1 次。单个泵面板只有一个 block,走默认路径即可。
+
+取数不在这里做:SQL 与 `app.store` 的访问由 `app/store/pump_line.py` 实现,
+`app.store` 导入时通过 `bind_store()` 注入;本模块只保留纯计算与口径对齐,
+不直接 import `app.store` / `sqlite3`,也不写 SQL。
 """
 
 from __future__ import annotations
@@ -19,6 +23,20 @@ import json
 
 from app.design import pipe as pipe_calc
 from app.design import pump_line
+
+_store = None
+
+
+def bind_store(store) -> None:
+    """绑定取数端口(由 `app.store` 在导入时注入,design 层不直接依赖 store)。"""
+    global _store
+    _store = store
+
+
+def _require_store():
+    if _store is None:
+        raise RuntimeError("泵管路取数端口未绑定:请先导入 app.store")
+    return _store
 
 
 def default_pipe_options() -> dict:
@@ -61,10 +79,8 @@ def _merge_options(stored: dict | None) -> dict:
 
 def options_for(conn, case_id: int) -> dict:
     """该模型当前生效的管道页参数(存过就用存的,没存用默认)。"""
-    from app.store import db
-
-    key = db.model_key(conn, case_id)
-    return _merge_options(db.read_pipe_options(conn, key))
+    store = _require_store()
+    return _merge_options(store.read_pipe_options(conn, case_id))
 
 
 def _pipe_rows(conn, case_id: int, *, blocks, streams, connections, options):
@@ -90,15 +106,15 @@ def pipe_table_for(
     返回 `{options, rows, missing, error}`。`error` 是标准表没录全时的中文原因,
     此时 rows 为空,由 `lines_for` 按"表格给不出规格"照常展示。
     """
-    from app.store import db
+    store = _require_store()
 
     streams = [
-        dict(s) for s in (streams if streams is not None else db.read_streams(conn, case_id))
+        dict(s) for s in (streams if streams is not None else store.read_streams(conn, case_id))
     ]
-    blocks = [dict(b) for b in (blocks if blocks is not None else db.read_blocks(conn, case_id))]
+    blocks = [dict(b) for b in (blocks if blocks is not None else store.read_blocks(conn, case_id))]
     connections = [
         dict(c)
-        for c in (connections if connections is not None else db.read_connections(conn, case_id))
+        for c in (connections if connections is not None else store.read_connections(conn, case_id))
     ]
     options = _merge_options(options if options is not None else options_for(conn, case_id))
     rows, missing, error = _pipe_rows(
@@ -129,16 +145,16 @@ def lines_for(
     `pipe_table` 传 `pipe_table_for()` 的结果时不再自己跑选型 —— 同一次请求里
     多台泵共用一份,数字不变,只是不再重复计算。
     """
-    from app.store import db
+    store = _require_store()
 
     block = dict(block)
     streams = [
-        dict(s) for s in (streams if streams is not None else db.read_streams(conn, case_id))
+        dict(s) for s in (streams if streams is not None else store.read_streams(conn, case_id))
     ]
-    blocks = [dict(b) for b in (blocks if blocks is not None else db.read_blocks(conn, case_id))]
+    blocks = [dict(b) for b in (blocks if blocks is not None else store.read_blocks(conn, case_id))]
     connections = [
         dict(c)
-        for c in (connections if connections is not None else db.read_connections(conn, case_id))
+        for c in (connections if connections is not None else store.read_connections(conn, case_id))
     ]
     table = (
         pipe_table
@@ -153,16 +169,15 @@ def lines_for(
     if saved is None:
         # 未显式传台账时按位号自动读(含同模型旧版本兜底),避免漏传 saved 导致 NPSHᵣ
         # 与 NPSH 基准在页面、导出、MCP 之间悄悄不一致。
-        saved = db.find_pump_selection(conn, case_id, block["name"])["row"]
+        saved = store.find_pump_selection(conn, case_id, block["name"])["row"]
 
-    key = db.model_key(conn, case_id)
-    picks = db.read_pump_stream_pick(conn, key, block["name"])
+    picks = store.read_pump_stream_pick(conn, case_id, block["name"])
     names = pump_line.stream_side(connections, block["name"], "in", picks.get("suction")).get(
         "streams", []
     ) + pump_line.stream_side(connections, block["name"], "out", picks.get("discharge")).get(
         "streams", []
     )
-    runs, run_sources = db.pipe_runs_for(conn, case_id, names)
+    runs, run_sources = store.pipe_runs_for(conn, case_id, names)
 
     if tables_error:
         # 表格给不出规格时仍返回两侧流股与状态,只把原因说清楚
@@ -206,10 +221,9 @@ FITTING_ZETA = {
 
 def legacy_of(conn, case_id: int, block: str) -> dict | None:
     """旧单一 Σhf 的迁移状态;没有可迁移内容返回 None。"""
-    from app.store import db
+    store = _require_store()
 
-    key = db.model_key(conn, case_id)
-    row = db.read_pump_design_legacy(conn, key, block)
+    row = store.read_pump_design_legacy(conn, case_id, block)
     if row is None:
         return None
     has_old = any(row.get(k) is not None for k in ("hf_m", "l_m", "zeta_json", "dz_m"))
@@ -251,9 +265,9 @@ def legacy_of(conn, case_id: int, block: str) -> dict | None:
 
 def legacy_candidates(conn, case_id: int, blocks=None) -> list[dict]:
     """需要迁移向导的泵(旧 Σhf 还在、且没做过归属选择)。"""
-    from app.store import db
+    store = _require_store()
 
-    blocks = blocks if blocks is not None else db.read_blocks(conn, case_id)
+    blocks = blocks if blocks is not None else store.read_blocks(conn, case_id)
     out = []
     for block in blocks:
         item = legacy_of(conn, case_id, str(block.get("name")))
@@ -267,15 +281,9 @@ def freeze_state(conn, case_id: int) -> dict:
 
     冻结是显式选择,不是故障;改参数前要让人知道"这几根不会跟着变"。
     """
-    from app.store import db
+    store = _require_store()
 
-    key = db.model_key(conn, case_id)
-    rows = conn.execute(
-        "SELECT stream, dn_override, od_override_mm, wall_override_mm "
-        "FROM pipe_run WHERE model_key = ? "
-        "AND (dn_override IS NOT NULL OR od_override_mm IS NOT NULL)",
-        (key,),
-    ).fetchall()
+    rows = store.read_frozen_pipe_runs(conn, case_id)
     return {
         "count": len(rows),
         "streams": [

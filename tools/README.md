@@ -38,7 +38,7 @@
 | `check_public_safe.py` | 提交 / 发布前自检:密钥、隐私、本机路径、内网、误入库;`--all` 连全历史一起查 | ❌ | 只打印 |
 | `std_transcribe/xlsx_to_csv.py` | 标准表转录 xlsx → 导入用 CSV(可选;不改数值,只整理列序与编码) | ❌ | 写 `--out` |
 | `std_transcribe/pdf_page_strip.py` | PDF 指定页裁条带 + 拼图,人工核对“哪一页是哪张表”(可选;需 Poppler) | ❌ | 写 `--out` |
-| `build_exe.py` | 用 PyInstaller 打包：默认单文件浏览器版 `Casebook.exe`，`--desktop --onedir` 出桌面壳目录版 `Casebook-Desktop/`；需装 `pyinstaller` 与 `requirements-mcp.txt`（脚本会预检 `mcp` 依赖并把 `--mcp` 支持编入程序） | ❌ | 写 `data/preview/{dist,build}` |
+| `build_exe.py` | 用 PyInstaller 打包：默认单文件浏览器版 `Casebook.exe`，`--desktop --onedir` 出桌面壳目录版 `Casebook-Desktop/`；从 `app/version.py` 生成 EXE 版本资源（`--version-file`）。可选 Authenticode 签名：设置 `SIGNTOOL`/`CERT_PFX`/`CERT_PASSWORD`（或证书指纹 `CERT_SHA1`）后自动调用 `signtool /fd sha256 /tr … /td sha256`，`--require-sign` 强制签名，未配置只提示不失败；需装 `pyinstaller` 与 `requirements-mcp.txt` | ❌ | 写 `data/preview/{dist,build}` |
 | `make_release.py` | 打源码 zip 与 Windows 桌面 zip 两个发布包，打印大小与 SHA-256 | ❌ | 写 `data/preview/dist` |
 | `make_calc_manuals.py` | 三册《计算说明书》的薄入口:转调 `make_calc_manuals_from_md.main`。**正文改动请改 `docs/*.md`** | ❌ | 写 `docs/*.docx` |
 | `make_calc_manuals_from_md.py` | 从 `docs/casebook-*-calc-manual.md` 渲染 docx（md 是正文唯一来源），复用 `manual_layout.py` 排版层；目录是 Word 域，生成后需刷新 | ❌ | 写 `docs/*.docx` |

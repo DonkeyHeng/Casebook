@@ -50,8 +50,76 @@ def state_path() -> str:
     return str(paths.data_dir("window.json"))
 
 
+def _logical_window_state(placement: dict, scale: float) -> dict:
+    """把 GetWindowPlacement 的物理像素几何换回 pywebview 记账用的逻辑像素。
+
+    pywebview 创建窗口时会把 width/height/x/y 乘以当前显示器的 DPI 缩放,
+    若把物理像素直接写回 window.json,在 125%/150% 缩放下每次启动窗口都会再放大一圈。
+    """
+    factor = scale if scale and scale > 0 else 1.0
+
+    def logical(value: float) -> int:
+        return int(round(value / factor))
+
+    return {
+        "x": logical(placement["x"]),
+        "y": logical(placement["y"]),
+        "w": logical(placement["w"]),
+        "h": logical(placement["h"]),
+        "maximized": bool(placement["maximized"]),
+    }
+
+
 # Windows 文件名里不能出现的字符;只取末段,防止页面传 "../" 之类
 _BAD_NAME = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+
+#: 单次导出经主进程落盘的大小上限;防止异常响应把内存/磁盘吃满。
+_MAX_EXPORT_BYTES = 64 * 1024 * 1024
+
+
+def _same_origin(url: str, base_url: str) -> bool:
+    """url 与桌面壳自己的服务同 scheme/host/port。"""
+    left = urllib.parse.urlsplit(url)
+    right = urllib.parse.urlsplit(base_url)
+    return (left.scheme, left.netloc) == (right.scheme, right.netloc)
+
+
+def _local_api_path(raw: str) -> tuple[str, str]:
+    """校验导出地址:只接受指向本机 /api/ 的相对路径,返回 (path, query)。
+
+    拒绝协议相对地址(//host)、绝对 URL、反斜杠、路径穿越与百分号编码的穿越,
+    这样页面的任何输入都不能让主进程替它请求外部站点或任意本地路径。
+    """
+    text = str(raw or "")
+    if not text.startswith("/") or text.startswith("//"):
+        raise ValueError("只允许导出本机接口(相对路径 /api/…)")
+    if "\\" in text or any(ch in text for ch in "\r\n\t\x00"):
+        raise ValueError("导出地址含非法字符")
+    parts = urllib.parse.urlsplit(text)
+    if parts.scheme or parts.netloc or ".." in parts.path.split("/"):
+        raise ValueError("只允许导出本机接口(相对路径 /api/…)")
+    decoded = urllib.parse.unquote(parts.path)
+    if "\\" in decoded or ".." in decoded.split("/") or not decoded.startswith("/api/"):
+        raise ValueError("只允许导出本机接口(相对路径 /api/…)")
+    return decoded, parts.query
+
+
+class _LocalOnlyRedirect(urllib.request.HTTPRedirectHandler):
+    """导出请求若被重定向,只允许留在本机同一服务上,否则拒绝。"""
+
+    def __init__(self, base_url: str) -> None:
+        super().__init__()
+        self.base_url = base_url
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = urllib.parse.urljoin(req.full_url, newurl)
+        if not _same_origin(target, self.base_url):
+            raise ValueError("拒绝重定向到非本机地址")
+        try:
+            _local_api_path(urllib.parse.urlsplit(target).path)
+        except ValueError as exc:
+            raise ValueError("拒绝重定向到非导出接口") from exc
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 def _safe_name(name: str) -> str:
@@ -101,6 +169,17 @@ class Api:
             return {"ok": False, "error": "窗口还没就绪"}
         threading.Timer(0.2, window.destroy).start()
         return {"ok": True}
+
+    def ui_ready(self) -> dict:
+        """页面自绘顶栏已经绑定完成,这时才移除系统标题栏。
+
+        页面脚本失败时不会调用这里,系统标题栏原样保留,用户仍能关闭窗口。
+        """
+        window = self._window
+        if window is None or sys.platform != "win32":
+            return {"ok": False}
+        # 只有系统标题栏真的移除成功才报告 ok;页面据此决定保留还是撤掉自绘顶栏
+        return {"ok": _install_frame(window, log=print)}
 
     def drag_window(self) -> dict:
         """顶栏按下并移动后由页面调用:交给系统移动循环(拖动 / 贴靠 / 从最大化拖回)。
@@ -161,10 +240,28 @@ class Api:
         少一次 base64 转码,大文件也不会卡住页面。
         """
         try:
-            full = urllib.parse.urljoin(self.base_url + "/", str(url))
-            with urllib.request.urlopen(full, timeout=300) as resp:  # noqa: S310 —— 只连本机
-                blob = resp.read()
-                name = self._name_from(resp.headers, full)
+            path, query = _local_api_path(url)
+            full = self.base_url + path + (("?" + query) if query else "")
+            opener = urllib.request.build_opener(_LocalOnlyRedirect(self.base_url))
+            with opener.open(full, timeout=300) as resp:  # noqa: S310 —— 地址已限定本机 /api/
+                final = resp.geturl()
+                if not _same_origin(final, self.base_url) or not urllib.parse.urlsplit(
+                    final
+                ).path.startswith("/api/"):
+                    raise ValueError("响应来自非本机接口")
+                chunks = []
+                total = 0
+                while True:
+                    chunk = resp.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > _MAX_EXPORT_BYTES:
+                        limit_mb = _MAX_EXPORT_BYTES // (1024 * 1024)
+                        raise ValueError(f"导出文件超过 {limit_mb} MB 上限")
+                    chunks.append(chunk)
+                blob = b"".join(chunks)
+                name = self._name_from(resp.headers, final)
             folder = paths.data_dir("exports")
             folder.mkdir(parents=True, exist_ok=True)
             path = _unique(folder, name)
@@ -221,19 +318,23 @@ def _invoke_gui(window, fn) -> None:
         fn()
 
 
-def _install_frame(window, log=None) -> None:
+def _install_frame(window, log=None) -> bool:
     """窗口显示后去掉系统标题栏,保留原生缩放边框;页面顶栏由 static/titlebar.js 绘制。
 
-    失败时只是退回系统标题栏,窗口照常可用(见 app/winframe.py)。
+    返回系统标题栏是否真的移除成功。失败时只是退回系统标题栏,窗口照常可用,
+    并且调用方(ui_ready)必须报告失败,页面才会撤掉自绘顶栏,避免出现两条标题栏。
     """
     say = log or (lambda _m: None)
     if sys.platform != "win32":
-        return
+        return False
+    result = {"ok": False}
 
     def apply() -> None:
         try:
             hwnd = _window_hwnd(window)
-            if not hwnd or not winframe.remove_caption(hwnd):
+            if hwnd and winframe.remove_caption(hwnd):
+                result["ok"] = True
+            else:
                 say("[窗口] 自绘顶栏没装上,保持系统标题栏")
         except Exception as exc:
             say(f"[窗口] 自绘顶栏没装上({type(exc).__name__}: {exc}),保持系统标题栏")
@@ -242,6 +343,7 @@ def _install_frame(window, log=None) -> None:
         _invoke_gui(window, apply)
     except Exception as exc:
         say(f"[窗口] 自绘顶栏没装上({type(exc).__name__}: {exc}),保持系统标题栏")
+    return bool(result["ok"])
 
 
 def _fallback(base: str, httpd, smoke: bool = False) -> int:
@@ -321,10 +423,21 @@ def run(db_path: str, port: int = 0, debug: bool = False, smoke: bool = False) -
     )
     api.attach(window)  # 桥接里的 quit() 靠它关窗
 
-    if not smoke:
-        # 系统标题栏换成自绘顶栏:去掉 WS_CAPTION、保留缩放边框(见 app/winframe.py)
-        window.events.shown += lambda *_args: _install_frame(window, log=print)
+    def keep_window_visible(*_args) -> None:
+        """显示后一次性把存档恢复出的窗口夹回可见工作区(GUI 线程执行)。
 
+        不在写入存档时夹:那会把多屏/临时移出屏幕的合法位置永久改写。
+        """
+        try:
+            _invoke_gui(window, lambda: winframe.ensure_visible(_window_hwnd(window)))
+        except Exception as exc:
+            print(f"[窗口] 可见位置校正失败({type(exc).__name__}: {exc}),保持原位置")
+
+    if not smoke:
+        window.events.shown += keep_window_visible
+
+    # 系统标题栏等页面顶栏绑定后经 ui_ready() 再移除(见 titlebar.js),
+    # 页面脚本没跑起来时保留原生标题栏作为退路。
     def remember(*_args, maximized: bool | None = None) -> None:
         """窗口尺寸/位置变了就记下来,下次原样恢复(浏览器模式下是 window.py 干这事)。
 
@@ -332,16 +445,27 @@ def run(db_path: str, port: int = 0, debug: bool = False, smoke: bool = False) -
         只写 False 会把「最大化」这个事实丢掉,下次就又开成普通大窗。
         """
         try:
-            width, height = int(window.width), int(window.height)
-            if width > 200 and height > 100:
+            hwnd = _window_hwnd(window)
+            placement = winframe.window_placement(hwnd)
+            if placement and placement["w"] > 200 and placement["h"] > 100:
+                # 最大化时窗口外框是整块屏幕,要存的是还原后的常规矩形
+                # 用常规矩形所属显示器的 DPI:副屏最大化时当前窗口的 DPI 可能属于另一块屏
+                saved = _logical_window_state(placement, winframe.dpi_scale(hwnd, placement))
+                x, y = saved["x"], saved["y"]
+                width, height = saved["w"], saved["h"]
+                zoomed = placement["maximized"] if maximized is None else maximized
+            else:
+                width, height = int(window.width), int(window.height)
+                x, y = window.x, window.y
                 zoomed = (
                     bool(getattr(window, "maximized", False)) if maximized is None else maximized
                 )
+            if width > 200 and height > 100:
                 srv.win.save_state(
                     state_path(),
                     {
-                        "x": window.x,
-                        "y": window.y,
+                        "x": x,
+                        "y": y,
                         "w": width,
                         "h": height,
                         "maximized": zoomed,
@@ -384,7 +508,8 @@ def run(db_path: str, port: int = 0, debug: bool = False, smoke: bool = False) -
                     window.evaluate_js(
                         "!!(window.pywebview && window.pywebview.api"
                         " && window.pywebview.api.save_export"
-                        " && window.pywebview.api.quit)"
+                        " && window.pywebview.api.quit"
+                        " && window.pywebview.api.ui_ready)"
                     )
                 )
             except Exception:

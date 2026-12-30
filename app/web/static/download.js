@@ -13,6 +13,8 @@
 打不开,中联选型那种外链会变成"点了没反应"。
 */
 
+import { trackPendingWrite } from "./lib/core.js";
+
 /* 只在壳里存在:pywebview 注入的 window.pywebview.api(方括号取值,别撞核心模块的 api) */
 function bridge() {
   const wv = window.pywebview;
@@ -38,17 +40,19 @@ function notify(result) {
   notifyTimer = setTimeout(() => el.classList.add("hidden"), 12000);
 }
 
-/* 桌面壳:让主进程按地址取回文件并落盘。返回 true 表示"壳已接手",调用方别再跳转。
-   浏览器里返回 false,调用方照原样走。 */
+/* 桌面壳:让主进程按地址取回文件并落盘。返回结果对象(真值)表示"壳已接手",调用方别再跳转;
+   浏览器里返回 false,调用方照原样走。save_export 未经 fetch,计入退出前的待完成写请求。 */
 export async function saveFromUrl(url) {
   const shell = bridge();
   if (!shell) return false;
+  let result;
   try {
-    notify(await shell.save_export(url));
+    result = await trackPendingWrite(Promise.resolve().then(() => shell.save_export(url)));
   } catch (err) {
-    notify({ ok: false, error: String(err) });
+    result = { ok: false, error: String(err) };
   }
-  return true;
+  notify(result);
+  return result && typeof result === "object" ? result : { ok: false, error: "未知原因" };
 }
 
 let hooked = false;

@@ -1,16 +1,16 @@
 """工况域:列表、明细、流股 / 设备 / 拓扑、工段边界、组成、删除。
 
-这一层只管"请求怎么变成一次 db 调用",算法都在 `app.design` / `app.store`;
-方法都挂在 `Handler` 上(见 `routes/__init__.py` 的 mixin 组装),所以直接用
-`self._json` / `self._error`。
+这一层只管参数解析、调用应用服务并把结果/错误映射成 JSON;业务逻辑在
+`app.services`,算法在 `app.design` / `app.store`;方法都挂在 `Handler` 上
+(见 `routes/__init__.py` 的 mixin 组装),所以直接用 `self._json` / `self._error`。
 """
 
 from __future__ import annotations
 
-from app import component_names
+from app.services.case_sections import CaseSectionsService
 from app.services.cases import CaseService
 from app.services.errors import ServiceError
-from app.store import db, flowsheet, impact
+from app.store import db
 
 
 class CaseRoutes:
@@ -18,6 +18,9 @@ class CaseRoutes:
 
     def _case_service(self) -> CaseService:
         return CaseService(self.db_path)
+
+    def _sections_service(self) -> CaseSectionsService:
+        return CaseSectionsService(self.db_path)
 
     def _delete_case(self, raw_id: str) -> None:
         try:
@@ -36,44 +39,17 @@ class CaseRoutes:
         只在当次请求里搬 —— 搬完写进 data/config/sections.json 的当前工况键下,
         之后照常可编辑、可保存。源工况没有保存过边界就报 404,不去猜。
         """
-        from app.store import sections_config
-
         try:
             case_id = int(raw_id)
         except ValueError:
             self._error("工况 id 必须是整数")
             return
-        conn = db.open_db(self.db_path)
         try:
-            if conn.execute("SELECT 1 FROM cases WHERE id = ?", (case_id,)).fetchone() is None:
-                self._error(f"没有 id={case_id} 的工况", 404)
-                return
-            prev_case = db.previous_model_case(conn, case_id)
-        finally:
-            conn.close()
-        if prev_case is None:
-            self._error("同一模型没有更早的工况可以沿用", 404)
+            payload, status = self._sections_service().inherit_sections(case_id)
+        except ServiceError as exc:
+            self._error(exc.message, exc.status)
             return
-        prev = prev_case["case_id"]
-        parts, overrides, _deleted, err = sections_config.load(prev)
-        if err:
-            self._error(err, 500)
-            return
-        if not parts and not overrides:
-            self._error(f"工况 #{prev} 没有保存过工段边界,无从沿用", 404)
-            return
-        ok, save_errors = sections_config.save(case_id, parts, overrides)
-        self._json(
-            {
-                "ok": ok,
-                "from_case": prev,
-                "match": prev_case["match"],
-                "errors": save_errors,
-                "zones": sorted(parts.keys()),
-                "config": sections_config.status(),
-            },
-            200 if ok else 500,
-        )
+        self._json(payload, status)
 
     def _set_component_cas(self, raw_id: str) -> None:
         """手动填写某个组分的 CAS 号;body 里 cas 为空表示清除。
@@ -88,42 +64,14 @@ class CaseRoutes:
             self._error("工况 id 必须是整数")
             return
         body = self._read_json_body()
-        component = str(body.get("component") or "").strip()
-        if not component:
-            self._error("component 不能为空")
-            return
-        raw = str(body.get("cas") or "").strip()
-        cas = None
-        if raw:
-            cas = component_names.clean_cas(raw)
-            if not cas:
-                self._error("CAS 号形状不对:应为 数字-数字-数字 的形式,例如 2134-29-4")
-                return
-        conn = db.open_db(self.db_path)
         try:
-            row = conn.execute(
-                "SELECT id, model_name FROM cases WHERE id = ?", (case_id,)
-            ).fetchone()
-            if row is None:
-                self._error(f"没有 id={case_id} 的工况", 404)
-                return
-            key = db.model_key(conn, case_id)
-            if not key:
-                self._error("这个工况没有可用的模型身份,无法挂手填 CAS")
-                return
-            db.save_component_cas(conn, key, component, cas)
-        finally:
-            conn.close()
-        self._json(
-            {
-                "ok": True,
-                "case_id": case_id,
-                "model_name": row["model_name"],
-                "component": component,
-                "cas": cas,
-                "cn": component_names.cn_name(cas) if cas else None,
-            }
-        )
+            payload = self._case_service().set_component_cas(
+                case_id, body.get("component"), body.get("cas")
+            )
+        except ServiceError as exc:
+            self._error(exc.message, exc.status)
+            return
+        self._json(payload)
 
     def _stream_composition(self, conn, case_id: int, stream: str) -> None:
         """GET /api/cases/{id}/streams/{流股}/composition
@@ -145,45 +93,35 @@ class CaseRoutes:
             return
         self._json(payload)
 
-    def _sections(self, conn, case_id: int) -> None:
+    def _sections(self, case_id: int) -> None:
         """GET /api/cases/{id}/sections —— 工段(界区)边界:草稿 + 已确认 + 合并。"""
-        from app.design import sections as section_rules
-        from app.store import sections_config
-
-        blocks = [dict(r) for r in db.read_blocks(conn, case_id)]
-        connections = [dict(r) for r in db.read_connections(conn, case_id)]
-        draft = section_rules.draft(blocks, connections)
-        confirmed, overrides, deleted, error = sections_config.load(case_id)
-        self._json(
-            {
-                "case_id": case_id,
-                "draft": draft,
-                "confirmed": confirmed,
-                "deleted": deleted,
-                "merged": section_rules.merge(draft, confirmed, deleted),
-                "auto": not confirmed,
-                "device_sections": overrides,
-                "config": sections_config.status(),
-                "error": error,
-            }
-        )
+        try:
+            payload, status = self._sections_service().get_sections(case_id)
+        except ServiceError as exc:
+            self._error(exc.message, exc.status)
+            return
+        self._json(payload, status)
 
     def _save_sections(self, raw_id: str) -> None:
         """POST /api/cases/{id}/sections —— 保存边界(只写 data/config/,不碰工况库)。"""
-        from app.store import sections_config
-
         try:
             case_id = int(raw_id)
         except ValueError:
             self._error("工况 id 必须是整数")
             return
-        parts, overrides, deleted, errors = sections_config.validate(self._read_json_body())
-        if errors:
-            self._json({"ok": False, "errors": errors}, 400)
+        try:
+            # 先确认工况存在再解析请求体,保留原有 404 的优先级
+            self._case_service().require_case(case_id)
+        except ServiceError as exc:
+            self._error(exc.message, exc.status)
             return
-        ok, save_errors = sections_config.save(case_id, parts, overrides, deleted)
-        payload = {"ok": ok, "errors": save_errors, "config": sections_config.status()}
-        self._json(payload, 200 if ok else 500)
+        body = self._read_json_body()
+        try:
+            payload, status = self._sections_service().save_sections(case_id, body)
+        except ServiceError as exc:
+            self._error(exc.message, exc.status)
+            return
+        self._json(payload, status)
 
     def get_cases(self, m, query):
         """GET /api/cases —— 工况列表(带来源标记 source_kind)。"""
@@ -207,73 +145,7 @@ class CaseRoutes:
         泵块额外补 `motor_suggested_kw` 与功率口径:与泵选型页、Excel、AI 包同源,
         页面表格不再回落到 Aspen 轴功率口径的旧 `motor_kw`。
         """
-        from app.design import block_family, pump_line_context
-
-        case_id = int(m["case_id"])
-        blocks = [dict(row) for row in db.read_blocks(conn, case_id)]
-        streams = [dict(row) for row in db.read_streams(conn, case_id)]
-        connections = [dict(row) for row in db.read_connections(conn, case_id)]
-        # 家族先算一遍:下面要按家族挑泵,不能让同一台设备算两次
-        for item in blocks:
-            item["family"] = block_family.family_of_block(item)
-
-        # 进出口流股名与进/出口压力:由连接关系 + 流股读数现算,不入库 ——
-        # 老工况读一次也能看到,不必等重读或迁移。
-        by_stream = {s["name"]: s for s in streams}
-        inflow: dict[str, list[str]] = {}
-        outflow: dict[str, list[str]] = {}
-        for link in connections:
-            bucket = inflow if (link.get("direction") or "") == "in" else outflow
-            bucket.setdefault(link.get("block"), []).append(link.get("stream"))
-        for item in blocks:
-            name = item.get("name")
-            ins = [s for s in dict.fromkeys(inflow.get(name, [])) if s in by_stream]
-            outs = [s for s in dict.fromkeys(outflow.get(name, [])) if s in by_stream]
-            item["in_streams"] = ins
-            item["out_streams"] = outs
-            main_in = next((by_stream[s] for s in ins), None)
-            main_out = next((by_stream[s] for s in outs), None)
-            # 入口/出口压力都取连接流股的 Pressure(实测),同一口径;
-            # 不要拿泵块的 IN_PRES —— 那个名字像进口压力,实测是压升。
-            item["inlet_pressure_bar"] = main_in.get("pressure_bar") if main_in else None
-            item["outlet_pressure_bar"] = main_out.get("pressure_bar") if main_out else None
-
-        # 全表选型只跑一次给所有泵共用。每台泵各跑一遍是 27 × 27 ms ≈ 0.9 s
-        # (实测 #67 有 27 台泵时 /blocks 0.80–0.90 s);设备表本来就不该为同一份
-        # 结果算 27 次。
-        pipe_table = None
-        if any(item["family"] == "pump" for item in blocks):
-            pipe_table = pump_line_context.pipe_table_for(
-                conn, case_id, blocks=blocks, streams=streams, connections=connections
-            )
-
-        rows = []
-        for item in blocks:
-            if item["family"] == "pump":
-                try:
-                    lines = pump_line_context.lines_for(
-                        conn,
-                        case_id,
-                        item,
-                        blocks=blocks,
-                        streams=streams,
-                        connections=connections,
-                        pipe_table=pipe_table,
-                    )
-                    motor = (lines.get("totals") or {}).get("motor") or {}
-                    item["motor_suggested_kw"] = motor.get("kw")
-                    item["motor_power_source"] = motor.get("power_source")
-                    item["motor_basis_kw"] = motor.get("basis_kw")
-                    item["motor_margin"] = motor.get("margin")
-                    item["motor_note"] = motor.get("note")
-                except Exception:  # 单台泵算不出不该让整张设备表打不开
-                    item["motor_suggested_kw"] = item.get("motor_kw")
-                    item["motor_power_source"] = "Aspen 轴功率(回退)"
-                    item["motor_basis_kw"] = None
-                    item["motor_margin"] = None
-                    item["motor_note"] = "泵两侧管段计算失败:暂取 Aspen 轴功率列值"
-            rows.append(item)
-        self._json(rows)
+        self._json(self._case_service().get_device_table(int(m["case_id"])))
 
     def get_case_connections(self, conn, case, m, query):
         """GET /api/cases/{id}/connections —— 设备 ↔ 流股连接关系。"""
@@ -281,23 +153,11 @@ class CaseRoutes:
 
     def get_case_flowsheet(self, conn, case, m, query):
         """GET /api/cases/{id}/flowsheet —— 流程图数据(节点 = 设备,边 = 流股)。"""
-        case_id = int(m["case_id"])
-        self._json(
-            flowsheet.build(
-                [dict(r) for r in db.read_connections(conn, case_id)],
-                [dict(r) for r in db.read_blocks(conn, case_id)],
-            )
-        )
+        self._json(self._case_service().get_flowsheet(int(m["case_id"])))
 
     def get_case_impact(self, conn, case, m, query):
         """GET /api/cases/{id}/impact —— 报错设备的波及范围。"""
-        case_id = int(m["case_id"])
-        self._json(
-            impact.build(
-                [dict(r) for r in db.read_connections(conn, case_id)],
-                [dict(r) for r in db.read_blocks(conn, case_id)],
-            )
-        )
+        self._json(self._case_service().get_impact(int(m["case_id"])))
 
     def get_case_columns(self, conn, case, m, query):
         """GET /api/cases/{id}/columns —— 塔列表。"""

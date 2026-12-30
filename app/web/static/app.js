@@ -11,12 +11,14 @@
 import { openColumn, openComposition } from "./views/composition.js";
 import { openHeat } from "./views/heat.js";
 import { applyFlowView, clearFlowFocus, drawFlow, exportFlowPng, exportFlowSvg, fitFlow, flowExportSvg, focusFlow, zoomFlow } from "./views/flow.js";
-import { ZHONGLIAN_URL, closeDataDrawers, closePumpPromptTip, copyPlainText, fetchPumpPromptText, isOutsideDrawerClick, openPump, showPumpPromptTip } from "./views/pump.js";
+import { ZHONGLIAN_URL, closeDataDrawers, closePumpPromptTip, fetchPumpPromptText, isOutsideDrawerClick, openPump, showPumpPromptTip } from "./views/pump.js";
 import { resumeReadIfRunning, startRead } from "./views/read.js";
-import { checkForUpdate, closeUpdatePop, deleteCurrentCase, hideEmpty, loadAppVersion, loadCase, positionUpdatePop, quitApp, readHashPage, refreshCases, setPage, showEmpty, updatePopOpen } from "./views/shell.js";
-import { inheritPv, loadFamilies, loadPumpSpec, readPumpBar, renderCompare, renderTable, runCompare, schedulePvSave, scheduleTableRender, setCompareScope } from "./views/table.js";
+import { checkForUpdate, closeUpdatePop, deleteCurrentCase, loadAppVersion, loadCase, positionUpdatePop, quitApp, readHashPage, refreshCases, setPage, updatePopOpen } from "./views/shell.js";
+import { inheritPv, loadFamilies, loadPumpSpec, readPumpBar, renderCompare, renderTable, runCompare, schedulePvSave, scheduleTableRender, setCompareScope, syncTableScrollHints, updateCompareSummary } from "./views/table.js";
 import { initStandards } from "./views/standards.js";
-import { api } from "./lib/core.js";
+import { api, installWriteTracker } from "./lib/core.js";
+import { copyPlainText } from "./lib/clipboard.js";
+import { hideEmpty, showEmpty } from "./lib/empty-state.js";
 import { initPipePanel } from "./views/pipe.js";
 import { installShellHooks, saveFromUrl } from "./download.js";
 import { initTitlebar } from "./titlebar.js";
@@ -54,6 +56,7 @@ function bindEvents() {
   });
   window.addEventListener("resize", () => {
     if (updatePopOpen) positionUpdatePop();
+    syncTableScrollHints();
   });
 
   document.getElementById("caseSelect").addEventListener("change", (e) => {
@@ -115,6 +118,16 @@ function bindEvents() {
   document.querySelectorAll("#compareScope button").forEach((b) =>
     b.addEventListener("click", () => setCompareScope(b.dataset.scope)));
   document.getElementById("compareHint").addEventListener("click", () => setPage("compare"));
+  const compareSummary = document.getElementById("compareSummary");
+  if (compareSummary) compareSummary.addEventListener("click", (e) => {
+    const chip = e.target.closest ? e.target.closest(".compare-filter") : null;
+    if (!chip) return;
+    const side = chip.dataset.only;
+    state.compare.only = state.compare.only === side ? null : side;
+    updateCompareSummary();
+    renderTable();
+    syncTableScrollHints();
+  });
   // 三个抽屉的 ✕:与 Esc 同一条路径,关掉并把焦点还给打开它的那一行
   ["closeColumn", "closeComp", "closePump", "closeHeat"].forEach((id) => {
     const btn = document.getElementById(id);
@@ -404,6 +417,7 @@ function bindEvents() {
 }
 
 export async function init() {
+  installWriteTracker();
   initTheme();
   bindEvents();
   loadAppVersion();   // 本地常量,不联网;失败也不影响主流程

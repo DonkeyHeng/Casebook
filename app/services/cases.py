@@ -10,11 +10,12 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from app import paths
+from app import component_names, paths
+from app.design import block_family, pump_line_context
 from app.provenance import SourceInfo, SourceKind, coerce_source_kind
 from app.services.errors import ErrorCode, ServiceError
 from app.services.sources import SnapshotBundle, normalize_snapshot
-from app.store import db
+from app.store import db, flowsheet, impact
 
 ENV_DB_PATH = "CASEBOOK_DB"
 
@@ -104,6 +105,131 @@ class CaseService:
         self.require_case(case_id)
         with self._connect() as conn:
             return [dict(r) for r in db.read_connections(conn, int(case_id))]
+
+    def get_flowsheet(self, case_id: int) -> dict[str, Any]:
+        """流程图数据(节点 = 设备,边 = 流股)。"""
+        case_id = int(case_id)
+        self.require_case(case_id)
+        with self._connect() as conn:
+            connections = [dict(r) for r in db.read_connections(conn, case_id)]
+            blocks = [dict(r) for r in db.read_blocks(conn, case_id)]
+        return flowsheet.build(connections, blocks)
+
+    def get_impact(self, case_id: int) -> dict[str, Any]:
+        """报错设备的波及范围。"""
+        case_id = int(case_id)
+        self.require_case(case_id)
+        with self._connect() as conn:
+            connections = [dict(r) for r in db.read_connections(conn, case_id)]
+            blocks = [dict(r) for r in db.read_blocks(conn, case_id)]
+        return impact.build(connections, blocks)
+
+    def get_device_table(self, case_id: int) -> list[dict[str, Any]]:
+        """设备表:现算家族、进出口流股/压力,并给泵补建议电机功率。
+
+        泵两侧管段计算与泵选型页、Excel、AI 包同源;全表选型一次算好给所有泵共用,
+        单台泵计算失败只回退该泵的电机字段,不让整张设备表打不开。
+        """
+        case_id = int(case_id)
+        self.require_case(case_id)
+        with self._connect() as conn:
+            blocks = [dict(r) for r in db.read_blocks(conn, case_id)]
+            streams = [dict(r) for r in db.read_streams(conn, case_id)]
+            connections = [dict(r) for r in db.read_connections(conn, case_id)]
+            # 家族先算一遍:下面要按家族挑泵,不能让同一台设备算两次
+            for item in blocks:
+                item["family"] = block_family.family_of_block(item)
+
+            # 进出口流股名与进/出口压力:由连接关系 + 流股读数现算,不入库 ——
+            # 老工况读一次也能看到,不必等重读或迁移。
+            by_stream = {s["name"]: s for s in streams}
+            inflow: dict[str, list[str]] = {}
+            outflow: dict[str, list[str]] = {}
+            for link in connections:
+                bucket = inflow if (link.get("direction") or "") == "in" else outflow
+                bucket.setdefault(link.get("block"), []).append(link.get("stream"))
+            for item in blocks:
+                name = item.get("name")
+                ins = [s for s in dict.fromkeys(inflow.get(name, [])) if s in by_stream]
+                outs = [s for s in dict.fromkeys(outflow.get(name, [])) if s in by_stream]
+                item["in_streams"] = ins
+                item["out_streams"] = outs
+                main_in = next((by_stream[s] for s in ins), None)
+                main_out = next((by_stream[s] for s in outs), None)
+                # 入口/出口压力都取连接流股的 Pressure(实测),同一口径;
+                # 不要拿泵块的 IN_PRES —— 那个名字像进口压力,实测是压升。
+                item["inlet_pressure_bar"] = main_in.get("pressure_bar") if main_in else None
+                item["outlet_pressure_bar"] = main_out.get("pressure_bar") if main_out else None
+
+            # 全表选型只跑一次给所有泵共用。每台泵各跑一遍是 27 × 27 ms ≈ 0.9 s
+            # (实测 #67 有 27 台泵时 /blocks 0.80–0.90 s);设备表本来就不该为同一份
+            # 结果算 27 次。
+            pipe_table = None
+            if any(item["family"] == "pump" for item in blocks):
+                pipe_table = pump_line_context.pipe_table_for(
+                    conn, case_id, blocks=blocks, streams=streams, connections=connections
+                )
+
+            rows = []
+            for item in blocks:
+                if item["family"] == "pump":
+                    try:
+                        lines = pump_line_context.lines_for(
+                            conn,
+                            case_id,
+                            item,
+                            blocks=blocks,
+                            streams=streams,
+                            connections=connections,
+                            pipe_table=pipe_table,
+                        )
+                        motor = (lines.get("totals") or {}).get("motor") or {}
+                        item["motor_suggested_kw"] = motor.get("kw")
+                        item["motor_power_source"] = motor.get("power_source")
+                        item["motor_basis_kw"] = motor.get("basis_kw")
+                        item["motor_margin"] = motor.get("margin")
+                        item["motor_note"] = motor.get("note")
+                    except Exception:  # 单台泵算不出不该让整张设备表打不开
+                        item["motor_suggested_kw"] = item.get("motor_kw")
+                        item["motor_power_source"] = "Aspen 轴功率(回退)"
+                        item["motor_basis_kw"] = None
+                        item["motor_margin"] = None
+                        item["motor_note"] = "泵两侧管段计算失败:暂取 Aspen 轴功率列值"
+                rows.append(item)
+        return rows
+
+    def set_component_cas(self, case_id: int, component: Any, raw_cas: Any) -> dict[str, Any]:
+        """手动填写某个组分的 CAS 号;cas 为空表示清除。
+
+        按模型存、不写回 components 表:组分是模型的属性,重读工况会整份重建
+        components(手填会被冲掉);该组分从 Aspen / 模型文件读得到 CAS 时以读数为准。
+        """
+        case_id = int(case_id)
+        name = str(component or "").strip()
+        if not name:
+            raise ServiceError("component 不能为空")
+        raw = str(raw_cas or "").strip()
+        cas = None
+        if raw:
+            cas = component_names.clean_cas(raw)
+            if not cas:
+                raise ServiceError("CAS 号形状不对:应为 数字-数字-数字 的形式,例如 2134-29-4")
+        with self._connect() as conn:
+            row = db.get_case(conn, case_id)
+            if row is None:
+                raise ServiceError(f"没有 id={case_id} 的工况", ErrorCode.NOT_FOUND, status=404)
+            key = db.model_key(conn, case_id)
+            if not key:
+                raise ServiceError("这个工况没有可用的模型身份,无法挂手填 CAS")
+            db.save_component_cas(conn, key, name, cas)
+        return {
+            "ok": True,
+            "case_id": case_id,
+            "model_name": row["model_name"],
+            "component": name,
+            "cas": cas,
+            "cn": component_names.cn_name(cas) if cas else None,
+        }
 
     def get_columns(self, case_id: int) -> list[dict[str, Any]]:
         self.require_case(case_id)

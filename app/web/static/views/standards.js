@@ -17,7 +17,7 @@
 */
 
 import { esc } from "../lib/core.js";
-import { copyPlainText } from "./pump.js";
+import { copyPlainText } from "../lib/clipboard.js";
 import { saveFromUrl } from "../download.js";
 
 
@@ -114,14 +114,18 @@ function statusLine(family) {
   const ok = has === files.length;
   const loaded = loadStateOf(data);
   const extra = family === "hx" && loaded
-    ? ` · ${esc(loaded.label || loaded[STD_STATE_FIELD] || "")}${
+    ? ` · ${loaded.label || loaded[STD_STATE_FIELD] || ""}${
       loaded.rows ? ` · ${loaded.rows} 条` : ""
-    }${data.version ? ` (${esc(data.version)})` : ""}`
+    }${data.version ? ` (${data.version})` : ""}`
     : "";
-  return `<span class="home-std-name">${esc(FAMILIES[family].title)}</span>
+  // 主行已经有「已录/缺 N 张」与文件数;副行只留版本、条数与目录,避免同一计数出现两次。
+  const plain = `${extra.replace(/^ · /, "")}${data.dir ? (extra ? " · " : "") + data.dir : ""}`;
+  return `<div class="home-std-main">
+    <span class="home-std-name">${esc(FAMILIES[family].title)}</span>
     <span class="badge ${ok ? "ok" : "err"}">${ok ? "已录" : "缺 " + (files.length - has) + " 张"}</span>
-    <span class="muted">${has} / ${files.length} 个文件${esc(extra)}${
-    data.dir ? ` · ${esc(data.dir)}` : ""}</span>`;
+    <span class="muted">${has} / ${files.length} 个文件</span>
+  </div>
+  <div class="home-std-sub" title="${esc(plain)}">${esc(plain)}</div>`;
 }
 
 
@@ -408,5 +412,4 @@ function showNotice(family, kind, text) {
   el.classList.remove("hidden");
   el.textContent = text;
 }
-
 

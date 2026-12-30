@@ -191,8 +191,10 @@ export function renderPumpCatalogPanel(row, { onFill } = {}) {
     const url = "/api/pump-catalog-template";
     say("正在生成 CSV 模板…");
     try {
-      if (await saveFromUrl(url)) {
-        say("模板已保存到 data/exports/(文件夹已打开)");
+      const saved = await saveFromUrl(url);
+      if (saved) {
+        if (saved.ok !== false) say("模板已保存到 data/exports/(文件夹已打开)");
+        else say(`模板下载失败:${saved.error || "未知原因"}`);
         return;
       }
       window.location.href = url;

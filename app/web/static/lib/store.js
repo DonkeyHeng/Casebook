@@ -20,6 +20,9 @@
 */
 
 export const state = {
+  // 工况代际:每次切换(或重新加载)工况自增。异步请求发出时记下 epoch,
+  // 回来对不上就丢弃,避免旧工况的响应写进新工况的界面。
+  epoch: 0,
   cases: [],
   current: null,
   streams: [],
@@ -57,7 +60,16 @@ export const state = {
   // 详细参数是主读数,默认展开;两块人填区默认收起
   pumpFold: { params: true, design: true, selection: true },
   bannerCollapsed: false,
-  compare: { baseId: null, otherId: null, data: null, scope: "streams" },
+  compare: { baseId: null, otherId: null, data: null, scope: "streams", only: null },
   impact: null,            // 报错波及范围(/api/cases/{id}/impact):哪些流股不能用
   column: null,
 };
+
+export function beginEpoch() {
+  state.epoch += 1;
+  return state.epoch;
+}
+
+export function isCurrentEpoch(epoch) {
+  return epoch === state.epoch;
+}

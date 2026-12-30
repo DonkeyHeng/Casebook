@@ -282,8 +282,9 @@ function renderHeatForm(row) {
   document.getElementById("heatWord").addEventListener("click", async () => {
     const url = `/api/cases/${state.current?.id}/heat.docx`;
     const msg = document.getElementById("heatSaveMsg");
-    if (await saveFromUrl(url)) {
-      if (msg) msg.textContent = "换热器一览表已保存到 data/exports/";
+    const saved = await saveFromUrl(url);
+    if (saved) {
+      if (saved.ok !== false && msg) msg.textContent = "换热器一览表已保存到 data/exports/";
       return;
     }
     window.location.href = url;
@@ -292,8 +293,9 @@ function renderHeatForm(row) {
   document.getElementById("heatExport").addEventListener("click", async () => {
     const url = `/api/cases/${state.current?.id}/heat-edr.xlsx`;
     const msg = document.getElementById("heatSaveMsg");
-    if (await saveFromUrl(url)) {
-      if (msg) msg.textContent = "EDR 清单已保存到 data/exports/";
+    const saved = await saveFromUrl(url);
+    if (saved) {
+      if (saved.ok !== false && msg) msg.textContent = "EDR 清单已保存到 data/exports/";
       return;
     }
     window.location.href = url;
@@ -1006,7 +1008,7 @@ function renderConfigEditor(message = "") {
           <h3>参数预设(默认参数库)</h3>
           <p class="muted">当前「${tab.label}」:${source}。保存写入 data/config,仅覆盖本页。</p>
         </div>
-        <button type="button" class="close" id="heatConfigClose" title="关闭"><svg class="ico"><use href="#i-close"/></svg></button>
+        <button type="button" class="close" id="heatConfigClose" title="关闭" aria-label="关闭换热配置"><svg class="ico"><use href="#i-close"/></svg></button>
       </header>
       <div class="heat-cfg-tabs">${tabs}</div>
       <p class="muted heat-note">${tab.hint}</p>

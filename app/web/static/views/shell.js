@@ -12,38 +12,21 @@ family / tab / flow.caseId / report.picked）。setPage() 是唯一的页面切�
 import { quitShell } from "../download.js";
 import { renderFlow } from "./flow.js";
 import { closeDataDrawers } from "./pump.js";
-import { fillCompareSelects, renderTable, resetTableScroll, setTab } from "./table.js";
-import { api, apiDelete, apiPost, esc, sourceLabel, writeInit } from "../lib/core.js";
-import { renderPipes } from "./pipe.js";
-import { state } from "../lib/store.js";
+import { clearPvTimers, fillCompareSelects, flushPvSaves, renderTable, resetTableScroll, setTab } from "./table.js";
+import { api, apiDelete, apiPost, esc, sourceLabel, waitForPendingWrites, writeInit } from "../lib/core.js";
+import { EMPTY_HINT, hideEmpty, onEmptyChange, showEmpty } from "../lib/empty-state.js";
+import { cancelPipeWork, renderPipes } from "./pipe.js";
+import { beginEpoch, isCurrentEpoch, state } from "../lib/store.js";
 import { SEVERITY, badge, clearNotice, renderBanner, showNotice, withBusy } from "../lib/ui.js";
 import { renderReport } from "./report.js";
 
 
 /* ------------------------------------------------------------ 初始化 */
 
-export const EMPTY_HINT = [
-  "无工况:左侧栏「读取当前工况」或「离线解析 bkp 文件」。",
-  "",
-  "无 Aspen:点「载入示例工况」。",
-].join("\n");
-
-export function showEmpty(text) {
-  const msg = text || EMPTY_HINT;
-  state.emptyText = msg;
-  state.emptyIsError = Boolean(text);
-  const el = document.getElementById("empty");
-  el.textContent = msg;
-  el.classList.remove("hidden");
-  // 首页是独立页面,数据页隐藏时用户看不到 #empty —— 同步刷一次首页卡片
+/* 空态状态与文案在 lib/empty-state.js:数据表也调用它们,这里只负责注册首页刷新 */
+onEmptyChange(() => {
   if (state.page === "home") renderHome();
-}
-
-export function hideEmpty() {
-  state.emptyText = "";
-  state.emptyIsError = false;
-  document.getElementById("empty").classList.add("hidden");
-}
+});
 
 /* 无工况时禁用导出与删除,避免点击无响应。 */
 export function setCaseButtonsEnabled(on) {
@@ -69,6 +52,12 @@ export async function refreshCases(preferId = null) {
 }
 
 export async function loadCase(id) {
+  // 新的加载接管:先冲掉旧工况还在防抖窗口里的保存(此时旧代际仍有效),
+  // 再自增代际,作废旧工况还在路上的响应、存盘与管道重算
+  flushPvSaves();
+  const epoch = beginEpoch();
+  clearPvTimers();
+  cancelPipeWork();
   // 加载失败时保留旧数据,并标明其工况来源,避免误读为新工况。
   const prevId = state.current ? state.current.id : null;
   showNotice(`正在加载工况 #${id}…`);
@@ -82,10 +71,18 @@ export async function loadCase(id) {
       api(`/api/cases/${id}/impact`).catch(() => null),
     ]));
   } catch (err) {
+    if (!isCurrentEpoch(epoch)) return;   // 已有更新的一次加载接管
+    // 下拉框回到仍然有效的旧工况,否则界面显示的来源与表格内容不一致。
+    if (prevId) {
+      const select = document.getElementById("caseSelect");
+      if (select) select.value = String(prevId);
+    }
     showNotice(`工况 #${id} 加载失败:${err.message}。`
       + (prevId ? `表格仍为 #${prevId} 的数据。` : ""), { err: true });
     return;
   }
+  if (!isCurrentEpoch(epoch)) return;     // 慢响应回来时用户已经切到别的工况
+  clearPvTimers();
   const [detail, streams, blocks, impact] = payload;
   state.current = detail;
   state.streams = streams;
@@ -95,6 +92,11 @@ export async function loadCase(id) {
   state.family = null;
   state.heatType = "all";
   state.filter = "";
+  // 报告页与旧工况绑定的状态一并作废:勾选、修订号、载入标记
+  state.report.picked = null;
+  state.report.loaded = false;
+  state.report.revision = "";
+  state.report.caseId = null;
   const filterBox = document.getElementById("filter");
   if (filterBox) filterBox.value = "";
   const inheritMsg = document.getElementById("pumpInheritMsg");
@@ -111,7 +113,6 @@ export async function loadCase(id) {
   } else if (state.page === "pipes") {
     renderPipes();                   // 管道页按新工况重算(pipe.js)
   } else if (state.page === "report") {
-    state.report.picked = new Set(); // 换工况清空勾选,避免携带旧位号
     renderReport();
   } else if (state.page === "home") {
     renderHome();
@@ -227,7 +228,7 @@ export function renderHome() {
     const hint = state.emptyText || EMPTY_HINT;
     cards.innerHTML = `<section class="card wide">
         <h3>${state.emptyIsError ? "无法读取工况" : "无工况"}</h3>
-        <p class="muted" style="margin:0;line-height:1.8;white-space:pre-wrap">${esc(hint)}</p>
+        <p class="muted card-note">${esc(hint)}</p>
         ${state.emptyIsError ? "" : `
         <div class="empty-actions">
           <button id="loadSampleBtn" class="btn primary" type="button">载入示例工况(无需 Aspen)</button>
@@ -269,14 +270,14 @@ export function renderHome() {
         ${metric("连接", c.connection_count ?? "—")}
         ${metric("塔", towers || "—")}
       </div>
-      <div class="muted" style="margin-top:10px">
+      <div class="muted card-links">
         <a class="inline-link" href="#flow">查看流程图(点击设备聚焦上下游 2 层) →</a>
       </div>
     </section>
 
     <section class="card">
       <h3>判定依据</h3>
-      <div class="muted" style="margin-bottom:8px">${c.converged ? "可用于统计对比" : "不建议做定量结论"}</div>
+      <div class="muted card-sub">${c.converged ? "可用于统计对比" : "不建议做定量结论"}</div>
       ${kv("判定理由", (c.reasons || []).length ? `${(c.reasons || []).length} 条` : "无")}
       ${(() => {
         const codes = Object.entries(c.status || {})
@@ -300,10 +301,10 @@ export function renderHome() {
       <div class="metric-row">
         ${metric("通过", bs.ok, "ok-text")}
         ${metric("超差", bs.bad, bs.bad ? "err-text" : "")}
-        ${metric("无法校验", bs.no_data, "warn-text")}
+        ${metric("无法校验", bs.no_data, bs.no_data ? "warn-text" : "")}
         ${metric("不校验", bs.skip)}
       </div>
-      <div class="muted" style="margin-top:10px">
+      <div class="muted card-links">
         ${passRate === null ? "无可校验设备" : `可校验 ${checked} 台,通过率 ${passRate}%`}
         ${bs.bad ? `;<a href="#blocks" class="inline-link">查看超差设备</a>` : ""}
       </div>
@@ -479,8 +480,8 @@ export async function checkForUpdate() {
     }
     if (data.has_update === true) {
       const how = data.frozen
-        ? "下载 Windows 包后解压覆盖,<strong>保留自己的 data/ 目录</strong>。"
-        : "下载源码包解压覆盖(或 git pull),<strong>保留自己的 data/ 目录</strong>。";
+        ? "下载 Windows 包,<strong>先退出正在运行的旧版 Casebook</strong> 再解压覆盖,保留自己的 data/ 目录。"
+        : "下载源码包,<strong>先退出正在运行的旧版 Casebook</strong> 再解压覆盖(或 git pull),保留自己的 data/ 目录。";
       showUpdateNote(
         `发现新版本 <strong>${esc(verLabel(data.latest))}</strong>`
         + `（当前 ${esc(verLabel(data.current))}）。<br>`
@@ -511,10 +512,30 @@ export async function checkForUpdate() {
 
 /* 退出:桌面壳由主进程关窗;浏览器内停止服务并关闭标签页,无法关闭时显示「已退出」页。 */
 export async function quitApp() {
-  if (!confirm("退出 Casebook?\n后台服务将一并停止。")) return;
   const btn = document.getElementById("quitBtn");
-  btn.disabled = true;
-  btn.textContent = "正在退出…";
+  if (btn && btn.dataset.quitting === "1") return;
+  const dirtyReport = !!(state.report && state.report.dirty);
+  const question = dirtyReport
+    ? "衡算册工段有未保存修改,退出将丢失。\n仍要退出 Casebook?\n后台服务将一并停止。"
+    : "退出 Casebook?\n后台服务将一并停止。";
+  if (!confirm(question)) return;
+  if (btn) btn.dataset.quitting = "1";
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "正在退出…";
+  }
+  // 已发出的写库/导出请求先收尾;超时则停在这里,不丢最后一次保存。
+  flushPvSaves();
+  const settled = await waitForPendingWrites(8000);
+  if (!settled) {
+    if (btn) {
+      delete btn.dataset.quitting;
+      btn.disabled = false;
+      btn.textContent = "退出";
+    }
+    alert("还有保存或导出请求未完成,请稍候再退出。");
+    return;
+  }
   if (quitShell()) return;   // 桌面壳:主进程销毁窗口,进程随之退出
   try {
     await fetch("/api/shutdown", writeInit({ method: "POST" }));

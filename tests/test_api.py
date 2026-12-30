@@ -30,10 +30,8 @@ def test_http_entry() -> None:
     from app.api import server as srv
     from app.design.pipe import data as pipe_data
 
-    root = REPO_ROOT
-    tmp = root / "data" / "preview" / "_selftest-http"
-    shutil.rmtree(tmp, ignore_errors=True)
-    tmp.mkdir(parents=True, exist_ok=True)
+    # 临时配置与临时库都放系统临时目录,只读工作区也能跑,退出即清理。
+    tmp = scratch_dir("api-http")
     cfg = tmp / "piping-classes.json"
     # 改到临时目录:自测绝不碰用户真实的 data/config/piping-classes.json
     old_path, old_dir = pipe_data.PIPING_CLASS_PATH, pipe_data._CONFIG_DIR
@@ -436,3 +434,150 @@ def test_detail_read_routes() -> None:
         with read_job._lock:
             read_job._state.clear()
             read_job._state.update(dict(read_job._IDLE))
+
+
+def test_sections_endpoints() -> None:
+    """工段边界接口:不存在的工况 404、旧 revision 409、正常保存 200 且只写临时配置。"""
+    import json as jsonlib
+    import threading
+    import urllib.error
+    import urllib.request
+    from http.server import ThreadingHTTPServer
+
+    from app.api import server as srv
+    from app.store import db, sections_config
+
+    tmp = scratch_dir("api-sections")
+    sample = tmp / "sample.db"
+    shutil.copyfile(REPO_ROOT / "samples" / "case-23-error.db", sample)
+    conn = db.open_db(str(sample))
+    try:
+        case_id = conn.execute("SELECT id FROM cases ORDER BY id LIMIT 1").fetchone()[0]
+        missing_case_id = conn.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM cases").fetchone()[0]
+    finally:
+        conn.close()
+
+    # 配置写盘改到临时目录,并记录仓库内真实配置,确认测试不会碰它
+    repo_cfg = REPO_ROOT / "data" / "config" / "sections.json"
+    repo_cfg_before = repo_cfg.read_bytes() if repo_cfg.is_file() else None
+    cfg = tmp / "config" / "sections.json"
+    old_cfg = sections_config.CONFIG_PATH
+    sections_config.CONFIG_PATH = str(cfg)
+
+    handler_cls = type("SectionsProbeHandler", (srv.Handler,), {"db_path": str(sample)})
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler_cls)
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+
+    def call(method: str, path: str, body=None) -> tuple[int, dict]:
+        headers = {"X-Casebook-Client": "1"}
+        data = None
+        if body is not None:
+            data = jsonlib.dumps(body).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        req = urllib.request.Request(base + path, data=data, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                return resp.status, jsonlib.loads(resp.read().decode("utf-8") or "{}")
+        except urllib.error.HTTPError as exc:
+            raw = exc.read().decode("utf-8") or "{}"
+            try:
+                return exc.code, jsonlib.loads(raw)
+            except ValueError:
+                return exc.code, {}
+        except Exception:
+            return 0, {}
+
+    parts = {"01": {"label": "第一工段", "in": ["S-IN"], "out": ["S-OUT"]}}
+    try:
+        status, _body = call("GET", f"/api/cases/{missing_case_id}/sections")
+        check("工段 GET:不存在的工况回 404", status == 404, f"status={status}")
+        status, _body = call("POST", f"/api/cases/{missing_case_id}/sections", {"parts": parts})
+        check("工段 POST:不存在的工况回 404", status == 404, f"status={status}")
+        check("工段 POST:404 时不写配置文件", not cfg.exists())
+
+        status, initial = call("GET", f"/api/cases/{case_id}/sections")
+        old_revision = initial.get("revision", "")
+        check(
+            "工段 GET:正常工况回 200 并带 revision",
+            status == 200
+            and initial.get("case_id") == case_id
+            and initial.get("auto") is True
+            and bool(old_revision),
+            f"status={status} body={initial}",
+        )
+
+        status, missing = call("POST", f"/api/cases/{case_id}/sections", {"parts": parts})
+        check(
+            "工段 POST:缺少 revision 回 400 且不写盘",
+            status == 400
+            and missing.get("ok") is False
+            and missing.get("code") == "missing_revision"
+            and bool(missing.get("errors"))
+            and not cfg.exists(),
+            f"status={status} body={missing} file={cfg.exists()}",
+        )
+
+        status, saved = call(
+            "POST",
+            f"/api/cases/{case_id}/sections",
+            {"parts": parts, "deleted": [], "revision": old_revision},
+        )
+        new_revision = saved.get("revision", "")
+        check(
+            "工段 POST:当前 revision 保存成功并写入临时配置",
+            status == 200
+            and saved.get("ok") is True
+            and saved.get("errors") == []
+            and bool(new_revision)
+            and new_revision != old_revision
+            and saved.get("config", {}).get("path") == str(cfg)
+            and cfg.is_file(),
+            f"status={status} body={saved} file={cfg.is_file()}",
+        )
+
+        status, after = call("GET", f"/api/cases/{case_id}/sections")
+        saved_part = after.get("confirmed", {}).get("01", {})
+        check(
+            "工段 GET:保存后可读回已确认的边界与最新 revision",
+            status == 200
+            and after.get("auto") is False
+            and after.get("revision") == new_revision
+            and saved_part.get("label") == "第一工段"
+            and saved_part.get("in") == ["S-IN"]
+            and saved_part.get("out") == ["S-OUT"],
+            f"status={status} body={after}",
+        )
+
+        status, stale = call(
+            "POST",
+            f"/api/cases/{case_id}/sections",
+            {
+                "parts": {"01": {"label": "旧修订覆盖", "in": ["S-IN"], "out": ["S-OUT"]}},
+                "revision": old_revision,
+            },
+        )
+        check(
+            "工段 POST:提交旧 revision 回 409 且不覆盖已保存内容",
+            status == 409
+            and stale.get("ok") is False
+            and stale.get("code") == "stale_revision"
+            and stale.get("revision") == new_revision,
+            f"status={status} body={stale}",
+        )
+
+        status, final = call("GET", f"/api/cases/{case_id}/sections")
+        check(
+            "工段 GET:409 之后已保存内容保持不变",
+            status == 200
+            and final.get("revision") == new_revision
+            and final.get("confirmed", {}).get("01", {}).get("label") == "第一工段",
+            f"status={status} body={final}",
+        )
+        repo_cfg_after = repo_cfg.read_bytes() if repo_cfg.is_file() else None
+        check("工段测试:没有改写仓库内的 sections.json", repo_cfg_after == repo_cfg_before)
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        sections_config.CONFIG_PATH = old_cfg
+        shutil.rmtree(tmp, ignore_errors=True)

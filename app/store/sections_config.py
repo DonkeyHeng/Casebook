@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -88,7 +89,7 @@ def validate(payload) -> tuple[dict, dict, list, list[str]]:
 
     parts: dict[str, dict] = {}
     for key, value in raw_parts.items():
-        if key == "device_sections":
+        if key in ("device_sections", "revision"):
             continue
         name = _norm(key)
         if not name:
@@ -140,12 +141,13 @@ def save(case_id: int, parts: dict, overrides: dict, deleted=None) -> tuple[bool
     它原来那一层:包装格式下按顶层写,下次读出来就看不到这次保存的内容。
     """
     with _SAVE_LOCK:
-        return _save_locked(case_id, parts, overrides, deleted)
+        data, error = _read_existing()
+        if error:
+            return False, [error]
+        return _write_locked(case_id, parts, overrides, deleted, data)
 
 
-def _save_locked(
-    case_id: int, parts: dict, overrides: dict, deleted=None
-) -> tuple[bool, list[str]]:
+def _read_existing() -> tuple[dict, str]:
     data: dict = {}
     if os.path.exists(CONFIG_PATH):
         try:
@@ -154,7 +156,54 @@ def _save_locked(
             if isinstance(loaded, dict):
                 data = loaded
         except (OSError, ValueError) as exc:
-            return False, [f"现有配置读不了,没有覆盖:{exc}"]
+            return {}, f"现有配置读不了,没有覆盖:{exc}"
+    return data, ""
+
+
+def _entry_of(data, case_id: int):
+    """取某工况在配置文件里的原始条目(兼容 {"cases": {...}} 包装)。"""
+    if not isinstance(data, dict):
+        return None
+    container = data["cases"] if isinstance(data.get("cases"), dict) else data
+    entry = container.get(str(case_id))
+    return entry if isinstance(entry, dict) else None
+
+
+def _revision_of(entry) -> str:
+    text = json.dumps(entry or {}, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
+def revision(case_id: int) -> str:
+    """该工况边界配置的修订号(内容哈希);没保存过也有一个稳定值。"""
+    data, error = _read_existing()
+    if error:
+        return ""
+    return _revision_of(_entry_of(data, case_id))
+
+
+def save_checked(
+    case_id: int, parts: dict, overrides: dict, deleted=None, expected_revision: str = ""
+) -> tuple[str, list[str]]:
+    """带修订号校验的保存:读、比、写在同一把锁里完成。
+
+    Returns:
+        (status, errors), status 为 ok / conflict / error。
+    """
+    with _SAVE_LOCK:
+        data, error = _read_existing()
+        if error:
+            return "error", [error]
+        # 空修订号不能绕过乐观锁:写入一律要求主进程/调用方带上当前 revision
+        if not expected_revision or expected_revision != _revision_of(_entry_of(data, case_id)):
+            return "conflict", []
+        ok, errors = _write_locked(case_id, parts, overrides, deleted, data)
+        return ("ok" if ok else "error"), errors
+
+
+def _write_locked(
+    case_id: int, parts: dict, overrides: dict, deleted, data: dict
+) -> tuple[bool, list[str]]:
 
     # 保留原有包装层级:{"cases": {...}} 就写进 cases,否则写顶层
     container = data["cases"] if isinstance(data.get("cases"), dict) else data
@@ -203,7 +252,9 @@ def status() -> dict:
             with open(CONFIG_PATH, encoding="utf-8") as handle:
                 data = json.load(handle)
             if isinstance(data, dict):
-                cases = sorted(k for k, v in data.items() if isinstance(v, dict))
+                # 与 _entry_of/_write_locked 同口径:{"cases": {...}} 包装只统计其中的工况号
+                container = data["cases"] if isinstance(data.get("cases"), dict) else data
+                cases = sorted(k for k, v in container.items() if isinstance(v, dict))
         except (OSError, ValueError):
             cases = []
     return {"path": CONFIG_PATH, "exists": exists, "cases": cases}

@@ -10,21 +10,30 @@ renderTable() / scheduleTableRender()。
 */
 
 import { closeDataDrawers } from "./pump.js";
-import { hideEmpty, showEmpty } from "./shell.js";
+import { hideEmpty, showEmpty } from "../lib/empty-state.js";
+import { npshWhy, pumpNpsh, pvSourceText } from "../lib/pump-npsh.js";
 import { api, esc, fmt, fmtDelta, fmtVisc, writeInit } from "../lib/core.js";
-import { state } from "../lib/store.js";
-import { badge, blockBadge, renderBanner, withBusy } from "../lib/ui.js";
+import { isCurrentEpoch, state } from "../lib/store.js";
+import { badge, balanceBadge, blockBadge, renderBanner, withBusy } from "../lib/ui.js";
 
 
-const heatSummary = { caseId: null, map: null, loading: false };
+
+const heatSummary = { caseId: null, map: null, loadingCase: null, errorCase: null };
+
+/* 对比请求票据:切换页签或再次发起对比后,旧请求的响应不能再覆盖当前表格 */
+let compareSeq = 0;
 
 async function ensureHeatSummary() {
-  if (!state.current?.id || state.family !== "heat") return;
-  if (heatSummary.caseId === state.current?.id && heatSummary.map) return;
-  if (heatSummary.loading) return;
-  heatSummary.loading = true;
+  const caseId = state.current?.id;
+  if (!caseId || state.family !== "heat") return;
+  if (heatSummary.caseId === caseId && heatSummary.map) return;
+  // 按工况记录请求:切到另一个工况时旧请求不能占用 loading,否则新工况会一直停在「读取中」。
+  if (heatSummary.loadingCase === caseId) return;
+  const epoch = state.epoch;
+  heatSummary.loadingCase = caseId;
   try {
-    const payload = await api(`/api/cases/${state.current.id}/heat`);
+    const payload = await api(`/api/cases/${caseId}/heat`);
+    if (!isCurrentEpoch(epoch) || state.current?.id !== caseId) return;
     const rows = payload.rows || [];
     const map = {};
     for (const row of rows) {
@@ -37,13 +46,18 @@ async function ensureHeatSummary() {
         warnings: row.case.warnings || [],
       };
     }
-    heatSummary.caseId = state.current?.id;
+    heatSummary.caseId = caseId;
     heatSummary.map = map;
+    heatSummary.errorCase = null;
   } catch {
+    if (!isCurrentEpoch(epoch) || state.current?.id !== caseId) return;
+    // 失败也是终态:记录为当前工况的空结果,不再每帧重试,界面显示「读取失败」。
+    heatSummary.caseId = caseId;
     heatSummary.map = {};
+    heatSummary.errorCase = caseId;
   } finally {
-    heatSummary.loading = false;
-    scheduleTableRender();
+    if (heatSummary.loadingCase === caseId) heatSummary.loadingCase = null;
+    if (isCurrentEpoch(epoch)) scheduleTableRender();
   }
 }
 
@@ -55,8 +69,11 @@ const HEAT_VERDICT = {
 };
 
 function heatBadgeFor(row) {
-  const info = heatSummary.map?.[row.name];
-  if (!info) return `<span class="muted">读取中…</span>`;
+  const caseId = state.current?.id;
+  const info = heatSummary.caseId === caseId ? heatSummary.map?.[row.name] : null;
+  if (!info) {
+    return `<span class="muted">${heatSummary.errorCase === caseId ? "读取失败" : "读取中…"}</span>`;
+  }
   const [text, cls] = HEAT_VERDICT[info.verdict] || ["未判定", "warn"];
   const parts = [];
   if (info.area === "aspen") parts.push("Aspen简捷");
@@ -220,8 +237,8 @@ export function renderFamilyBar() {
   const seen = familyCounts();
   const items = state.families.filter((f) => seen.get(f.key));
   box.innerHTML = items.map((f) =>
-    `<button type="button" role="tab" data-family="${esc(f.key)}"
-       aria-selected="${f.key === state.family}"
+    `<button type="button" data-family="${esc(f.key)}"
+       aria-pressed="${f.key === state.family}"
        class="${f.key === state.family ? "active" : ""}">${esc(f.label)}<b>${seen.get(f.key)}</b></button>`
   ).join("");
   box.querySelectorAll("button").forEach((b) =>
@@ -267,8 +284,8 @@ function renderHeatTypeBar() {
     if (kind) counts[kind] += 1;
   });
   box.innerHTML = HEAT_TYPE_TABS.map((t) =>
-    `<button type="button" role="tab" data-heat-type="${t.key}"
-       aria-selected="${t.key === state.heatType}"
+    `<button type="button" data-heat-type="${t.key}"
+       aria-pressed="${t.key === state.heatType}"
        class="${t.key === state.heatType ? "active" : ""}">${esc(t.label)}<b>${counts[t.key]}</b></button>`
   ).join("");
   box.querySelectorAll("button").forEach((b) =>
@@ -303,64 +320,52 @@ export async function loadPumpSpec() {
   }
 }
 
-/* NPSHₐ = (p_进口 − p_v) × 10⁵ ÷ (ρ·g)
-   p_v 优先用 Aspen 进口流股的泡点压力(读取工况时已填进 pv_bar),手填值覆盖它;
-   缺 p_v、进口两相、缺密度 → 返回 null(显示「—」),绝不拿 0 顶替。
-   两相门禁与后端 app/design/pump.npsh_available_m 同一阈值(app/values.py 的
-   TWO_PHASE_VAP_EPS = 1e-4),三处(管道相态、泵 NPSH、读取层 ρ)同步改。
-   泡点进料时 p_v ≈ p_in,浮点结果含 -0.0,归零以避免显示「-0.00」。 */
-const TWO_PHASE_VAP_EPS = 1e-4;   // 与 app/values.py 同一常量
-
-export function pumpNpsh(row) {
-  const spec = state.pumpSpec;
-  const pv = row.pv_bar;
-  if (!spec || pv === null || pv === undefined || Number.isNaN(Number(pv))) return null;
-  const vap = row.pump_vap_frac;
-  if (vap !== null && vap !== undefined && vap > TWO_PHASE_VAP_EPS) return null;
-  if (row.p_in_bar === null || row.p_in_bar === undefined) return null;
-  if (!row.rho_kgm3) return null;
-  const value = ((row.p_in_bar - Number(pv)) * 1e5) / (row.rho_kgm3 * spec.g);
-  return Math.abs(value) < 0.005 ? 0 : value;   // 显示 2 位小数,小于半位就归零
-}
-
-/* p_v 来源:读取工况时取 Aspen 泡点压力(aspen);用户改过就是 manual */
-export function pvSourceText(row) {
-  if (row.pv_bar === null || row.pv_bar === undefined) return "—";
-  if (row.pv_source === "aspen") return "Aspen 泡点压力";
-  if (row.pv_source === "manual") return "手填";
-  return "旧工况未标注";
-}
-
-/* 「—」的成因写入悬浮提示,避免用户自行猜测。 */
-export function npshWhy(row) {
-  if (!state.pumpSpec) return "泵口径常量不可用(后端为旧版本)";
-  const vap = row.pump_vap_frac;
-  if (vap !== null && vap !== undefined && vap > TWO_PHASE_VAP_EPS) {
-    return "进口两相:不计算 NPSHₐ";
-  }
-  if (row.pv_bar === null || row.pv_bar === undefined) {
-    return "缺 p_v:模型未输出泡点压力。补法:新建物性组 Donkey,加 PL、PBUB(bar)、MUMX(cP),在报告选项中选入,重置并运行,再重读工况;或直接在本格手填。";
-  }
-  return "缺进口压力或密度";
-}
-
 /* p_v 逐台保存:输入停下来 0.5 s 再发,避免边打字边打接口 */
 export const pvTimers = new Map();
 
-export function schedulePvSave(block, text) {
-  clearTimeout(pvTimers.get(block));
-  pvTimers.set(block, setTimeout(() => savePv(block, text), 500));
+export function clearPvTimers() {
+  for (const entry of pvTimers.values()) clearTimeout(entry.timer);
+  pvTimers.clear();
 }
 
-export async function savePv(block, text) {
+/* 退出前把还在 500ms 防抖窗口里的 p_v 立即发出;调用方再等已开始的写请求收尾。 */
+export function flushPvSaves() {
+  const entries = [...pvTimers.entries()];
+  pvTimers.clear();
+  for (const [block, entry] of entries) {
+    clearTimeout(entry.timer);
+    savePv(block, entry.text, { epoch: entry.epoch, caseId: entry.caseId });
+  }
+}
+
+export function schedulePvSave(block, text) {
+  const prev = pvTimers.get(block);
+  if (prev) clearTimeout(prev.timer);
+  const epoch = state.epoch;
+  const caseId = state.current ? state.current.id : null;
+  if (caseId === null) return;
+  const entry = { timer: null, text, epoch, caseId };
+  entry.timer = setTimeout(() => {
+    if (pvTimers.get(block) !== entry) return;
+    pvTimers.delete(block);
+    savePv(block, entry.text, { epoch, caseId });
+  }, 500);
+  pvTimers.set(block, entry);
+}
+
+export async function savePv(block, text, ticket = null) {
+  const epoch = ticket ? ticket.epoch : state.epoch;
+  const caseId = ticket ? ticket.caseId : (state.current ? state.current.id : null);
+  if (caseId === null || !isCurrentEpoch(epoch)) return;
+  if (!state.current || state.current.id !== caseId) return;
   const row = state.blocks.find((b) => b.name === block);
-  if (!row || !state.current) return;
+  if (!row) return;
   const trimmed = String(text).trim();
   const pv = trimmed === "" ? null : Number(trimmed);
   if (pv !== null && Number.isNaN(pv)) return;
   try {
     const res = await fetch(
-      `/api/cases/${state.current.id}/pumps/${encodeURIComponent(block)}/pv`,
+      `/api/cases/${caseId}/pumps/${encodeURIComponent(block)}/pv`,
       writeInit({
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -368,10 +373,13 @@ export async function savePv(block, text) {
       }),
     );
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    // 响应回来时工况已经切走:不能把旧工况的读数写进新工况的表格
+    if (!isCurrentEpoch(epoch) || !state.current || state.current.id !== caseId) return;
     row.pv_bar = pv;
     row.pv_source = pv === null ? null : "manual";
     updateNpshCell(block);
   } catch (err) {
+    if (!isCurrentEpoch(epoch) || !state.current || state.current.id !== caseId) return;
     // 保存失败标红,避免误认为已写入。
     const tr = [...document.querySelectorAll("#table tbody tr")]
       .find((el) => el.dataset.block === block);
@@ -474,10 +482,13 @@ export function rowsForTab() {
 }
 
 export function renderStreams() {
+  const rows = rowsForTab();
+  const hits = impactMap();
   const cols = [
     { key: "name", label: "流股", cls: "name" },
     // 报错设备碰过的流股在这里标出来:数据不可用 / 仅告警(点徽标跳到那台设备)
-    { key: "impact", label: "受影响", impact: true },
+    // 没有受影响的流股时不占一列全「—」,把宽度还给数值列。
+    ...(hits.size ? [{ key: "impact", label: "受影响", impact: true }] : []),
     { key: "temperature_c", label: "温度 ℃", num: true, digits: 2 },
     { key: "pressure_bar", label: "压力 bar", num: true, digits: 3 },
     { key: "mass_flow_kgh", label: "质量流量 kg/h", num: true, digits: 1 },
@@ -489,8 +500,6 @@ export function renderStreams() {
     { key: "enthalpy_kjkmol", label: "摩尔焓 kJ/kmol", num: true, digits: 1 },
     { key: "enthalpy_flow_kw", label: "能量流 kW", num: true, digits: 1 },
   ];
-  const rows = rowsForTab();
-  const hits = impactMap();
   const thead = document.querySelector("#table thead");
   const tbody = document.querySelector("#table tbody");
   thead.innerHTML = `<tr>${cols.map((c) => `<th scope="col" class="${c.num ? "num" : ""}">${esc(c.label)}</th>`).join("")}</tr>`;
@@ -599,8 +608,11 @@ export function renderBlocks() {
         }
         return `<td class="num"${tip ? ` title="${esc(tip)}"` : ""}>${fmt(v, c.digits)}</td>`;
       }
-      const value = c.num ? fmt(row[c.key], c.digits) : esc(row[c.key] ?? "");
-      // 说明 / 平衡说明这两列会被 ellipsis 截断,原文挂 title
+      const raw = row[c.key];
+      const emptyMsg = c.cls === "msg" && (raw === null || raw === undefined || raw === "");
+      const value = c.num ? fmt(raw, c.digits)
+        : emptyMsg ? '<span class="muted">—</span>' : esc(raw ?? "");
+      // 说明 / 平衡说明这两列允许换行,完整原文仍挂 title
       // (此前仅 balance_note 带完整说明;「说明」列为截断的 Aspen 原始报错)
       const tipText = c.cls === "msg" ? row[c.key] : null;
       const title = tipText ? ` title="${esc(tipText)}"` : "";
@@ -629,16 +641,7 @@ export function renderBlocks() {
   document.getElementById("count").textContent = count;
 }
 
-export function balanceBadge(bstate) {
-  const map = {
-    ok: ["ok", "通过"],
-    bad: ["err", "超差"],
-    no_data: ["warn", "无法校验"],
-    skip: ["idle", "不校验"],
-  };
-  const [cls, text] = map[bstate] || ["idle", "—"];
-  return `<span class="badge ${cls}">${text}</span>`;
-}
+
 
 /* ------------------------------------------------------------ 报错波及范围 */
 
@@ -663,10 +666,26 @@ export function impactChip(item) {
      >${isErr ? "不可用" : "告警"}</a>`;
 }
 
+/* 对比表头分两层:上层一列一组标 field,下层才是 A / B / Δ,
+   左侧固定列跨两行。单看 12 个「温度 A / 压力 A …」无法快速分组。 */
+function compareHeadHtml(fixed, fields) {
+  const left = fixed.map((h, i) =>
+    `<th scope="col" rowspan="2" class="${i === 0 ? "cmp-name" : ""}">${esc(h)}</th>`).join("");
+  const groups = fields.map((f) =>
+    `<th scope="colgroup" colspan="3" class="cmp-group">${esc(f.label)}</th>`).join("");
+  const subs = fields.map((f) =>
+    `<th scope="col" class="num cmp-sub" aria-label="${esc(f.label)} A">A</th>`
+    + `<th scope="col" class="num cmp-sub" aria-label="${esc(f.label)} B">B</th>`
+    + `<th scope="col" class="num cmp-sub" aria-label="${esc(f.label)} Δ">Δ</th>`).join("");
+  return `<tr class="cmp-groups">${left}${groups}</tr><tr class="cmp-subrow">${subs}</tr>`;
+}
+
 export function renderCompare() {
   const thead = document.querySelector("#table thead");
   const tbody = document.querySelector("#table tbody");
   const data = state.compare.data;
+  // 摘要与表格同源同帧更新:任何入口直接重画表格也不会留下旧口径的摘要
+  updateCompareSummary();
   if (!data) {
     thead.innerHTML = "";
     tbody.innerHTML = "";
@@ -679,15 +698,16 @@ export function renderCompare() {
     return;
   }
 
-  const head = ["流股"];
-  COMPARE_FIELDS.forEach((f) => head.push(`${f.label} A`, `${f.label} B`, "Δ"));
-  thead.innerHTML = `<tr>${head.map((h, i) =>
-    `<th scope="col" class="${i === 0 ? "" : "num"}">${esc(h)}</th>`).join("")}</tr>`;
+  const head = compareHeadHtml(["流股"], COMPARE_FIELDS);
+  thead.innerHTML = head;
 
   // 对比数据是接口给的;缺字段时只显示「—」,不抛 TypeError 让整块表格空白
   const q = String(state.filter || "").trim().toLowerCase();
-  const rows = (data.streams || []).filter(
-    (r) => !q || String(r.name || "").toLowerCase().includes(q));
+  const only = state.compare.only;
+  const rows = (data.streams || []).filter((r) =>
+    (!q || String(r.name || "").toLowerCase().includes(q))
+    && (only !== "a" || (r.base && !r.other))
+    && (only !== "b" || (r.other && !r.base)));
 
   tbody.innerHTML = rows.map((r) => {
     const cells = [`<td class="name">${esc(r.name)}</td>`];
@@ -715,14 +735,14 @@ export function renderCompare() {
 
 /* 设备对比:负荷/功率/级数/顶底温/ΔH 各出一组 A/B/Δ;状态与焓平衡各一列(变了就显示 A → B) */
 export function renderCompareBlocks(thead, tbody, data) {
-  const head = ["设备", "类型", "状态", "焓平衡"];
-  BLOCK_COMPARE_FIELDS.forEach((f) => head.push(`${f.label} A`, `${f.label} B`, "Δ"));
-  thead.innerHTML = `<tr>${head.map((h, i) =>
-    `<th scope="col" class="${i === 0 ? "cmp-name" : i < 4 ? "" : "num"}">${esc(h)}</th>`).join("")}</tr>`;
+  thead.innerHTML = compareHeadHtml(["设备", "类型", "状态", "焓平衡"], BLOCK_COMPARE_FIELDS);
 
   const q = String(state.filter || "").trim().toLowerCase();
-  const rows = (data.blocks || []).filter(
-    (r) => !q || String(r.name || "").toLowerCase().includes(q));
+  const only = state.compare.only;
+  const rows = (data.blocks || []).filter((r) =>
+    (!q || String(r.name || "").toLowerCase().includes(q))
+    && (only !== "a" || (r.base && !r.other))
+    && (only !== "b" || (r.other && !r.base)));
 
   /* 判定不能相减,只能并排:一致就只显示一个徽标,变了才 A → B */
   const pairCell = (a, b, render) => {
@@ -796,6 +816,7 @@ export function renderTable() {
   else if (state.tab === "blocks") renderBlocks();
   else renderCompare();
   syncTableEmpty();
+  syncTableScrollHints();
 }
 
 /* 一帧只重画一次:筛选框与余量输入都是逐键触发的,直接 renderTable() 的话
@@ -853,8 +874,11 @@ export function fillCompareSelects() {
   // 记住用户已经选的那两个,只在失效时才回退到最新两条
   const wantBase = base.value;
   const wantOther = other.value;
-  const opts = state.cases.map((c) =>
-    `<option value="${c.id}">#${c.id} · ${esc(c.read_at)} · ${esc(c.model_name || "")}</option>`).join("");
+  const opts = state.cases.map((c) => {
+    const short = `#${c.id} · ${c.read_at}`;
+    const long = `工况 #${c.id} · ${c.read_at}${c.model_name ? " · " + c.model_name : ""}`;
+    return `<option value="${c.id}" title="${esc(long)}">${esc(short)}</option>`;
+  }).join("");
   base.innerHTML = opts;
   other.innerHTML = opts;
   if (state.cases.length >= 2) {
@@ -865,27 +889,50 @@ export function fillCompareSelects() {
 }
 
 export async function runCompare() {
-  const baseId = Number(document.getElementById("baseSelect").value);
-  const otherId = Number(document.getElementById("otherSelect").value);
+  const baseSel = document.getElementById("baseSelect");
+  const otherSel = document.getElementById("otherSelect");
+  const baseId = Number(baseSel.value);
+  const otherId = Number(otherSel.value);
   if (!baseId || !otherId) return;
+  for (const sel of [baseSel, otherSel]) {
+    sel.title = (sel.options && sel.options[sel.selectedIndex] && sel.options[sel.selectedIndex].title) || "";
+  }
+  const seq = ++compareSeq;
+  const epoch = state.epoch;
+  state.compare.only = null;
   if (state.cases.length < 2) {
-    document.getElementById("compareSummary").textContent = "需至少两个工况方可对比。";
+    // 先清空上一次结果(renderCompare 会重置摘要),再写本次提示,避免提示被清掉
     state.compare.data = null;
     renderCompare();
+    const el = document.getElementById("compareSummary");
+    el.textContent = "需至少两个工况方可对比。";
+    el.classList.add("is-error");
+    el.classList.remove("hidden");
+    syncTableEmpty();
     return;
   }
+  updateCompareSummary();
+  const summary = document.getElementById("compareSummary");
+  summary.innerHTML = '<span class="compare-chip">正在对比…</span>';
+  // updateCompareSummary 在无旧结果时会加 hidden;本次状态提示必须重新显示
+  summary.classList.remove("hidden", "is-error");
   let next;
   try {
     next = await withBusy("tableWrap",
       () => api(`/api/compare?base=${baseId}&other=${otherId}`));
   } catch (err) {
+    if (seq !== compareSeq || !isCurrentEpoch(epoch)) return;
     // 保留上次结果(清空易被误读为无数据),摘要中注明本次失败。
-    document.getElementById("compareSummary").textContent =
+    const el = document.getElementById("compareSummary");
+    el.textContent =
       `对比失败:${err.message}`
       + (state.compare.data ? "(表格仍为上次对比结果)" : "");
+    el.classList.add("is-error");
+    el.classList.remove("hidden");
     syncTableEmpty();
     return;
   }
+  if (seq !== compareSeq || !isCurrentEpoch(epoch)) return;
   state.compare.data = next;
   updateCompareSummary();
   renderCompare();
@@ -896,23 +943,48 @@ export async function runCompare() {
 export function updateCompareSummary() {
   const el = document.getElementById("compareSummary");
   const data = state.compare.data;
-  if (!data) { el.textContent = ""; return; }
-  const s = data.summary;
-  if (state.compare.scope === "blocks") {
-    el.textContent = `共同设备 ${s.block_common} 个,有变化 ${s.block_changed} 个`
-      + (s.block_only_base.length ? `,仅 A:${s.block_only_base.slice(0, 5).join(" ")}` : "")
-      + (s.block_only_other.length ? `,仅 B:${s.block_only_other.slice(0, 5).join(" ")}` : "");
+  if (!data) { el.innerHTML = ""; el.classList.add("hidden"); el.classList.remove("is-error"); return; }
+  const s = data.summary || {};
+  const blocks = state.compare.scope === "blocks";
+  const label = blocks ? "设备" : "流股";
+  const unit = blocks ? "个" : "条";
+  const common = blocks ? s.block_common : s.common;
+  const changed = blocks ? s.block_changed : s.changed;
+  const onlyA = (blocks ? s.block_only_base : s.only_base) || [];
+  const onlyB = (blocks ? s.block_only_other : s.only_other) || [];
+  // 摘要不再截断前 5 个:名字是用户判断「少的是哪些」的唯一线索,整行允许换行
+  const names = (arr) => arr.map((n) => esc(n)).join("、");
+  const only = state.compare.only === "a" || state.compare.only === "b" ? state.compare.only : null;
+  const filterChip = (side, count, arr) => {
+    const on = only === side;
+    return `<button type="button" class="compare-chip compare-filter${on ? " active" : ""}"`
+      + ` data-only="${side}" aria-pressed="${on ? "true" : "false"}"`
+      + ` title="${on ? "点击恢复显示全部" : "点击只显示该侧独有的" + label}">`
+      + `仅 ${side.toUpperCase()} <b>${count}</b> <span class="compare-names">${names(arr)}</span></button>`;
+  };
+  const chips = [];
+  if (common === 0) {
+    chips.push(`<span class="compare-zero">这两个工况没有共同的${label},下表只列出 A / B 各自独有的项。</span>`);
   } else {
-    el.textContent = `共同流股 ${s.common} 条,有变化 ${s.changed} 条`
-      + (s.only_base.length ? `,仅 A:${s.only_base.slice(0, 5).join(" ")}` : "")
-      + (s.only_other.length ? `,仅 B:${s.only_other.slice(0, 5).join(" ")}` : "");
+    chips.push(`<span class="compare-chip">共同${label} <b>${esc(common ?? "—")}</b> ${unit}</span>`);
   }
+  chips.push(`<span class="compare-chip">有变化 <b>${esc(changed ?? "—")}</b></span>`);
+  if (onlyA.length) chips.push(filterChip("a", onlyA.length, onlyA));
+  if (onlyB.length) chips.push(filterChip("b", onlyB.length, onlyB));
+  el.innerHTML = chips.join("");
+  el.classList.remove("hidden");
+  el.classList.remove("is-error");
 }
 
 export function setCompareScope(scope) {
   state.compare.scope = scope === "blocks" ? "blocks" : "streams";
-  document.querySelectorAll("#compareScope button").forEach((b) =>
-    b.classList.toggle("active", b.dataset.scope === state.compare.scope));
+  // 「仅 A / 仅 B」只属于上一次对比的当前口径;切到设备表后必须清除,否则表格会被旧过滤条件藏列
+  state.compare.only = null;
+  document.querySelectorAll("#compareScope button").forEach((b) => {
+    const on = b.dataset.scope === state.compare.scope;
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-pressed", on ? "true" : "false");
+  });
   updateCompareSummary();
   renderCompare();
   resetTableScroll();
@@ -924,11 +996,24 @@ export function setCompareScope(scope) {
    否则沿用上页签位置,新表从中间开始显示。 */
 export function resetTableScroll() {
   const wrap = document.getElementById("tableWrap");
-  if (wrap) wrap.scrollTop = 0;
+  if (wrap) { wrap.scrollTop = 0; wrap.scrollLeft = 0; }
+  syncTableScrollHints();
+}
+
+/* 表格比容器宽时提示还能横向滚动;两张可横向滚的表共用一套逻辑 */
+export function syncTableScrollHints() {
+  for (const [wrapId, hintId] of [["tableWrap", "tableScrollHint"], ["pipeTableWrap", "pipeScrollHint"]]) {
+    const wrap = document.getElementById(wrapId);
+    const hint = document.getElementById(hintId);
+    if (!wrap || !hint) continue;
+    const overflow = Number(wrap.scrollWidth || 0) > Number(wrap.clientWidth || 0) + 1;
+    hint.classList.toggle("hidden", !overflow);
+  }
 }
 
 export function setTab(tab) {
   state.tab = tab;
+  if (tab !== "compare") compareSeq += 1;
   renderPumpBar();      // 离开泵页立刻收掉参数条,不等表格重绘
   syncToolbar(tab);
   closeDataDrawers();   // 三个抽屉一并关闭(此前遗漏泵参数)
@@ -967,4 +1052,3 @@ export function syncToolbar(tab) {
   document.getElementById("count").classList.toggle("hidden", isCompare);
   syncFamilyExportButtons(tab);
 }
-

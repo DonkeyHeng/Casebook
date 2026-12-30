@@ -80,6 +80,9 @@ export const pipeState = {
   setup: null,           // 表没录时后端给的补录说明(要哪两份标准、放哪、什么格式)
   tablesLoading: false,
   seq: 0,                // 只认最后一次请求
+  loadSeq: 0,            // 参数读取的代际(切工况后旧响应丢弃)
+  saveSeq: 0,            // 参数保存的代际(切工况后旧确认/写入作废)
+  settingsLoading: false,
   timer: null,
   abort: null,
   lastQuery: null,

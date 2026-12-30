@@ -104,7 +104,7 @@ export function addPipeClassRow(rule, grades, codes, groups) {
     })}</select></td>
     <td><input class="pc-c2" type="number" step="0.1" min="0" max="20" value="${rule.corrosion_mm ?? 0}"></td>
     <td><input class="pc-note" placeholder="可选" value="${esc(rule.note || "")}"></td>
-    <td><button class="btn pc-del" type="button" title="删除本行"><svg class="ico"><use href="#i-close"/></svg></button></td>`;
+    <td><button class="btn pc-del" type="button" title="删除本行" aria-label="删除本行"><svg class="ico"><use href="#i-close"/></svg></button></td>`;
   tr.querySelector(".pc-del").addEventListener("click", () => tr.remove());
   tbody.appendChild(tr);
 }

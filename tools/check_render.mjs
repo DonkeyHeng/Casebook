@@ -223,6 +223,7 @@ class El {
   addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
   removeEventListener() {}
   setAttribute(k, v) { this[k] = v; }
+  removeAttribute(k) { delete this[k]; }
   getAttribute(k) { return this[k]; }
   appendChild(child) { this.children.push(child); return child; }
   removeChild(child) { return child; }
@@ -454,6 +455,7 @@ has("⑥ 表头含质量焓列", theadHtml, "质量焓 kJ/kg");
 has("⑥ 行含流股链接节点", tbodyHtml, 'class="stream-link"');
 has("⑥ 行含流股名标识", tbodyHtml, 'data-stream="S-STUB-1"');
 has("⑥ 计数行回填行数", streamCount, "2 行");
+ok("⑥ 无受影响流股时不渲染「受影响」列", !theadHtml.includes("受影响"));
 ok("⑥ 表体不含 undefined", !tbodyHtml.includes("undefined"));
 ok("⑥ 表体不含 NaN", !tbodyHtml.includes("NaN"));
 
@@ -907,6 +909,7 @@ ok("⑪ 设备对比 thead 非空", blkThead.length > 0);
 ok("⑪ 设备对比 tbody 非空", blkTbody.length > 0);
 has("⑪ 设备表头含 cmp-name", blkThead, "cmp-name");
 has("⑪ 设备表头含热负荷 A 列", blkThead, "热负荷 kW A");
+has("⑪ 表头为字段组(scope=colgroup)", blkThead, 'scope="colgroup"');
 has("⑪ 设备行含位号", blkTbody, "B-STUB-1");
 has("⑪ 设备行含类型", blkTbody, "Pump");
 has("⑪ 状态变化显示错误徽标", blkTbody, "错误");
@@ -914,12 +917,93 @@ has("⑪ 设备计数回填", blkCount, "1 行 · 共同 1 · 有变化 1");
 ok("⑪ 设备对比不含 undefined", !(blkThead + blkTbody + blkCount).includes("undefined"));
 ok("⑪ 设备对比不含 NaN", !(blkThead + blkTbody + blkCount).includes("NaN"));
 
+// 两工况没有共同设备:摘要要明确说明,而不是显示「共同 0、有变化 0」让人误读
+vm.runInContext(`
+  state.compare.scope = "blocks";
+  state.compare.data = {
+    blocks: [
+      { name: "ONLY-B-STUB", type: "Pump",
+        status: { base: null, other: 1 }, balance: { base: null, other: "ok" },
+        base: null, other: { duty_kw: 1, power_kw: 0.5, nstage: null }, delta: null },
+    ],
+    summary: { block_common: 0, block_changed: 0, block_only_base: [], block_only_other: ["ONLY-B-STUB"] },
+  };
+`, ctx);
+vm.runInContext("renderCompare()", ctx);
+const zeroSummary = byId("compareSummary").innerHTML;
+has("⑪ 无共同设备时摘要给出明确结论", zeroSummary, "compare-zero");
+has("⑪ 无共同设备结论写明「没有共同的设备」", zeroSummary, "没有共同的设备");
+has("⑪ 无共同设备时仍列出仅 B", zeroSummary, "仅 B");
+
 // 空 data:走清空分支
 vm.runInContext("state.compare.data = null;", ctx);
 vm.runInContext("renderCompare()", ctx);
 ok("⑪ 空 data 清空 thead", byId("__table-thead").innerHTML === "");
 ok("⑪ 空 data 清空 tbody", byId("__table-tbody").innerHTML === "");
 ok("⑪ 空 data 清空 count", byId("count").textContent === "");
+
+// 对比请求归属:工况不足时先清旧结果再写错误提示;加载中的提示不能被旧摘要的 hidden 吞掉
+vm.runInContext(`
+  api = async function () { throw new Error("工况不足时不应发请求"); };
+  state.cases = [];
+  state.compare = { scope: "streams", only: "a",
+    data: { streams: [{ name: "OLD-COMPARE-STUB" }], summary: { common: 1, changed: 0, only_base: [], only_other: [] } } };
+  document.getElementById("baseSelect").value = "1";
+  document.getElementById("otherSelect").value = "2";
+`, ctx);
+let noCaseCompareErr = null;
+try { await vm.runInContext("runCompare()", ctx); } catch (e) { noCaseCompareErr = e.message; }
+ok("⑪ 工况不足对比不发请求也不抛异常", noCaseCompareErr === null, noCaseCompareErr || "");
+ok("⑪ 工况不足清空旧对比结果", vm.runInContext("state.compare.data", ctx) === null);
+ok("⑪ 工况不足提示保留可见", byId("compareSummary").textContent.includes("需至少两个工况")
+  && byId("compareSummary").classList.contains("is-error")
+  && !byId("compareSummary").classList.contains("hidden"));
+
+vm.runInContext(`
+  globalThis.__cmpResolvers = {};
+  api = function (url) {
+    // 页面其它加载也会调 api(如泵曲线库),只拦对比请求,避免抢走 resolver
+    if (!String(url).startsWith("/api/compare")) return Promise.resolve({});
+    return new Promise((resolve) => { __cmpResolvers[url] = resolve; });
+  };
+  state.cases = [{ id: 1 }, { id: 2 }];
+  state.compare = { scope: "streams", only: null, data: null };
+`, ctx);
+const pendingCompare = vm.runInContext("runCompare()", ctx);
+const loadingSummary = byId("compareSummary");
+ok("⑪ 加载中的提示不被旧摘要隐藏", loadingSummary.innerHTML.includes("正在对比")
+  && !loadingSummary.classList.contains("hidden"));
+vm.runInContext(`__cmpResolvers["/api/compare?base=1&other=2"]({
+  streams: [], summary: { common: 0, changed: 0, only_base: [], only_other: [] } })`, ctx);
+await pendingCompare;
+has("⑪ 加载完成后摘要显示无共同流股结论", loadingSummary.innerHTML, "没有共同的流股");
+
+// 连续发起两次对比:先发后回的结果不得覆盖后发结果
+vm.runInContext(`
+  api = function (url) {
+    if (!String(url).startsWith("/api/compare")) return Promise.resolve({});
+    return new Promise((resolve) => { __cmpResolvers[url] = resolve; });
+  };
+  state.cases = [{ id: 1 }, { id: 2 }, { id: 3 }];
+  document.getElementById("baseSelect").value = "1";
+  document.getElementById("otherSelect").value = "2";
+`, ctx);
+const firstCompare = vm.runInContext("runCompare()", ctx);
+vm.runInContext("document.getElementById('otherSelect').value = '3'", ctx);
+const secondCompare = vm.runInContext("runCompare()", ctx);
+vm.runInContext(`
+  __cmpResolvers["/api/compare?base=1&other=3"]({
+    streams: [], summary: { common: 0, changed: 0, only_base: [], only_other: [] } });
+`, ctx);
+await secondCompare;
+vm.runInContext(`
+  __cmpResolvers["/api/compare?base=1&other=2"]({
+    streams: [], summary: { common: 0, changed: 0, only_base: ["STALE-A-STUB"], only_other: [] } });
+`, ctx);
+await firstCompare;
+const finalCompareSummary = byId("compareSummary").innerHTML;
+ok("⑪ 先发后回的旧对比不覆盖新摘要", !finalCompareSummary.includes("STALE-A-STUB"));
+ok("⑪ 新的对比结果仍然保留", vm.runInContext("state.compare.data && state.compare.data.summary.common", ctx) === 0);
 
 // ⑫ 报告勾选:renderReportPick 用 createElement + appendChild 追加节点
 // (getElementById → byId 已覆盖 reportFamilies / reportBlocks / reportPickHint;
@@ -961,7 +1045,40 @@ vm.runInContext("state.report.picked = new Set(); state.report.filter = 'NO-MATC
 vm.runInContext("renderReportPick()", ctx);
 ok("⑫ 无匹配时设备列表只留一条空提示", listBox.children.length === 1);
 has("⑫ 无匹配时显示「无匹配设备」", listBox.children[0].textContent, "无匹配设备");
-has("⑫ 未勾选时提示全部台数", hint.textContent, "未勾选:全部 3 台");
+has("⑫ 未勾选时提示不会输出逐设备表", hint.textContent, "未勾选任何设备");
+has("⑫ 未勾选时引导点「全选」", hint.textContent, "全选");
+// 「全选」三态开关:全部已选 -> 全部取消;部分选中 -> 全部选中;未选 -> 全部选中
+const pickAllBtn = byId("reportPickAll");
+ok("⑫ 全选按钮存在且初始 aria-pressed=false", pickAllBtn.getAttribute("aria-pressed") === "false");
+vm.runInContext("reportTogglePickAll()", ctx);
+ok("⑫ 部分选中点全选后勾选全部 3 台", vm.runInContext("state.report.picked.size", ctx) === 3);
+ok("⑫ 全部选中时全选 aria-pressed=true", pickAllBtn.getAttribute("aria-pressed") === "true");
+ok("⑫ 全部选中时全选按钮高亮", pickAllBtn.classList.contains("primary"));
+has("⑫ 全部选中提示全部设备", hint.textContent, "已勾选全部 3 台设备");
+vm.runInContext("reportTogglePickAll()", ctx);
+ok("⑫ 全部选中再点全选变成全不选", vm.runInContext("state.report.picked.size", ctx) === 0);
+ok("⑫ 全不选时全选 aria-pressed=false", pickAllBtn.getAttribute("aria-pressed") === "false");
+ok("⑫ 全不选时全选按钮不高亮", !pickAllBtn.classList.contains("primary"));
+has("⑫ 全不选提示未勾选任何设备", hint.textContent, "未勾选任何设备");
+vm.runInContext("reportTogglePickAll()", ctx);
+ok("⑫ 全不选再点全选恢复全部", vm.runInContext("state.report.picked.size", ctx) === 3);
+// 默认全部(null)也属于「全部已选」,点全选应清空
+vm.runInContext("state.report.picked = null; renderReportPick();", ctx);
+ok("⑫ 默认全部时全选 aria-pressed=true", pickAllBtn.getAttribute("aria-pressed") === "true");
+vm.runInContext("reportTogglePickAll()", ctx);
+ok("⑫ 默认全部点全选变成全不选", vm.runInContext("state.report.picked.size", ctx) === 0);
+// 过滤后只显示部分设备,"全选"仍须作用于当前工况全部设备,而不是筛选后的可见项
+vm.runInContext("state.report.picked = null; state.report.filter = 'R-STUB-1'; renderReportPick(); reportTogglePickAll();", ctx);
+ok("⑫ 有筛选词时全选仍清空全部设备", vm.runInContext("state.report.picked.size", ctx) === 0);
+vm.runInContext("state.report.filter = ''; renderReportPick();", ctx);
+// 单个设备取消勾选:全选按钮进入混合态(aria-pressed=mixed),提示同步为已勾选台数
+vm.runInContext("state.report.picked = new Set(['R-STUB-1','R-STUB-2','R-STUB-3']); renderReportPick();", ctx);
+const oneBox = listBox.children[0].children[0];
+oneBox.checked = false;
+oneBox.listeners.change[0]();
+ok("⑫ 逐个取消后全选 aria-pressed=mixed", pickAllBtn.getAttribute("aria-pressed") === "mixed");
+ok("⑫ 逐个取消后集合剩 2 台", vm.runInContext("state.report.picked.size", ctx) === 2);
+has("⑫ 逐个取消后提示已勾选 2 台", hint.textContent, "已勾选 2 台");
 ok("⑫ 无匹配分支不含 undefined/NaN",
   !(listBox.children[0].textContent + hint.textContent).includes("undefined")
   && !(listBox.children[0].textContent + hint.textContent).includes("NaN"));

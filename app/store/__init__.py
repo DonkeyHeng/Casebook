@@ -1,5 +1,7 @@
 """工况库(SQLite)。"""
 
+from app.design import pump_line_context
+
 from .db import (
     delete_case,
     get_case,
@@ -20,6 +22,10 @@ from .db import (
     save_hx_selection,
 )
 from .heat_config import CONFIG_FILES, load_config, reset_config, save_config
+from .pump_line import PumpLineStore
+
+# 依赖方向 store → design:把取数端口注入给泵管路视图模块,让它保持纯计算。
+pump_line_context.bind_store(PumpLineStore())
 
 __all__ = [
     "CONFIG_FILES",

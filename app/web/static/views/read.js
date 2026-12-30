@@ -56,7 +56,7 @@ export function showReadError(message) {
   const el = readStatusEl();
   el.className = "read-status error";
   el.innerHTML = `<span class="read-text">${esc(message)}</span>
-    <button class="read-close" type="button" title="关闭"><svg class="ico"><use href="#i-close"/></svg></button>`;
+    <button class="read-close" type="button" title="关闭" aria-label="关闭读取状态"><svg class="ico"><use href="#i-close"/></svg></button>`;
   el.querySelector(".read-close").addEventListener("click", () => hideReadStatus());
   el.onmouseenter = () => {
     if (el.classList.contains("error")) clearTimeout(readState.hideTimer);
@@ -142,7 +142,7 @@ export function renderReadDone(snap) {
       ${sev.text} · ${Number(snap.elapsed_sec || 0).toFixed(1)} s</span>
     ${gapHint}
     ${detailHint}
-    <button class="read-close" type="button" title="关闭"><svg class="ico"><use href="#i-close"/></svg></button>`;
+    <button class="read-close" type="button" title="关闭" aria-label="关闭读取状态"><svg class="ico"><use href="#i-close"/></svg></button>`;
   el.querySelector(".read-close").addEventListener("click", () => hideReadStatus());
   el.classList.remove("hidden");
   if (!gaps && !snap.details_error) hideReadStatus(READ_DONE_HIDE_MS);   // 有警告就不自动消失,让人看清

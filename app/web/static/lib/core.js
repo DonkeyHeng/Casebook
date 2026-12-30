@@ -14,6 +14,45 @@ export function writeInit(extra = {}) {
   return { ...extra, headers: { "X-Casebook-Client": "1", ...(extra.headers || {}) } };
 }
 
+/* 写请求计数:退出前等它们结束,避免最后一个保存被销毁窗口打断。 */
+let pendingWrites = 0;
+let writeTrackerInstalled = false;
+
+export function pendingWriteCount() {
+  return pendingWrites;
+}
+
+/* 不经 fetch 的写操作(如桌面壳 save_export)也计入同一份待完成清单,退出前一起等。 */
+export function trackPendingWrite(promise) {
+  pendingWrites += 1;
+  return Promise.resolve(promise).finally(() => { pendingWrites -= 1; });
+}
+
+export function waitForPendingWrites(limitMs = 8000) {
+  const deadline = Date.now() + limitMs;
+  return new Promise((resolve) => {
+    const check = () => {
+      if (pendingWrites === 0) { resolve(true); return; }
+      if (Date.now() >= deadline) { resolve(false); return; }
+      setTimeout(check, 50);
+    };
+    check();
+  });
+}
+
+/* 只包一层 window.fetch;GET/HEAD/OPTIONS 不计入,不改调用方的返回值。 */
+export function installWriteTracker() {
+  if (writeTrackerInstalled || typeof window === "undefined" || typeof window.fetch !== "function") return;
+  writeTrackerInstalled = true;
+  const baseFetch = window.fetch.bind(window);
+  window.fetch = (input, init) => {
+    const method = String((init && init.method) || (input && input.method) || "GET").toUpperCase();
+    if (method === "GET" || method === "HEAD" || method === "OPTIONS") return baseFetch(input, init);
+    pendingWrites += 1;
+    return baseFetch(input, init).finally(() => { pendingWrites -= 1; });
+  };
+}
+
 export async function api(path) {
   const res = await fetch(path);
   if (!res.ok) {
@@ -31,7 +70,12 @@ export async function apiPost(path, body) {
   }));
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
-    throw new Error(data.error || data.message || `请求失败:${res.status}`);
+    const err = new Error(data.error || data.message
+      || (Array.isArray(data.errors) ? data.errors.join(";") : "")
+      || `请求失败:${res.status}`);
+    err.status = res.status;
+    err.payload = data;
+    throw err;
   }
   return res.json();
 }

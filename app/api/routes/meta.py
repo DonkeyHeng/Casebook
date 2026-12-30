@@ -9,7 +9,8 @@ from urllib.parse import quote
 
 from app import paths, version
 from app.api import read_job
-from app.api.serialize import row_to_dict
+from app.services.compare import CompareService
+from app.services.errors import ServiceError
 from app.store import db
 
 #: 三册《计算说明书》:页面上的「导出计算书 / 导出说明书」就下发这三份 Word,不另排一份
@@ -78,139 +79,10 @@ class MetaRoutes:
         except (KeyError, ValueError, IndexError):
             self._error("需要 base 和 other 两个工况 id,例如 /api/compare?base=1&other=2")
             return
-
-        fields = [
-            "temperature_c",
-            "pressure_bar",
-            "mass_flow_kgh",
-            "mole_flow_kmolh",
-            "vap_frac",
-            "vol_flow_m3h",
-        ]
-        # 设备要比的字段:负荷/功率/级数/顶底温 + ΔH(焓平衡自检) + 泵的流量/扬程
-        # ⚠️ 前端 app.js 的 BLOCK_COMPARE_FIELDS 必须同步,否则接口加了界面不显示
-        block_fields = [
-            "duty_kw",
-            "power_kw",
-            "nstage",
-            "top_temp_c",
-            "bottom_temp_c",
-            "dh_kw",
-            "ref_kw",
-            "head_m",
-            "flow_m3h",
-        ]
-
-        conn = db.open_db(self.db_path)
         try:
-            base = db.get_case(conn, base_id)
-            other = db.get_case(conn, other_id)
-            if base is None or other is None:
-                self._error("工况不存在", 404)
-                return
-
-            left = {r["name"]: row_to_dict(r) for r in db.read_streams(conn, base_id)}
-            right = {r["name"]: row_to_dict(r) for r in db.read_streams(conn, other_id)}
-
-            rows, common, changed = [], 0, 0
-            for name in sorted(set(left) | set(right)):
-                a, b = left.get(name), right.get(name)
-                delta = {}
-                for f in fields:
-                    va = a.get(f) if a else None
-                    vb = b.get(f) if b else None
-                    delta[f] = (
-                        round(vb - va, 6)
-                        if isinstance(va, (int, float)) and isinstance(vb, (int, float))
-                        else None
-                    )
-                if a and b:
-                    common += 1
-                    if any(d not in (None, 0) for d in delta.values()):
-                        changed += 1
-                rows.append(
-                    {
-                        "name": name,
-                        "base": {f: a.get(f) for f in fields} if a else None,
-                        "other": {f: b.get(f) for f in fields} if b else None,
-                        "delta": delta,
-                    }
-                )
-
-            # ---- 设备 ----
-            b_left = {r["name"]: row_to_dict(r) for r in db.read_blocks(conn, base_id)}
-            b_right = {r["name"]: row_to_dict(r) for r in db.read_blocks(conn, other_id)}
-            block_rows, b_common, b_changed = [], 0, 0
-            for name in sorted(set(b_left) | set(b_right)):
-                a, b = b_left.get(name), b_right.get(name)
-                delta = {}
-                for f in block_fields:
-                    va = a.get(f) if a else None
-                    vb = b.get(f) if b else None
-                    delta[f] = (
-                        round(vb - va, 6)
-                        if isinstance(va, (int, float)) and isinstance(vb, (int, float))
-                        else None
-                    )
-                status_a = a.get("status") if a else None
-                status_b = b.get("status") if b else None
-                balance_a = a.get("balance_state") if a else None
-                balance_b = b.get("balance_state") if b else None
-                if a and b:
-                    b_common += 1
-                    if (
-                        any(d not in (None, 0) for d in delta.values())
-                        or status_a != status_b
-                        or balance_a != balance_b
-                    ):
-                        b_changed += 1
-                block_rows.append(
-                    {
-                        "name": name,
-                        "type": (a or b or {}).get("type"),
-                        "base": {f: a.get(f) for f in block_fields} if a else None,
-                        "other": {f: b.get(f) for f in block_fields} if b else None,
-                        "delta": delta,
-                        "status": {"base": status_a, "other": status_b},
-                        # 焓平衡判定不能相减,只能并排看:A 通过 → B 超差 才算"变了"
-                        "balance": {"base": balance_a, "other": balance_b},
-                    }
-                )
-
-            self._json(
-                {
-                    "base": {
-                        "id": base["id"],
-                        "model_name": base["model_name"],
-                        "read_at": base["read_at"],
-                        "severity": base["severity"],
-                    },
-                    "other": {
-                        "id": other["id"],
-                        "model_name": other["model_name"],
-                        "read_at": other["read_at"],
-                        "severity": other["severity"],
-                    },
-                    "fields": fields,
-                    "block_fields": block_fields,
-                    "streams": rows,
-                    "blocks": block_rows,
-                    "summary": {
-                        "total": len(rows),
-                        "common": common,
-                        "changed": changed,
-                        "only_base": sorted(set(left) - set(right)),
-                        "only_other": sorted(set(right) - set(left)),
-                        "block_total": len(block_rows),
-                        "block_common": b_common,
-                        "block_changed": b_changed,
-                        "block_only_base": sorted(set(b_left) - set(b_right)),
-                        "block_only_other": sorted(set(b_right) - set(b_left)),
-                    },
-                }
-            )
-        finally:
-            conn.close()
+            self._json(CompareService(self.db_path).compare(base_id, other_id))
+        except ServiceError as exc:
+            self._error(exc.message, exc.status)
 
     def get_manual_docx(self, m, query):
         """GET /api/manuals/{pipe|pump|hx}.docx —— 三册《计算说明书》的 Word 原件。
@@ -315,4 +187,4 @@ class MetaRoutes:
 
     def get_case_sections(self, conn, case, m, query):
         """GET /api/cases/{id}/sections —— 工段边界:自动草稿 + 已确认 + 合并结果。"""
-        self._sections(conn, int(m["case_id"]))
+        self._sections(int(m["case_id"]))

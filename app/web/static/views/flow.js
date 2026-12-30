@@ -7,10 +7,9 @@
 依赖由 import 明说；本文件不含内联脚本与全局隐式耦合。
 */
 
-import { balanceBadge } from "./table.js";
 import { api, esc, fmt } from "../lib/core.js";
-import { state } from "../lib/store.js";
-import { cssVar } from "../lib/ui.js";
+import { isCurrentEpoch, state } from "../lib/store.js";
+import { balanceBadge, cssVar } from "../lib/ui.js";
 
 
 /* ------------------------------------------------------------ 流程页(拓扑图)
@@ -28,7 +27,7 @@ export const FLOW_STATE_TEXT = {
 
 export const FLOW = {
   nodeW: 126, nodeH: 40, gapX: 46, gapY: 16, rowGap: 76,
-  chipW: 88, chipH: 22, chipGap: 22,
+  chipW: 100, chipH: 24, chipGap: 22,
 };
 
 export function flowAdj(data) {
@@ -143,27 +142,54 @@ export function layoutFlow(data, viewAspect = 1.8) {
     });
   });
 
-  // ---- 边界:进料贴最左,产品贴产出设备右侧(行尾则放到右边)
-  const feedNodes = data.feeds.map((f) => {
+  // ---- 边界:进料贴最左,同一目标的多股进料纵向堆叠不重叠
+  const feedsByTarget = new Map();
+  data.feeds.forEach((f) => {
     const p = positions.get(f.to);
-    if (!p) return null;
-    return {
-      ...f, w: FLOW.chipW, h: FLOW.chipH,
-      x: -FLOW.chipW - FLOW.chipGap,
-      y: p.y + (FLOW.nodeH - FLOW.chipH) / 2,
-    };
-  }).filter(Boolean);
+    if (!p) return;
+    if (!feedsByTarget.has(f.to)) feedsByTarget.set(f.to, []);
+    feedsByTarget.get(f.to).push(f);
+  });
+  const feedNodes = [];
+  feedsByTarget.forEach((list, target) => {
+    const p = positions.get(target);
+    const pitch = FLOW.chipH + 6;
+    const total = list.length * pitch - 6;
+    list.forEach((f, i) => {
+      feedNodes.push({
+        ...f, w: FLOW.chipW, h: FLOW.chipH,
+        x: -FLOW.chipW - FLOW.chipGap,
+        y: p.y + (FLOW.nodeH - total) / 2 + i * pitch,
+      });
+    });
+  });
 
-  const prodNodes = data.products.map((p) => {
+  // ---- 产品:移到每一行最右端的独立一列,按行纵向堆叠。
+  // 此前挂在设备右上角(x = 设备右缘 - 26),既压住设备框,也会和下一层节点重叠。
+  const rowRight = new Map();
+  positions.forEach((p) => {
+    rowRight.set(p.row, Math.max(rowRight.get(p.row) ?? -Infinity, p.x + FLOW.nodeW));
+  });
+  const productsByRow = new Map();
+  data.products.forEach((p) => {
     const s = positions.get(p.from);
-    if (!s) return null;
-    const atRowEnd = s.col === perRow - 1;
-    return {
-      ...p, w: FLOW.chipW, h: 18,
-      x: atRowEnd ? s.x + FLOW.nodeW + 26 : s.x + FLOW.nodeW - 26,
-      y: atRowEnd ? s.y + (FLOW.nodeH - 18) / 2 : s.y - 22,
-    };
-  }).filter(Boolean);
+    if (!s) return;
+    if (!productsByRow.has(s.row)) productsByRow.set(s.row, []);
+    productsByRow.get(s.row).push(p);
+  });
+  const prodNodes = [];
+  productsByRow.forEach((list, row) => {
+    const pitch = FLOW.chipH + 8;
+    const total = list.length * pitch - 8;
+    const y0 = rowTop[row] + (rowHeights[row] - total) / 2;
+    list.forEach((p, i) => {
+      prodNodes.push({
+        ...p, w: FLOW.chipW, h: FLOW.chipH,
+        x: (rowRight.get(row) ?? 0) + FLOW.chipGap,
+        y: y0 + i * pitch,
+      });
+    });
+  });
 
   const xs = [...positions.values()].map((p) => [p.x, p.x + p.w]);
   feedNodes.forEach((f) => xs.push([f.x, f.x + f.w]));
@@ -176,9 +202,10 @@ export function layoutFlow(data, viewAspect = 1.8) {
     adj: flowAdj(data),
     bbox: {
       x: minX - 24,
-      y: -34,
+      // 上方留出回边轨道与流股名的空间，避免被 SVG 视口裁掉
+      y: -70,
       w: maxX - minX + 48,
-      h: acc + 68,
+      h: acc + 124,
     },
   };
 }
@@ -278,6 +305,9 @@ export function drawFlow() {
   if (!svg || !layout || !data) return;
 
   const focus = flow.focus;
+  // 重绘整块 innerHTML 前记住当前键盘焦点所在的设备,画完再还原
+  const activeNode = document.activeElement && document.activeElement.dataset
+    ? document.activeElement.dataset.node || null : null;
   const at = (name) => layout.positions.get(name);
   const edgeCls = (a, b) => {
     if (!focus) return "flow-edge";
@@ -296,31 +326,63 @@ export function drawFlow() {
     <defs>
       <marker id="flowArrow" viewBox="0 0 10 10" refX="9" refY="5"
               markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-        <path d="M 0 0 L 10 5 L 0 10 z" fill="${cssVar('--flow-edge')}"
-              stroke="${cssVar('--panel')}" stroke-width="1.8" paint-order="stroke"></path>
+        <path class="flow-arrow" d="M 0 0 L 10 5 L 0 10 z"></path>
       </marker>
     </defs>`, `<g class="flow-edges">`];
 
+  // 流股名避让:节点与已放好的标签都占矩形;依次尝试上下几个位置,取第一个不碰的
+  const placedLabels = [...layout.positions.values()].map((p) => ({ x: p.x, y: p.y, w: p.w, h: p.h }));
+  const placeLabel = (text, x, y) => {
+    const w = Math.max(28, text.length * 7.4 + 6);
+    const h = 17;
+    for (const dy of [0, -18, 18, -36, 36, -54, 54, -72, 72]) {
+      const box = { x: x - w / 2, y: y + dy - h + 4, w, h };
+      if (!placedLabels.some((b) => box.x < b.x + b.w && box.x + box.w > b.x
+        && box.y < b.y + b.h && box.y + box.h > b.y)) {
+        placedLabels.push(box);
+        return { x, y: y + dy };
+      }
+    }
+    return { x, y };
+  };
+
   // 设备 → 设备
+  let backSeq = 0;
+  const backLanes = { top: 0, bottom: 0 };
   data.links.forEach((link) => {
     const a = at(link.from), b = at(link.to);
     if (!a || !b) return;
     const sx = a.x + a.w, sy = a.y + a.h / 2;
     const tx = b.x, ty = b.y + b.h / 2;
     let d;
+    let labelAt;
     if (tx > sx + 16) {
       const dx = Math.max(30, (tx - sx) * 0.5);
       d = `M ${sx} ${sy} C ${sx + dx} ${sy}, ${tx - dx} ${ty}, ${tx} ${ty}`;
+      labelAt = { x: (sx + tx) / 2, y: (sy + ty) / 2 - 4 };
     } else {
-      // 回边 / 回流(逆向或同行折返):绕行下方,避免与正向线重叠
-      const dy = Math.max(46, Math.abs(ty - sy) * 0.5 + 22);
-      d = `M ${sx} ${sy} C ${sx + 64} ${sy + dy}, ${tx - 64} ${ty + dy}, ${tx} ${ty}`;
+      // 回边 / 回流:固定走节点区外的上/下轨道，按车道错开，避免互相重叠
+      const useTop = backSeq % 2 === 0 && backLanes.top < 3;
+      backSeq += 1;
+      let trackY;
+      if (useTop) {
+        trackY = layout.bbox.y + 10 + backLanes.top * 12;
+        backLanes.top += 1;
+        labelAt = { x: (sx + tx) / 2, y: trackY + 14 };
+      } else {
+        trackY = layout.bbox.y + layout.bbox.h - 10 - backLanes.bottom * 12;
+        backLanes.bottom += 1;
+        labelAt = { x: (sx + tx) / 2, y: trackY - 5 };
+      }
+      d = `M ${sx} ${sy} C ${sx + 30} ${sy}, ${sx + 30} ${trackY}, ${sx + 46} ${trackY}`
+        + ` L ${tx - 46} ${trackY} C ${tx - 30} ${trackY}, ${tx - 30} ${ty}, ${tx} ${ty}`;
     }
     parts.push(`<path class="${edgeCls(link.from, link.to)}" d="${d}" marker-end="url(#flowArrow)"></path>`);
     if (flow.showLabels) {
       const label = link.streams.length > 1
         ? `${link.streams[0]} +${link.streams.length - 1}` : link.streams[0];
-      parts.push(`<text class="flow-label" x="${(sx + tx) / 2}" y="${(sy + ty) / 2 - 4}"
+      const pos = placeLabel(String(label), labelAt.x, labelAt.y);
+      parts.push(`<text class="flow-label" x="${pos.x}" y="${pos.y}"
         text-anchor="middle">${esc(label)}</text>`);
     }
   });
@@ -387,6 +449,11 @@ export function drawFlow() {
   parts.push(`</g>`);
   parts.push(...boundaryParts);
   svg.innerHTML = parts.join("");
+  if (activeNode) {
+    for (const nodeEl of svg.querySelectorAll("g[data-node]")) {
+      if (nodeEl.dataset.node === activeNode) { nodeEl.focus({ preventScroll: true }); break; }
+    }
+  }
 }
 
 export function renderFlowLegend() {
@@ -491,6 +558,7 @@ export async function renderFlow() {
   const empty = document.getElementById("flowEmpty");
   const c = state.current;
   const flow = state.flow;
+  const epoch = state.epoch;
 
   if (!c) {
     if (svg) svg.innerHTML = "";
@@ -504,6 +572,7 @@ export async function renderFlow() {
   if (flow.caseId !== c.id || !flow.data) {
     try {
       flow.data = await api(`/api/cases/${c.id}/flowsheet`);
+      if (!isCurrentEpoch(epoch) || !state.current || state.current.id !== c.id) return;
       flow.caseId = c.id;
       flow.focus = null;
       flow.center = null;
@@ -514,6 +583,7 @@ export async function renderFlow() {
       flow.layout = layoutFlow(flow.data, aspect);
       setFlowPanel(null);
     } catch (err) {
+      if (!isCurrentEpoch(epoch) || !state.current || state.current.id !== c.id) return;
       if (svg) svg.innerHTML = "";
       empty.textContent = `无法读取流程图数据:${err.message}`;
       empty.classList.remove("hidden");
@@ -544,8 +614,10 @@ export function flowExportCss() {
   .flow-edge { fill: none; stroke: ${v("--flow-edge")}; stroke-width: 1.2; }
   .flow-edge.dim { opacity: .1; }
   .flow-edge.on { stroke: ${v("--accent")}; stroke-width: 2; }
-  .flow-label { font-size: 9.5px; fill: ${v("--muted")}; paint-order: stroke;
+  .flow-label { font-size: 12px; fill: ${v("--muted")}; paint-order: stroke;
     stroke: ${v("--panel")}; stroke-width: 2.5px; }
+  .flow-arrow { fill: ${v("--flow-edge")}; stroke: ${v("--panel")}; stroke-width: 1.8; paint-order: stroke; }
+  .flow-node text.sub { font-size: 12px; font-weight: 400; fill: ${v("--muted")}; }
   .flow-node .node-body { fill: ${v("--panel")}; fill-opacity: .82;
     stroke: ${v("--flow-idle-line")}; stroke-width: 1.2; }
   .flow-node .flow-stripe { fill: ${v("--muted")}; stroke: none; }
@@ -567,7 +639,7 @@ export function flowExportCss() {
   .flow-node.center text { fill: ${v("--accent")}; font-weight: 700; }
   .flow-boundary rect { fill: ${v("--surface-hover")}; stroke: ${v("--flow-idle-line")};
     stroke-width: 1.2; stroke-dasharray: 3 3; }
-  .flow-boundary text { font-size: 10.5px; fill: ${v("--muted")}; }
+  .flow-boundary text { font-size: 12px; fill: ${v("--muted")}; }
 `;
 }
 

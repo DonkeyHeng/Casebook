@@ -85,7 +85,14 @@ function activateTitlebar(bar, shellApi) {
   if (maxBtn) maxBtn.addEventListener("click", toggleMaximize);
 
   const closeBtn = document.getElementById("winClose");
-  if (closeBtn) closeBtn.addEventListener("click", () => shellApi.quit());
+  if (closeBtn) {
+    closeBtn.addEventListener("click", () => {
+      // 统一走「退出」按钮的确认流程,避免点右上角 X 时绕过未保存提示
+      const quitBtn = document.getElementById("quitBtn");
+      if (quitBtn) quitBtn.click();
+      else shellApi.quit();
+    });
+  }
 
   /* 按住顶栏空白移动超过阈值 → 交给系统移动循环。未超阈值就松手算点击,
      不调用主进程,双击时 dblclick 才能照常触发。 */
@@ -122,4 +129,16 @@ function activateTitlebar(bar, shellApi) {
     if (ev.target.closest && ev.target.closest(".win-btn")) return;
     toggleMaximize();
   });
+
+  // 自绘顶栏绑定完成后才让主进程移除系统标题栏;失败时退回原生标题栏。
+  if (typeof shellApi.ui_ready === "function") {
+    const revert = () => {
+      bar.hidden = true;
+      document.body.classList.remove("has-titlebar");
+      delete bar.dataset.ready;
+    };
+    Promise.resolve(shellApi.ui_ready())
+      .then((res) => { if (res && res.ok === false) revert(); })
+      .catch(revert);
+  }
 }

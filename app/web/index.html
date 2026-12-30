@@ -3,25 +3,16 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- 本地应用的渲染进程只允许加载自身资源:不执行内联/远程脚本,不向外部站点发请求。 -->
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>Casebook · 工况数据</title>
   <link rel="icon" href="/favicon.ico" type="image/x-icon">
   <!-- 资源带版本串:本地服务已经发 no-store,但浏览器/扩展仍可能拿旧副本;
          带 ?v= 的 URL 与旧副本不同,任何一层缓存都无法命中。改前端后把 v 往前推一位。 -->
   <link rel="stylesheet" href="/static/style.css">
-  <script>
-    /* 尽量早地定下主题:深色用户加载时不会先白闪一下。
-       真正的三态(auto/light/dark)逻辑在 app.js,这里只是先写属性。 */
-    (function () {
-      try {
-        var m = localStorage.getItem("casebook-theme") || "auto";
-        var dark = m === "dark"
-          || (m === "auto" && window.matchMedia("(prefers-color-scheme: dark)").matches);
-        document.documentElement.dataset.theme = dark ? "dark" : "light";
-      } catch (e) {
-        document.documentElement.dataset.theme = "light";
-      }
-    })();
-  </script>
+  <!-- 尽量早地定下主题:深色用户加载时不会先白闪一下。独立文件以满足 CSP 的 script-src 'self'。 -->
+  <script src="/static/theme-init.js"></script>
 </head>
 <body>
   <!-- 图标 sprite:内联 SVG,不引外部字体/图标库(这个工具要能离线双击跑)。
@@ -119,9 +110,13 @@
       <header class="page-head">
         <h2>首页</h2>
         <div class="page-actions">
-          <button id="exportBtn" class="btn" title="导出 Excel:概要、流股、设备、连接、塔剖面">导出 Excel</button>
-          <button id="aiPackBtn" class="btn" title="AI 分析包:Markdown 说明 + CSV 数据">AI 分析包</button>
-          <button id="deleteBtn" class="btn danger" title="删除工况:含全部明细,不可恢复">删除工况</button>
+          <div class="btn-group">
+            <button id="exportBtn" class="btn" title="导出 Excel:概要、流股、设备、连接、塔剖面">导出 Excel</button>
+            <button id="aiPackBtn" class="btn" title="AI 分析包:Markdown 说明 + CSV 数据">AI 分析包</button>
+          </div>
+          <div class="btn-group">
+            <button id="deleteBtn" class="btn danger" title="删除工况:含全部明细,不可恢复">删除工况</button>
+          </div>
         </div>
       </header>
 
@@ -178,10 +173,13 @@
           <button id="reportInherit" class="btn" title="沿用上一工况:套用同模型较早工况已确认的工段划分">沿用上一工况</button>
             <button id="reportSave" class="btn" title="保存工段划分:保存为人工确认结果,导出衡算报告时使用">保存工段边界</button>
           </div>
-          <div class="btn-group">
-            <button id="reportDownloadMass" class="btn primary" title="导出物料衡算册:工段/全流程物料平衡表 + 消耗产出汇总(.docx)">导出物料衡算册</button>
-            <button id="reportDownloadEnergy" class="btn primary" title="导出能量衡算册:逐设备能量表 + 全流程汇总 + 塔负荷明细(.docx)">导出能量衡算册</button>
-          </div>
+          <details id="reportExportMenu" class="export-menu">
+            <summary class="btn primary" title="导出一个主按钮,内含物料 / 能量两种衡算册">导出衡算册 ▾</summary>
+            <div class="export-menu-list">
+              <button id="reportDownloadMass" type="button" title="导出物料衡算册:工段/全流程物料平衡表 + 消耗产出汇总(.docx)">物料衡算册<span class="export-menu-sub">工段 / 全流程物料平衡表 + 消耗产出汇总</span></button>
+              <button id="reportDownloadEnergy" type="button" title="导出能量衡算册:逐设备能量表 + 全流程汇总 + 塔负荷明细(.docx)">能量衡算册<span class="export-menu-sub">逐设备能量表 + 全流程汇总 + 塔负荷明细</span></button>
+            </div>
+          </details>
         </div>
       </header>
 
@@ -206,13 +204,12 @@
           <span id="reportPickHint" class="muted"></span>
         </header>
         <p class="muted report-hint">
-          逐设备物料衡算表:仅出勾选设备。工段界区表、能量衡算表:覆盖全流程。
+          逐设备物料衡算表:默认导出全部设备;勾选后只出勾选设备(未勾选任何设备时不出该表)。工段界区表、能量衡算表:覆盖全流程。
         </p>
         <div id="reportFamilies" class="btn-group report-families"></div>
         <div class="report-pick">
           <input id="reportFilter" class="input" type="search" placeholder="按位号 / 类型筛选" autocomplete="off">
-          <button id="reportPickAll" class="btn" type="button">全选</button>
-          <button id="reportPickNone" class="btn" type="button">清空</button>
+          <button id="reportPickAll" class="btn" type="button" aria-pressed="true" title="取消勾选全部设备">全选</button>
         </div>
         <div id="reportBlocks" class="report-blocks"></div>
       </section>
@@ -225,8 +222,8 @@
         <!-- 缩放按钮为键盘与触屏入口;滚轮与快捷键仅作补充 -->
         <div class="page-actions">
           <div class="btn-group">
-            <button id="flowZoomOut" class="icon-btn" type="button" title="缩小(快捷键 -)"><svg class="ico"><use href="#i-minus"/></svg></button>
-            <button id="flowZoomIn" class="icon-btn" type="button" title="放大(快捷键 +)"><svg class="ico"><use href="#i-plus"/></svg></button>
+            <button id="flowZoomOut" class="icon-btn" type="button" title="缩小(快捷键 -)" aria-label="缩小流程图"><svg class="ico"><use href="#i-minus"/></svg></button>
+            <button id="flowZoomIn" class="icon-btn" type="button" title="放大(快捷键 +)" aria-label="放大流程图"><svg class="ico"><use href="#i-plus"/></svg></button>
             <button id="flowFit" class="btn" title="缩放到全部设备(快捷键 0,双击画布同效)">适应窗口</button>
           </div>
           <div class="btn-group">
@@ -246,14 +243,15 @@
       </div>
 
       <div id="flowWrap" class="flow-wrap">
-        <svg id="flowSvg" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet"></svg>
+        <svg id="flowSvg" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet"
+             tabindex="0" role="group" aria-label="流程连接图:Tab 选设备,回车聚焦上下游"></svg>
         <div id="flowEmpty" class="flow-empty hidden"></div>
       </div>
 
       <section id="flowPanel" class="card flow-panel hidden">
         <header class="panel-head">
           <h3 id="flowPanelTitle">设备</h3>
-          <button id="flowPanelClose" class="close" title="取消聚焦"><svg class="ico"><use href="#i-close"/></svg></button>
+          <button id="flowPanelClose" class="close" title="取消聚焦" aria-label="取消聚焦"><svg class="ico"><use href="#i-close"/></svg></button>
         </header>
         <div id="flowPanelBody"></div>
       </section>
@@ -314,34 +312,39 @@
           </select></label>
           <label title="最高液柱高度:只对液相生效;ρgh ≥5%·Pd 时计入计算压力,否则免计并在计算书注明">液柱高 m<input id="ppStaticHead" type="number" step="0.5" min="0" placeholder="0"></label>
         </fieldset>
-        <fieldset class="pipe-group">
-          <legend title="GB 50235-2010 8.6:只覆盖地上钢/有色金属管道;埋地、铸铁、夹套管另有条款(8.6.4-7、8.6.4-10),本工具未覆盖">试压(未含埋地/铸铁/夹套管)</legend>
-          <label title="试验介质:自动 = 按液压;气压试验仅适用于 P_d ≤ 0.6 MPa,超限须设计/建设单位确认">介质<select id="ppTestMedium">
-            <option value="auto">自动(液压)</option>
-            <option value="hydraulic">液压</option>
-            <option value="pneumatic">气压</option>
-          </select></label>
-          <label title="试验温度 ℃:查 [σ]T 用,默认 20 ℃;表 B.1 首列为 40 ℃,更低按 40 ℃ 取">试温 ℃<input id="ppTestTemp" type="number" step="5" min="0"></label>
-          <label class="pipe-toggle" title="气压已获确认:P_d > 0.6 MPa 时须设计/建设单位认为液压不切实际,未勾选不出试压值(8.6.1-1、8.6.2-2)">
-            <input id="ppPneumaticOk" type="checkbox"> 气压已确认
-          </label>
-          <label class="pipe-toggle" title="气压温度修正:GB 50235 8.6.5 未规定,默认不乘;开启后按 [σ]T/[σ]t 保守放大,属项目选择">
-            <input id="ppPneumaticCorr" type="checkbox"> 气压温度修正
-          </label>
-          <label title="人工指定试压压力 MPa:留空按倍率自动;填写后仍走屈服钳制与最低点校核">试压 MPa<input id="ppTestPressure" type="number" step="0.1" min="0" placeholder="自动"></label>
-        </fieldset>
-        <fieldset class="pipe-group">
-          <legend>其他</legend>
-          <label title="默认管材:未配置等级表时适用">默认管材<select id="ppMaterial"></select></label>
-          <label class="pipe-toggle" title="显示全部牌号:含铸铁/非钢管牌号(HT200、QT400-18);表 B.1 按母材类别分组">
-            <input id="ppAllGrades" type="checkbox"> 显示全部牌号(含铸铁)
-          </label>
-        </fieldset>
+        <details class="pipe-more">
+          <summary>试压与其他(可选参数)</summary>
+          <div class="pipe-more-body">
+            <fieldset class="pipe-group">
+              <legend title="GB 50235-2010 8.6:只覆盖地上钢/有色金属管道;埋地、铸铁、夹套管另有条款(8.6.4-7、8.6.4-10),本工具未覆盖">试压(未含埋地/铸铁/夹套管)</legend>
+              <label title="试验介质:自动 = 按液压;气压试验仅适用于 P_d ≤ 0.6 MPa,超限须设计/建设单位确认">介质<select id="ppTestMedium">
+                <option value="auto">自动(液压)</option>
+                <option value="hydraulic">液压</option>
+                <option value="pneumatic">气压</option>
+              </select></label>
+              <label title="试验温度 ℃:查 [σ]T 用,默认 20 ℃;表 B.1 首列为 40 ℃,更低按 40 ℃ 取">试温 ℃<input id="ppTestTemp" type="number" step="5" min="0"></label>
+              <label class="pipe-toggle" title="气压已获确认:P_d > 0.6 MPa 时须设计/建设单位认为液压不切实际,未勾选不出试压值(8.6.1-1、8.6.2-2)">
+                <input id="ppPneumaticOk" type="checkbox"> 气压已确认
+              </label>
+              <label class="pipe-toggle" title="气压温度修正:GB 50235 8.6.5 未规定,默认不乘;开启后按 [σ]T/[σ]t 保守放大,属项目选择">
+                <input id="ppPneumaticCorr" type="checkbox"> 气压温度修正
+              </label>
+              <label title="人工指定试压压力 MPa:留空按倍率自动;填写后仍走屈服钳制与最低点校核">试压 MPa<input id="ppTestPressure" type="number" step="0.1" min="0" placeholder="自动"></label>
+            </fieldset>
+            <fieldset class="pipe-group">
+              <legend>其他</legend>
+              <label title="默认管材:未配置等级表时适用">默认管材<select id="ppMaterial"></select></label>
+              <label class="pipe-toggle" title="显示全部牌号:含铸铁/非钢管牌号(HT200、QT400-18);表 B.1 按母材类别分组">
+                <input id="ppAllGrades" type="checkbox"> 显示全部牌号(含铸铁)
+              </label>
+            </fieldset>
+          </div>
+        </details>
         <label class="pipe-toggle" title="显示计算过程:增加 8 列中间结果(管外径、设计压力、计算压力、设计温度、许用应力、计算厚度、加裕量厚度、最小壁厚下限)。&#10;壁厚 = 计算厚度 + 腐蚀裕量,圆整至标准壁厚,且不低于小口径下限(DN10–100:2–3 mm);「—」表示该档不设下限">
           <input id="ppShowCalc" type="checkbox"> 显示计算过程
         </label>
         <label class="pipe-toggle" title="筛选:仅显示含校验提示的行(流速、真空、超温等)"><input id="ppOnlyBad" type="checkbox"> 只看有提示的</label>
-        <input id="ppFilter" type="search" placeholder="按流股名筛选…">
+        <input id="ppFilter" type="search" placeholder="按流股名筛选…" aria-label="按流股名筛选管道表">
         <span id="pipeStatus" class="pipe-status"></span>
         <span id="pipeClassHint" class="muted" title="管道等级表:可选覆盖规则(管材 / 腐蚀裕量)"></span>
         <span id="pipeCount" class="muted"></span>
@@ -352,6 +355,7 @@
       <div id="pipeTableWrap" class="table-wrap pipe-wrap" tabindex="0" aria-label="管道一览表">
         <table id="pipeTable"><thead></thead><tbody></tbody></table>
       </div>
+      <p id="pipeScrollHint" class="scroll-hint hidden" aria-hidden="true">← 左右滚动查看其余列 →</p>
 
       <div id="pipeEmpty" class="empty empty--block hidden"></div>
 
@@ -370,7 +374,7 @@
         <div class="pipe-modal-box">
           <header class="panel-head">
             <h3 id="pipeClassTitle">管道等级表(可选)</h3>
-            <button id="pipeClassClose" class="close" title="关闭,不保存"><svg class="ico"><use href="#i-close"/></svg></button>
+            <button id="pipeClassClose" class="close" title="关闭,不保存" aria-label="关闭等级表,不保存"><svg class="ico"><use href="#i-close"/></svg></button>
           </header>
           <p class="pipe-class-hint">
             <b>可选项</b>。关闭本窗口后,全部管段按页面「默认管材」计算。<br>
@@ -421,12 +425,12 @@
       <div class="toolbar" role="group" aria-label="表格工具条">
         <input id="filter" type="search" placeholder="按名称筛选…" autocomplete="off" aria-label="按名称筛选">
         <!-- 设备页的类型页签:按钮由 app.js 按 /api/block-families 现填 -->
-        <span id="blockFamilies" class="segmented family-bar hidden" role="tablist" aria-label="设备类型"></span>
+        <span id="blockFamilies" class="segmented family-bar hidden" role="group" aria-label="设备类型筛选"></span>
         <!-- 换热页的通道筛选:热交换器(HeatX) / 公用工程加热器(Heater),由 table.js 现填 -->
-        <span id="heatTypeBar" class="segmented family-bar hidden" role="tablist" aria-label="换热通道"></span>
-        <span id="compareScope" class="segmented hidden">
-          <button type="button" data-scope="streams" class="active">流股</button>
-          <button type="button" data-scope="blocks">设备</button>
+        <span id="heatTypeBar" class="segmented family-bar hidden" role="group" aria-label="换热通道筛选"></span>
+        <span id="compareScope" class="segmented hidden" role="group" aria-label="对比对象">
+          <button type="button" data-scope="streams" class="active" aria-pressed="true">流股</button>
+          <button type="button" data-scope="blocks" aria-pressed="false">设备</button>
         </span>
         <span id="count" class="muted"></span>
         <span class="spacer"></span>
@@ -438,9 +442,11 @@
         <span id="compareControls" class="compare-controls hidden">
           <label>基准 <select id="baseSelect"></select></label>
           <label>对比 <select id="otherSelect"></select></label>
-          <span id="compareSummary" class="muted"></span>
         </span>
       </div>
+
+      <!-- 对比摘要:放工具条下方整行,共同/变化/独有项可换行,不再被 260px 省略号截断 -->
+      <div id="compareSummary" class="compare-summary hidden" role="status" aria-live="polite"></div>
 
       <!-- 请求提示:换工况 / 跑对比期间说清"屏幕上是哪一份数据",失败时说清原因 -->
       <p id="dataNotice" class="notice hidden" role="status" aria-live="polite"></p>
@@ -497,6 +503,7 @@
           <tbody></tbody>
         </table>
       </div>
+      <p id="tableScrollHint" class="scroll-hint hidden" aria-hidden="true">← 左右滚动查看其余列 →</p>
       <p id="empty" class="empty hidden">无工况:左侧栏「读取当前工况」或「离线解析 bkp 文件」。</p>
 
       <!-- tabindex:-1 让打开时能把焦点移进来(见 app.js focusIntoDrawer);

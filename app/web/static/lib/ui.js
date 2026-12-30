@@ -108,6 +108,18 @@ export function badge(severity) {
   return `<span class="badge ${s.cls}">${s.text}</span>`;
 }
 
+/* 焓平衡自检状态徽标:设备表与流程图共用(放在 lib 避免 flow → table 依赖)。 */
+export function balanceBadge(bstate) {
+  const map = {
+    ok: ["ok", "通过"],
+    bad: ["err", "超差"],
+    no_data: ["warn", "无法校验"],
+    skip: ["idle", "不校验"],
+  };
+  const [cls, text] = map[bstate] || ["idle", "—"];
+  return `<span class="badge ${cls}">${text}</span>`;
+}
+
 export function blockBadge(status) {
   const cls = status === 1 ? "err" : status === 2 ? "warn" : "ok";
   const text = status === 1 ? "错误" : status === 2 ? "告警" : "正常";
