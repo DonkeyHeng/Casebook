@@ -81,7 +81,7 @@
 | GET | `/api/cases/{case_id}/pump-lines/migration` | 查看旧 Σhf 迁移建议清单（只读） | `lines.py:get_pump_lines_migration` |
 | GET | `/api/cases/{case_id}/columns` | 塔设备列表 | `cases.py:get_case_columns` |
 | GET | `/api/cases/{case_id}/columns/{block}` | 指定塔的逐板剖面数据 | `cases.py:get_case_column_stages` |
-| GET | `/api/cases/{case_id}/sections` | 工段边界：自动草稿 + 已确认 + 合并结果与配置文件现状 | `meta.py:get_case_sections` |
+| GET | `/api/cases/{case_id}/sections` | 工段边界：自动草稿 + 已确认 + 合并结果与配置文件现状（工况不存在返回 404） | `meta.py:get_case_sections` |
 | GET | `/api/cases/{case_id}/pumps/{block}/hydraulics` | 算 Σhf 的默认输入：进/出口流股、流量、密度、粘度、管路 DN 与内径、默认粗糙度 | `pumps.py:get_pump_hydraulics` |
 | GET | `/api/cases/{case_id}/pumps/{block}/design-head` | 泵手填 ΔZ / Σhf / 管长 / Σζ / λ 口径；借自同模型旧版本时带 `source` | `pumps.py:get_pump_design` |
 | GET | `/api/cases/{case_id}/pumps/{block}/selection` | 泵选型台账：`saved` 手填值（含 `npsh_basis` / `p_surface_bar` / `cv_dp_bar` / `equip_dp_bar`）+ 实时设计点、有效 NPSH 三态、电机核对（`motor_state` / `motor_check_text`）与综合结论（`selection_state` / `selection_reason`）；数值不落库，带 `sources` 来源 | `pumps.py:get_pump_selection` |
@@ -110,8 +110,8 @@
 | POST | `/api/cases/{case_id}/pumps/{block}/head-loss` | 按管路参数算 Σhf（body `{l_m, zeta_sum, d_mm?, eps_mm?, mu_cp?, method?, lam?}`，`method` 为 `colebrook` / `gu` / `manual`；**只算不存**） | `pumps.py:post_pump_head_loss` |
 | POST | `/api/cases/{case_id}/pumps/{block}/streams` | 人工指定泵的吸入 / 排出侧流股 | `pumps.py:post_pump_streams` |
 | POST | `/api/cases/{case_id}/pumps/inherit-pv` | 从同一模型更早工况沿用泵 `p_v`（带来源说明） | `pumps.py:post_pump_inherit_pv` |
-| POST | `/api/cases/{case_id}/sections` | 保存工段（界区）边界（写 `data/config/sections.json`，按工况 id；不碰工况库快照） | `meta.py:post_case_sections` |
-| POST | `/api/cases/{case_id}/sections/inherit` | **沿用上一工况**的工段边界（按模型身份 `same-version` / `same-path` 找同模型更早记录；没有可借记录返回 404） | `meta.py:post_case_sections_inherit` |
+| POST | `/api/cases/{case_id}/sections` | 保存工段（界区）边界（写 `data/config/sections.json`，按工况 id；不碰工况库快照）；工况不存在返回 404，body 须带 GET 返回的当前 `revision`（缺失 400，已过期 409 `stale_revision`） | `meta.py:post_case_sections` |
+| POST | `/api/cases/{case_id}/sections/inherit` | **沿用上一工况**的工段边界（按模型身份 `same-version` / `same-path` 找同模型更早记录；工况不存在或没有可借记录返回 404） | `meta.py:post_case_sections_inherit` |
 | POST | `/api/cases/{case_id}/lines/{stream}` | 保存单条流股对应的两侧管段人工输入（`pipe_run` 表，带版本号防并发覆盖） | `lines.py:post_line` |
 | POST | `/api/cases/{case_id}/pipe-settings` | 保存管道页默认计算参数 | `lines.py:post_pipe_settings` |
 | POST | `/api/cases/{case_id}/pump-lines/migrate` | 旧单一 Σhf 归属到吸入侧管段的迁移写入 | `lines.py:post_pump_lines_migrate` |
@@ -244,7 +244,7 @@ X-Casebook-Client: 1
 ## 版本与检查更新 `/api/version`、`/api/update/check`
 
 `/api/version` 只回 `app/version.py` 里的常量,不联网、不读 git(exe 内没有 `.git`):
-`{"version": "1.13.0", "releases_url": "…", "frozen": false}`。
+`{"version": "1.13.1", "releases_url": "…", "frozen": false}`。
 
 `/api/update/check` 是工程中**唯一的出站请求**,由用户在侧栏点击触发。实现用 `HEAD` 请求
 `github.com/DonkeyHeng/Casebook/releases/latest`,从 302 的 `Location` 解析最新 tag;
@@ -273,6 +273,9 @@ X-Casebook-Client: 1
 - **错误与状态码**：错误响应统一为 JSON `{"error": "<可读原因>"}`（部分业务冲突另带上下文字段，如 `/api/read` 409 的 `job`、
   `/api/pipes` 409 的 `tables` / `setup`）。未匹配路由返回 **404**；`BadQuery` 参数错误返回 **400**；`ServiceError` 按其携带的
   HTTP 状态码返回；未捕获异常兜底返回 **500**（响应只给异常类型与消息）。
+- **工段写入的修订号**：`POST /api/cases/{id}/sections` 的 body 需带 GET 返回的 `revision`。缺失时返回 400（`code: "missing_revision"`）；
+  与当前值不一致或存储层锁内比较失败返回 409（`code: "stale_revision"`，附当前 `revision`）。这两类响应为 `{"ok": false, "code": ..., "errors": [...]}`；
+  校验失败返回 400，工况不存在返回 404。
 - **导出落盘位置**：`GET` 导出的文件字节直接随 HTTP 响应下发；前端在浏览器里触发下载，在桌面壳里由主进程改写到 `data/exports/`。
   计算说明书原件从 `docs/casebook-{pipe,pump,hx}-calc-manual.docx` 读取（打包版在 `_MEIPASS/docs`）。
 - **改动生效规则**：前端 HTML / JS / CSS 改完刷新即生效；**Python 改动必须重启服务**（可用 `POST /api/shutdown` 或关闭窗口后重启）。
@@ -318,6 +321,8 @@ CLI 是**扁平 flag 组合**而非子命令（如 `python -m app.cli --cases --
 | `app/api/composition.py` | 组成按需读与缓存 |
 | `app/api/hx_props.py` | 换热器四端流股物性按需读与 `hx_props` 缓存 |
 | `app/services/cases.py` | 服务层工况读写与来源元数据（HTTP 与 CLI 共用） |
+| `app/services/case_sections.py` | 工段边界服务：草稿合并、保存、沿用、工况存在校验与 revision 409 |
+| `app/services/compare.py` | 工况对比服务：流股 / 设备字段清单、差值舍入与摘要（HTTP 只做参数解析与 DTO） |
 | `app/services/offline_import.py` | 离线导入预览-确认流水线、`preview_id` 收据、TOCTOU 哈希核对与拓扑指纹 |
 | `app/services/bkp_source.py` | 已运行 `.bkp` 离线解析适配器（流式状态机、硬闸、`judge`/`mark_empty`） |
 | `app/services/template_source.py` | 分层 CSV / ZIP / Excel 模板适配器（列白名单与别名换算、组成相态映射） |

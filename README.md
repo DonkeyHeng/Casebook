@@ -9,7 +9,7 @@
 **简体中文** | [English](README-en.md)
 
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
-[![Version: v1.13.0](https://img.shields.io/badge/version-v1.13.0-0F766E)](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.13.0)
+[![Version: v1.13.1](https://img.shields.io/badge/version-v1.13.1-0F766E)](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.13.1)
 [![安装说明](https://img.shields.io/badge/安装说明-docs%2Finstall.md-4D6BFE)](docs/install.md)
 [![Built with DeepSeek Harness](https://img.shields.io/badge/built%20with-DeepSeek%20Harness-4D6BFE)](https://www.deepseek.com/en/harness/)
 
@@ -215,8 +215,9 @@ Casebook/
 
 ## 版本演进
 
-**当前最新版本：[v1.13.0](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.13.0)**（完整历史变更与安装包见 [Releases](https://github.com/DonkeyHeng/Casebook/releases)）
+**当前最新版本：[v1.13.1](https://github.com/DonkeyHeng/Casebook/releases/tag/v1.13.1)**（完整历史变更与安装包见 [Releases](https://github.com/DonkeyHeng/Casebook/releases)）
 
+- **v1.13.1**：修复异步读取与切换工况时的数据串写：流股组成保存、管道参数、对比与报告均绑定所属工况，切换工况时取消过期请求；退出前等待未完成的保存。统一衡算报告设备勾选与「全选」三态，修正对比摘要与零共同项提示，补充窄窗与桌面壳断点布局、表格滚动提示、管道与流程页键盘焦点及 ARIA 标签；桌面壳修复高 DPI 下窗口尺寸倍增与离屏窗口恢复，强化本地导出与 CSP，修复关闭前写入等待。完成对比、工段与泵管路取数的服务层拆分及架构约束测试，打包脚本增加版本资源与可选签名。实测 `pytest` 268 条通过、`selftest` harness 断言 2893 条且库内一致性通过、`check_render` 383 条断言通过（Python 3.15 / Node 20）。
 - **v1.13.0**：完善泵与换热器选型闭环——泵选型接入中联泵业官网公开选型表（内置只读回退）与自备厂商曲线导入，新增 NPSH 余量、设计扬程水力及调节阀 / 设备压降输入，台账增加型号 / NPSH / 配套电机综合核对；换热 L2 修正压降、污垢与面积裕量判定；设备页「导出 Word」新增泵 / 换热 12 列初算简表（详情抽屉仍导出 15 列台账），台账与 Excel / Word / AI 包同源；左侧栏新增「读泵和换热详细数据」勾选项，可随主读取批量预读；组分中文名改用 Wikidata 对照表（17,661 条）并保留人工核对覆盖；桌面壳改用页面自绘顶栏。实测 `pytest` 239 条通过、`selftest` 新增 harness 断言 2677 条且库内一致性通过、`check_render` 354 条断言通过（Python 3.15）。
 - **v1.12.0**：新增离线工况导入（已运行 `.bkp` 向量解析与分层 CSV / ZIP / Excel 模板，预览确认、文件哈希校验、来源徽标、缺失不补 0）、本地 stdio MCP Server（14 个工具，含宿主确认审批），并完成服务层抽象与大模块拆分、HTTP/CLI 接入服务层；同步修正快照 `utilities` 入库格式、离线换热器冷热侧回填与能流股/多级压缩机功率解析。内置示例更新为 121 流股、含 2178 条组成的收敛告警快照。实测 `pytest` 218 条通过、`selftest` 新增 harness 断言 2353 条且库内一致性通过、`check_render` 317 条断言通过（Python 3.15）。
 - **v1.11.1**：换热 L2 几何初选的「判定」徽标支持悬停 / 聚焦查看判定依据——后端判定结果补充带等级、原因码与实值的 `reasons`（未通过原因 / 结论封顶 / 其它提示 / 缺失项分段），前端以气泡展示压降、面积裕度、F_T 等实值与允许值；旧缓存仅有 `notes` 时退回纯文本。实测 `pytest` 170、`selftest` 1878、`check_render` 315 全过。

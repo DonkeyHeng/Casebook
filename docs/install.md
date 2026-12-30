@@ -61,7 +61,7 @@ python -m app.api          # 浏览器会自动打开 http://127.0.0.1:8000
 ### 2.2 源码压缩包(有 Python 的同学)
 
 1. 打开 <https://github.com/DonkeyHeng/Casebook/releases>
-2. 下载名为 `Casebook-<版本号>.zip` 的源码资产（例如 `Casebook-1.13.0.zip`；不要与 Windows 自动附带的 `Source code (zip)` 混淆）
+2. 下载名为 `Casebook-<版本号>.zip` 的源码资产（例如 `Casebook-1.13.1.zip`；不要与 Windows 自动附带的 `Source code (zip)` 混淆）
 3. 解压到一个**路径里没有空格、不要放 OneDrive 同步盘**的地方,比如 `D:\Casebook`
    - 解压后是一个 `Casebook` 文件夹,根目录能看到 `start.cmd`、`requirements.txt`、
      `安装说明.txt`、`app`

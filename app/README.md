@@ -21,11 +21,13 @@ app/
     bkp_unit_table.py Aspen 内置 Unit Table 纯软件常量(量纲 D -> 变体 U 单位字符串,不含模型数据)
     template_source.py 分层 CSV / ZIP / Excel 模板解析(列白名单与别名换算、不补 0、组成相态映射)
     offline_import.py  OfflineImportService:preview(HMAC 预览收据)/ commit(sha256 核对 + 单事务入库)
-    cases.py        CaseService:短连接读写、来源元数据读写与旧库回填兼容
+    cases.py        CaseService:短连接读写、来源元数据读写与旧库回填兼容;设备表 / 流程图 / 波及范围与手填 CAS
+    case_sections.py CaseSectionsService:工段边界草稿合并、保存 / 沿用、工况存在校验与 revision 409
+    compare.py      CompareService:流股 / 设备对比字段、差值舍入与摘要
     live.py         LiveAspenGateway 协议、ComAspenGateway 与 LiveReadService(实时读取→入库)
   cli.py     命令行入口:--list / --read / --cases / --show ID 四个 flag(不启 HTTP;支持 --json 让 stdout 只输出 JSON)
-  desktop.py 桌面壳入口:内置 WebView2 窗口,导出落到 data/exports/;带 `--mcp` 时极早分流到 MCP stdio(不加载 webview / 不启 HTTP)
-  winframe.py 桌面壳无标题栏窗口(Windows ctypes):保留缩放 / Aero 贴靠 / 最大化限制,顶栏由页面自绘
+  desktop.py 桌面壳入口:内置 WebView2 窗口(页面就绪后安装自绘顶栏,失败回退原生标题栏),导出落到 data/exports/,窗口几何按逻辑像素保存;带 `--mcp` 时极早分流到 MCP stdio(不加载 webview / 不启 HTTP)
+  winframe.py 桌面壳无标题栏窗口(Windows ctypes):保留缩放 / Aero 贴靠 / 最大化限制;读取/恢复窗口位置、按 DPI 换算并按所在显示器工作区夹回
   mcp/     MCP Server 适配层(依赖 `requirements-mcp.txt`,不依赖 api / http.server;仅经 services 读写)
     server.py       MCPServer 工厂(create_server)、CLI 参数解析与 stdio 入口(日志只写 stderr)
     context.py      ServiceContext 组合根、工具注解、统一 ServiceError 映射(run_safe)与分页助手
@@ -51,7 +53,8 @@ app/
     impact.py     报错设备 → 受影响流股(纯函数,分「不可用 / 仅告警」)
     sections_config.py 工段(界区)边界配置读写 data/config/sections.json + 结构校验
     heat_config.py 换热器配置读写 data/config/hx-*.json(用户覆盖;非法回退内置)
-  design/  计算与取数适配:纯计算不碰 Aspen;只有 pump_line_context 按需读库,不写库
+    pump_line.py  PumpLineStore:向 design/pump_line_context 注入的泵管路取数端口(pipe_run / pipe_setting / 泵人工设计)
+  design/  计算与取数适配:纯计算不碰 Aspen,也不直接读库;pump_line_context 经取数端口取数,不写库
     sections.py    工段(界区)判定:设备名段号推草稿、配置归一化、草稿与确认结果合并
     stream_table.py 物料平衡宽表:流股做列、属性与组分做行(工段级 + 全流程 + 年量)
     mass_balance.py 物料衡算:界区 Σ进界=Σ出界 + 逐设备 Σ进口=Σ出口(纯函数)
@@ -66,7 +69,7 @@ app/
     pump_line.py   泵两侧管段的水力计算:管径 / 管长 / Σζ → u、Re、λ、Σhf,
                    缺项返回 None;NPSH 默认法兰含速度头,也可按上游液面扣吸入位差管损
     pump_line_context.py 把 pipe_run、管道页选型结果和泵读数拼成同一份泵管路视图,
-                   页面、Excel、AI 包与自测共用,缺省自动带上台账 saved
+                   页面、Excel、AI 包与自测共用,缺省自动带上台账 saved;经 PumpLineStore 端口取数,不直接触 SQLite
     pump_prompt.py 选泵提示词正文(唯一来源,三个出口都读它)
     pump_catalog.py 厂商曲线 CSV 与中联官网 CSV/XLSX 选型表解析、插值/单点匹配选泵(不外推)
     pipe/         管路选型(改一处要一起看的三块,放在一个包里)
@@ -140,6 +143,8 @@ app/
     lib/store.js 共享页面状态(state 是唯一数据源,字段归属表见文件头)
     lib/ui.js    界面外壳公用件:主题、提示条、徽章、判定条
     lib/tip.js   悬停气泡(单例,挂 body 按视口定位,避开表格 overflow 裁切)
+    lib/clipboard.js / empty-state.js / pump-npsh.js  复制兜底、空态切换与 NPSH 口径(避免页面模块循环依赖)
+    theme-init.js 首屏主题预置(独立脚本,代替内联脚本以满足 CSP)
     views/table.js       数据页表格:流股 / 设备 / 对比 / 家族页签 / 泵列
     views/pump.js        泵参数悬浮窗:详细参数、设计扬程 / 两侧管段、选型台账
     views/pump-catalog.js 泵选型抽屉里的厂商曲线库面板(导入 CSV / 匹配 / 填入台账表单)
@@ -172,8 +177,9 @@ app/
 `ActionAuthorizer` 做启动预授权或进程内一次性人类审批。
 
 `design/` 的纯计算模块不依赖 `aspen/` 与 `store/`:它们只接收「流股数值 + 配置」并算出一张表。
-例外是 `design/pump_line_context.py`:它在函数内按需 import `store.db`,把 `pipe_run` 与泵读数拼成
-视图,但不写库、不碰 Aspen。衡算相关的纯函数连 `from app.aspen import balance` 都不写 ——
+`design/pump_line_context.py` 要把 `pipe_run`、管道页选型结果与泵读数拼成视图,但不直接读库:
+取数经 `app/store/pump_line.py` 的 `PumpLineStore` 端口,`app/store/__init__.py` 导入时创建并绑定实现;
+未绑定会直接报错。依赖方向仍是 `store → design`,SQL 只留在 `store/`。衡算相关的纯函数连 `from app.aspen import balance` 都不写 ——
 `app/aspen/__init__.py` 会把 `connect.py` 的 `import pythoncom` 拖进来,那样 `design/` 就不再能
 离线跑了;所以 `compute()` 的结果由调用方(api 层 / 工具)当参数传进来。
 
@@ -181,8 +187,9 @@ app/
 摩尔密度→质量密度、电机档位)放在与层无关的 `app/values.py`,两边都只依赖它。
 依赖方向是单向的:`aspen → values`、`design → values`、`store → design`、
 `export → design/store`、`services → aspen / store / design / export / provenance`、
-`api / cli / mcp → services`。`app/values.py`、`app/component_names.py`、`app/provenance.py`
-是中性层,任何层都可依赖;`services` 与 `mcp` 适配层都不依赖 `api` / `http.server`。
+`api / cli / mcp → services`。入口层另可按 `tests/test_architecture.py` 的白名单直达下层数据包
+(历史直连保留现状);新增业务逻辑(尤其写操作)应下沉到 `services`,不反向依赖 `api` / `http.server`。
+`app/values.py`、`app/component_names.py`、`app/provenance.py` 是中性层,任何层都可依赖。
 
 ## 运行
 

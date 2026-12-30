@@ -42,9 +42,13 @@
 - `app/aspen/` 只读 Aspen,不调用 Run / Reinit / Save,不要引入写模型的代码路径。
 - **依赖方向是单向的**:`aspen → values`、`design → values`、`store → design`、
   `export → design/store`、`services → aspen / store / design / export / provenance`、
-  `api / cli → services`。`app/values.py`、`app/component_names.py` 与 `app/provenance.py`
-  是与层无关的中性层;`services` 与未来 `mcp` 都不得 import `api`,`aspen` 不得依赖
-  `store / design / services`(`tests/test_architecture.py` 用 AST 守护)。
+  `api / cli / mcp → services`。入口层可按 `tests/test_architecture.py` 的白名单直达下层数据包
+  (历史直连保留现状);新增业务逻辑(尤其写操作)应下沉到 `services`,不反向依赖 `api` / `http.server`。
+  `app/values.py`、`app/component_names.py` 与 `app/provenance.py` 是与层无关的中性层;`services` 与
+  `mcp` 都不得 import `api` / `http.server`,`aspen` 不得依赖 `store / design / services`
+  (`tests/test_architecture.py` 用 AST 守护)。
+- `design/` 不直接读库、不写库:`design/pump_line_context.py` 的泵管路取数经 `app/store/pump_line.py`
+  的 `PumpLineStore` 端口注入,`app/store/__init__.py` 导入时绑定;不要在该模块里加 SQL 或 store import。
 - 新增工况来源:实现 `app/services/sources.py` 的 `CaseSourceAdapter` 并注册到 `SourceRegistry`;
   快照用 `normalize_snapshot` 归一,物理缺项写 `None` 并记 `SourceInfo.gaps` / `warnings`,**绝不补 0**;
   入库统一走 `CaseService.save_bundle` / `save_snapshot`(单事务回滚),来源写 `cases.source_kind` 与 `cases.source_json`。
